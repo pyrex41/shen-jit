@@ -53,6 +53,22 @@ check_rejected_chain '(:process.running)' 20 150000 -m process
 check_rejected_chain null 12 100000 -m json
 check_rejected_chain '[object]' 12 100000 -m json
 
+# A string literal compared with a string widens to json.value only where json.value is expected.
+# Widening anywhere gives each = a second typing, and the type error after 16 of them took past the
+# limit of 1,000,000 inferences to find, where this takes some 15,500.
+awk 'BEGIN {
+    printf "(define typing-test.compared {json.value --> boolean}\n  V -> (and"
+    for (i = 1; i <= 16; i++) printf " (= \"s%d\" (json.string V))", i
+    print " (= (+ V 1) 2)))"
+}' > "$dir/compared.shen"
+"$shen" eval -m json -e '(tc +)' -e '(set shen.*infs* 0)' \
+    -e "(trap-error (load \"$dir/compared.shen\")
+           (/. E (output \"~A~%compared inferences ~A~%\" (error-to-string E) (inferences))))" \
+    > "$dir/out" 2>&1 || { tail -16 "$dir/out"; exit 1; }
+grep -q '^type error in rule 1 of typing-test.compared' "$dir/out" || { tail -16 "$dir/out"; exit 1; }
+awk '/^compared inferences / { count=$3 }
+    END { if (count == 0 || count >= 40000) { print "unexpected comparison inferences", count; exit 1 } }' "$dir/out"
+
 check_rejected_chain '[[chunk-size 8]]' 20 100000 -m process/io
 check_rejected_chain inherit 20 150000 -m process
 

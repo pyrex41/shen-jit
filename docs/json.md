@@ -38,6 +38,8 @@ In typed code, `json.from-string`, `json.from-number`, and `json.from-array` con
 values directly. Use `(json.from-null)` and `(json.empty-object)` to bind a null or an empty object
 before its consumer supplies the expected type. String, number, and array literals, `null`, and
 `[object]` work directly where `json.value` is expected, as in `(json.stringify null [])`.
+`=` gives both its arguments the type of the first, so compare a value with a literal as `(= Value "x")`:
+`(= "x" Value)` takes `"x"` as a string, and is refused.
 Use `[(json.from-string "count") (json.from-number 7)]` when the element type of a mixed list is open.
 
 ## Values and numbers
