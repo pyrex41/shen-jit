@@ -13,9 +13,10 @@
 \\   (mmap.close M)          unmaps it and kills M, so that using it again raises. A copy of M from
 \\                           shen-jit.pointer-sized is not killed with it, and must not be used.
 \\
-\\ What reads a byte buffer reads the result, each access checked against the length, and nothing
-\\ is read from the file until it is touched. An empty file cannot be mapped, and raises. Errors
-\\ raise, with the system's message or, for the mapping itself on Windows, its number.
+\\ A relative path is taken from the directory cd sets, as open takes it. What reads a byte buffer
+\\ reads the result, each access checked against the length, and nothing is read from the file until
+\\ it is touched. An empty file cannot be mapped, and raises. Errors raise, with the system's message
+\\ or, for the mapping itself on Windows, its number.
 \\
 \\ A store into what mmap.read gives raises. One thing no check can catch ends the process: an
 \\ access past the end of a file that something has since made shorter.
@@ -70,9 +71,24 @@
 (define open
   Path Flags -> (c-open (native Path) (if (windows?) (+ Flags 32768) Flags)))
 
-\\ What C is given for a path: on Windows, its UTF-16, from UTF-8 (65001), refusing what is not
-\\ (MB_ERR_INVALID_CHARS is 8).
+\\ What C is given for a path: a relative one taken from *home-directory*, which cd sets, as io/file
+\\ takes it, and on Windows as UTF-16.
 (define native
+  Path -> (wide (at-home Path)))
+
+(define at-home
+  Path -> Path where (absolute? Path)
+  Path -> (cn (value *home-directory*) Path))
+
+\\ From the root, as io/file decides: a slash, or on Windows a backslash or a drive.
+(define absolute?
+  (@s "/" _) -> true
+  (@s "c#92;" _) -> (windows?)
+  (@s _ ":" _) -> (windows?)
+  _ -> false)
+
+\\ UTF-16, from UTF-8 (65001), refusing what is not (MB_ERR_INVALID_CHARS is 8).
+(define wide
   Path -> Path where (not (windows?))
   Path -> (let Size (c-wide-size 65001 8 Path -1 [] 0)
             (if (= Size 0)

@@ -1041,7 +1041,7 @@ shen-jit eval -m mmap -l program.shen
 | `(mmap.create Path N)` | A new file of N zero bytes, replacing any there, as `mmap.read-write` |
 | `(mmap.close M)` | Unmaps it and kills M |
 
-An empty file cannot be mapped, and raises, and so does a store into what `mmap.read` gives. One thing no check can catch
+A relative path is taken from the directory `cd` sets, as `open` takes it, and an absolute one as it is. An empty file cannot be mapped, and raises, and so does a store into what `mmap.read` gives. One thing no check can catch
 ends the process: an access past the end of a file that something has since made shorter.
 
 #### Memory that releases itself

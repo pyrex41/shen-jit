@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `mmap.read`, `mmap.read-write` and `mmap.create` take a relative path from the directory `cd` sets, as `open` does; they took it from the process's own.
 - `eval -e` and `eval -s` evaluate every form that their text reads as, and take the last value. A `defstruct` given to `-e` defined only its printer, as the kernel's launcher evaluates the first form alone.
 
 ## [0.13] - 2026-11-25
