@@ -17,9 +17,9 @@ The result is `[true "answer" 42]`. Bare fields are read-only through the genera
 also generates a setter. A setter takes the record followed by its new value and returns the same record.
 Other references to that record see the update.
 
-This first version supports declarations in source files. A declaration expands to several top-level
-definitions, so entering one through the REPL or `eval -e`, which takes only the first expanded form,
-does not install the complete API. Defaults, inheritance and native/unboxed layouts are
+A declaration is read as several top-level definitions, which a source file, the REPL and `eval -e` all
+evaluate in turn. `eval` takes data, which is not read, so code that makes a declaration at run time
+evaluates each form that `read-from-string` gives. Defaults, inheritance and native/unboxed layouts are
 outside this version.
 
 ## Generated operations

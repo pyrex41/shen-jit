@@ -225,6 +225,17 @@ check fn-redefined "$dir/fn.out" "[b 1 2]"
 sed -n '/^shen-jit: uncaught error: map not found\.$/{n;p;}' "$dir/eval-nl.out" > "$dir/eval-nl.next"
 check eval-newline "$dir/eval-nl.next" "  in ps"
 
+# -e and -s evaluate every form that their text reads as, and take the last
+# value: defstruct is read as several definitions.
+"$SHEN" eval -e '(defstruct cli-point x y)' -e '(cli-point.y (cli-point.make 3 41))' \
+    -e '(set *cli-a* 1) (+ (value *cli-a*) 41)' -s '*cli-b*' '(set *cli-c* 5) (+ (value *cli-c*) 38)' \
+    -e '(value *cli-b*)' > "$dir/eval-forms.out" 2>&1
+echo "status $?" >> "$dir/eval-forms.out"
+check eval-defstruct "$dir/eval-forms.out" "41"
+check eval-last-value "$dir/eval-forms.out" "42"
+check eval-set-forms "$dir/eval-forms.out" "43"
+check eval-forms-status "$dir/eval-forms.out" "status 0"
+
 printf '(define g X -> (+ (hd X) 1))\n(define f X -> (+ 1 (g X)))\n(f 5)\n' > "$dir/script.shen"
 "$SHEN" script "$dir/script.shen" > "$dir/script.out" 2>&1
 echo "status $?" >> "$dir/script.out"

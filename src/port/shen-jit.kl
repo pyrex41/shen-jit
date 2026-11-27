@@ -133,6 +133,18 @@ The rest is the kernel's, and an unknown flag is still reported."
                (shen.x.launcher.eval-command-h (cons Long (tl Args)) Acc))))
         (true (shen.f-error shen.x.launcher.eval-command-h))))
 
+"-e and -s evaluate every form that reading their text gives, and take the
+last value. A source form such as defstruct is read as several definitions,
+of which the kernel's evaluates only the first."
+
+(defun shen.x.launcher.eval-string (Code)
+  (shen-jit.eval-forms (read-from-string Code)))
+
+(defun shen-jit.eval-forms (Forms)
+  (if (and (cons? Forms) (cons? (tl Forms)))
+      (do (eval (hd Forms)) (shen-jit.eval-forms (tl Forms)))
+      (eval (head Forms))))
+
 (defun shen.x.launcher.help-text (Exe) (cn "Usage: " (shen.app Exe " [--version] [--help] <COMMAND> [<ARGS>]
 
 commands:
@@ -158,7 +170,7 @@ commands:
         Evaluates expressions and files. ARGS are evaluated from
         left to right and can be a combination of:
             -e, --eval <EXPR>
-                Evaluates EXPR and prints result.
+                Evaluates each form of EXPR and prints the last result.
             -l, --load <FILE>
                 Reads and evaluates FILE.
             -m, --module <NAME or FILE.shenmod>

@@ -3,7 +3,7 @@
 Every kernel function that Shen/JIT replaces, in `src/port/`, and why. Stage 0 leaves out a kernel `defun` that the port also defines. Nothing
 is overridden just because another port does it: each entry was measured, and [development-log.md](development-log.md) has the numbers. Keep this current with each change.
 
-`make test-overrides` runs each of them beside the kernel's definition, from the KLambda, over generated values, except for `shen.read-evaluate-print`, `shen.toplevel-display-exception` and the launcher's `shen.x.launcher.main`, `shen.x.launcher.eval-command-h`, `shen.x.launcher.help-text`, `shen.x.launcher.script-command` and `shen.x.launcher.launch-shen`, which `tests/cli.sh` covers; `shen.rules->prolog`, whose module ownership behavior `tests/modules.shen` covers; `shen.work-through` and `shen.input-h+`, which typecheck and evaluate, as `tests/typed.shen`, `tests/smt.sh` and the kernel's tests run them; and `eval`, `shen.execute-store-arity`, `update-lambda-table` and `shen.update-lambda-table/precompiled`, which change the program, as a check must not. Where they differ on purpose, `o.known` in `tests/overrides.shen` says how and why.
+`make test-overrides` runs each of them beside the kernel's definition, from the KLambda, over generated values, except for `shen.read-evaluate-print`, `shen.toplevel-display-exception` and the launcher's `shen.x.launcher.main`, `shen.x.launcher.eval-command-h`, `shen.x.launcher.help-text`, `shen.x.launcher.script-command`, `shen.x.launcher.launch-shen` and `shen.x.launcher.eval-string`, which `tests/cli.sh` covers; `shen.rules->prolog`, whose module ownership behavior `tests/modules.shen` covers; `shen.work-through` and `shen.input-h+`, which typecheck and evaluate, as `tests/typed.shen`, `tests/smt.sh` and the kernel's tests run them; and `eval`, `shen.execute-store-arity`, `update-lambda-table` and `shen.update-lambda-table/precompiled`, which change the program, as a check must not. Where they differ on purpose, `o.known` in `tests/overrides.shen` says how and why.
 
 ## Also overridden by Shen/Scheme
 
@@ -69,6 +69,7 @@ The functions that Shen/Scheme 0.54 replaces in its `src/overrides.shen`, with w
 | `shen.x.launcher.help-text` | Lists `-m`, `script` taking a descriptor, and `build` |
 | `shen.x.launcher.script-command` | `script FILE.shenmod` loads that module (docs/modules.md) |
 | `shen.x.launcher.launch-shen` | A `build` command, which makes an executable from a module's descriptor |
+| `shen.x.launcher.eval-string` | Evaluates every form that its text reads as and gives the last value, where the kernel's evaluates the first alone: `defstruct` reads as several definitions, so `eval -e` installed only its printer |
 | `shen.work-through` | Names the definition it evaluates after typechecking it, so that under `(optimise +)` `shen.record-and-evaluate` compiles it with the kernel's type annotations, and only it. Suppresses inferred type reports when evaluating module sources. Checks through `shen-jit.typecheck`, which a library may stand around with `shen-jit.*around-typecheck*`, and evaluates the form that gives |
 
 ## Candidates found by profiling

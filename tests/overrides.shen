@@ -1093,7 +1093,7 @@ b" (n->string 0) (n->string 255)] (o.strings)))
 (define o.left-out
   -> [shen.read-evaluate-print shen.toplevel-display-exception shen.x.launcher.main
       shen.x.launcher.eval-command-h shen.x.launcher.help-text shen.x.launcher.script-command
-      shen.x.launcher.launch-shen
+      shen.x.launcher.launch-shen shen.x.launcher.eval-string
       \\ Compiles datatypes and records module ownership, covered by tests/modules.shen.
       shen.rules->prolog
       \\ They change the program, which a check must not: arities and eval.

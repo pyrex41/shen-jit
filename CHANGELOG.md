@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file. The format is b
 
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 
+### Fixed
+
+- `eval -e` and `eval -s` evaluate every form that their text reads as, and take the last value. A `defstruct` given to `-e` defined only its printer, as the kernel's launcher evaluates the first form alone.
+
 ## [0.13] - 2026-11-25
 
 ### Added

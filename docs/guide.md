@@ -141,7 +141,7 @@ The commands come from the kernel's launcher (`shen-jit --help`), with `-m` and 
 | --- | --- |
 | `repl` | The interactive REPL, and the default |
 | `script FILE [ARGS]` | Runs FILE, with `*argv*` set to `[FILE \| ARGS]`. FILE can be a module's `.shenmod` |
-| `eval ARGS` | Evaluates, from left to right: `-e EXPR`, `-l FILE`, `-m MODULE`, `-s KEY VALUE`. `-q` silences output, and `-r` starts the REPL afterwards. `*argv*` has no value here |
+| `eval ARGS` | Evaluates, from left to right: `-e TEXT`, `-l FILE`, `-m MODULE`, `-s KEY VALUE`. `-e` and `-s` evaluate every form their text reads as and take the last value, so `-e '(defstruct point x y)'` defines all of the struct. `-q` silences output, and `-r` starts the REPL afterwards. `*argv*` has no value here |
 | `build FILE.shenmod [-o OUTPUT] [--open]` | Writes an executable of the module FILE describes, which runs the function its `main` names: see [Modules](#modules) |
 | `build FILE.shenmod [-o OUTPUT] --closed [--keep FUNCTION] [--dispatch CALLER FUNCTION]` | The same, with only what `main` can reach: see [Closed builds](modules.md#closed-builds) |
 
