@@ -315,11 +315,11 @@ Some refinements are built on that:
   Tail calls do not count against a leaf, except in code compiled once something needs interrupts seen, since
   functions that call each other in tail position loop, and only their entry checks see an interrupt.
 - **Loops keep their slots in registers.** Code that loops through a self tail call, makes no call but named tail calls and has no
-  handlers keeps slots 2 and up in registers when they fit: six on arm64 and four on x86-64. Those are saved registers, except for two
+  handlers, or has a `loop` and calls only on its way out, as an error's message is made, keeps slots 2 and up in registers when they fit: six on arm64 and four on x86-64. Those are saved registers, except for two
   of the four on x86-64 outside Windows, which are scratch registers, unless code written by hand uses them, and wait in the frame around any call to C. Code written by hand
   with more raw values than scratch registers gives them the saved ones instead ([bytecode.md](bytecode.md), "Float and word registers"). It stores them back before any call
-  into C that may collect or raise, and loads them again after a collection, so the frame's words are always
-  valid and the collector never sees a stale pointer.
+  into C that may collect or raise, or call of a function, and loads them again after a collection or the call, so the frame's words
+  are always valid and the collector never sees a stale pointer.
 - **Two more registers hold results read again soon.** Code with no slots in registers and no raw values keeps up to two
   slots besides CACHE's when an instruction a little further on reads them: a result that CACHE need not hold, or what CACHE held when it is about to change. Each is still
   written to its slot, so the collector and the slow paths see nothing new. A label keeps what all the ways into it agree on,

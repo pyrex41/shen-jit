@@ -1015,20 +1015,30 @@ static bool fused_only(const Emit *e, const uint32_t *words, size_t nwords, uint
     return true;
 }
 
+static bool raw_loop(const uint32_t *words, size_t nwords);
+
 /* Loop arguments in registers:
    code that loops through a self tail call and makes no other call but tail
    calls, with no handlers, keeps slots 2 and up in registers when they fit.
-   The top slots that only hold fused tests' results do not count: they stay
-   in the frame, where nothing touches them. Returns how many, or 0. */
+   Code with a loop instruction, register code, may call too: the lowerer
+   makes such code only where each call leads out, to a raise or a return, as
+   an error's message is made, and a call stores the slots first and loads
+   them again after (emit_call). The top slots that only hold fused tests'
+   results do not count: they stay in the frame, where nothing touches them.
+   Returns how many, or 0. */
 static uint32_t home_count(const Emit *e, const uint32_t *words, size_t nwords)
 {
     if (e->frame < 3)
         return 0;
-    bool loop = false;
+    bool loop = false, raw = raw_loop(words, nwords);
     for (size_t i = 0; i < nwords; i += insn_length(words + i)) {
         const uint32_t *p = words + i;
         switch (p[0]) {
-        case OP_CALL: case OP_CALL_SEALED: case OP_CALL_VALUE: case OP_TAIL_CALL_VALUE:
+        case OP_CALL: case OP_CALL_SEALED: case OP_CALL_VALUE:
+            if (!raw)
+                return 0;
+            break;
+        case OP_TAIL_CALL_VALUE:
         case OP_PUSH_HANDLER: case OP_POP_HANDLER: case OP_EXCEPTION:
         case OP_ENTRY: /* its own start does not load them; only code written by hand has both */
             return 0;
@@ -1131,16 +1141,21 @@ static int word_access_size(uint32_t op)
 
 /* Memory in a loop: a parameter that a loop calling nothing never changes, and reads or stores
    through, has its base and lengths worked out once, on the way in. They hold until C runs, as
-   only C can collect or kill a pointer, and fill works them out again after that. Anything else
-   gets length 0, so that its first access takes the slow path, which says what is wrong; and a
+   only C can collect or kill a pointer, and fill works them out again after that, and after a
+   call, which register code, with a loop instruction, may make (home_count). Anything else gets
+   length 0, so that its first access takes the slow path, which says what is wrong; and a
    read-only pointer gets 0 for stores. */
 static void choose_cached_memory(Emit *e, const uint32_t *words, size_t nwords)
 {
-    bool loop = false;
+    bool loop = false, raw = raw_loop(words, nwords);
     for (size_t i = 0; i < nwords; i += insn_length(words + i)) {
         const uint32_t *p = words + i;
         switch (p[0]) {
-        case OP_CALL: case OP_CALL_SEALED: case OP_CALL_VALUE: case OP_TAIL_CALL_VALUE: case OP_PUSH_HANDLER:
+        case OP_CALL: case OP_CALL_SEALED: case OP_CALL_VALUE:
+            if (!raw)
+                return;
+            break;
+        case OP_TAIL_CALL_VALUE: case OP_PUSH_HANDLER:
         case OP_ENTRY:
             return;
         case OP_TAIL_CALL: case OP_TAIL_CALL_SEALED:
@@ -1783,6 +1798,15 @@ static void emit_call(Emit *e, const uint32_t *p)
     struct sljit_compiler *c = e->c;
     uint32_t op = p[0], dst = p[1], a = p[2];
     uint32_t n = op == OP_CALL_VALUE ? p[3] : p[4];
+    /* Slots kept in registers and memory kept for a loop, which only register code keeps
+       across a call (home_count): the callee and a collection see the frame, and then what
+       the slots and the memory are may have moved. A call is a jump that shares this native
+       frame, so raw registers are not kept across it: register code reads none after a call
+       (the lowerer's keeps-nothing-across?), and code written by hand that has them cannot
+       call (lib/native.shen). */
+    bool kept = e->homes || e->nmemory;
+    if (kept)
+        spill(e);
     load_callee(e, op, p[3], a);
     sljit_emit_op1(c, SLJIT_MOV, SLOT(a + 1), R1);
     struct sljit_jump *ret = sljit_emit_op_addr(c, SLJIT_MOV_ADDR, SLOT(a));
@@ -1799,6 +1823,11 @@ static void emit_call(Emit *e, const uint32_t *p)
     e->calls[e->ncalls++].window = a;
     sljit_emit_op2(c, SLJIT_SUB, FP, 0, FP, 0, IMM(a * sizeof(V)));
     e->cached = NONE; /* the callee's now */
+    if (kept) {
+        for (uint32_t k = 0; k < e->homes; k++)
+            sljit_emit_op1(c, SLJIT_MOV, HOME_REG((sljit_s32)k), 0, SLOT(2 + k));
+        emit_memory_caches(e); /* keeps R0, the result */
+    }
     store_result(e, dst);
 }
 

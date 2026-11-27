@@ -5660,6 +5660,28 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### Calls that only raise keep registers in typed loops (2026-11-27, Apple M3 Max at load 2.5 to 3.5, against the commit before)
+
+- **What.** The JIT kept no slot in registers and no memory for a definition with any call, though in register code
+  every call leads out, to a raise or a return, as an error's message is made. Code with a `loop` instruction now
+  keeps both across such calls: a call stores the slots first, and loads them and works the memory out again after
+  it. Raw registers are not kept across it: a call is a jump that shares the native frame, so nothing saved there
+  survives, and register code reads none after a call, as the lowerer makes it, while code written by hand that has
+  them cannot call (`lib/native.shen`). About 25 lines of the JIT.
+- **Measured.** A loop over the storage with the view's start and length as parameters, its range error's message made
+  by calls: 1.03 to 0.82 ns a byte, the same as with constant messages, so calls on the way out now cost nothing. A
+  typed view loop gains nothing yet: it reads the storage from the view each round, which is no parameter.
+  `bench-numeric`'s typed programs and tracer, alternated against the commit before: unchanged, the checks equal.
+- **Tried and taken back: the checked view's fields read before the loop**, fixnums into word registers and the
+  storage into a slot the JIT kept memory in, which it worked out again after that slot's one write. A view sum went
+  from 1.75 to 1.05 ns a byte, a fill from 1.70 to 1.05. A review found, and reproduced here, two wrong answers: a
+  loop inlined in the body whose view parameter starts as the checked one and changes each round read the hoisted
+  fields (404 for 416), and a call on a way out that renames a struct's field was followed by the hoisted, stale value
+  (0 for 100); a fixnum field there instead sent the whole loop back to boxed code. Reads in branches that might not
+  run were hoisted too, which for a check over several struct types reads past a smaller one. Doing it soundly needs
+  reads only where the first round makes them, fields known immutable from `defstruct`, and barriers at calls and at
+  inlined loops: left for later, after the accessors' own work each round, which comes first.
+
 ### A view's check hoisted out of typed loops (2026-11-27, Apple M3 Max at load 2 to 3, against the commit before)
 
 - **What.** A typed loop that reads a view with `buffer.u8` each round ran `buffer.check` each round: the view's tag,
