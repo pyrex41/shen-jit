@@ -5688,6 +5688,9 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   many times, so the test went to `buffer.make`.
 - **Left:** the length's overflow test each round. Without it, `end - start` would need word arithmetic whose way back
   to a fixnum is checked too, which saves nothing.
+- **Then `buffer.field-offset`,** which the wider accessors use: `Width <= Length` and `I <= Length - Width` as one
+  unsigned comparison, in place of `buffer.index` and a subtraction. Loops over `buffer.u16-be` 2.01 to 1.98 ns a byte
+  and over `u32-be` 1.19 to 1.17, alternated 5 times at load 3.6.
 
 ### A review of the hoisted check (2026-11-27, Apple M3 Max at load 3.7, against the commit before)
 

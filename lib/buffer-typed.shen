@@ -92,16 +92,16 @@
                     (error "buffer: range ~A + ~A exceeds ~A bytes" I N Length)))
 
 \\ Where a field of Width bytes at I starts in the storage: range's tests for a width that is not
-\\ negative, made here as u8 makes them, so that an accessor's code calls nothing.
+\\ negative, made here as u8 makes them, so that an accessor's code calls nothing: 0 <= I <= Length -
+\\ Width as one unsigned comparison, once Width fits at all.
 (define field-offset
   {view --> fixnum --> fixnum --> fixnum}
   Checked I Width ->
     (let Start (view.start Checked)
          Length (fx- (view.end Checked) Start)
-         At (index I)
-      (if (fx<= Width (fx- Length At))
-          (fx+ Start At)
-          (error "buffer: range ~A + ~A exceeds ~A bytes" At Width Length))))
+      (if (and (fx<= Width Length) (below? I (fx- Length (fx- Width 1))))
+          (fx+ Start I)
+          (outside I Width Length))))
 
 \\ Where N bytes at I of V start in V's storage, V and the range checked, for a caller that writes
 \\ them there itself, as write-layout does, with one check for all its stores.
