@@ -84,15 +84,16 @@ Typed code of a module that requires `buffer/contracts` must prove that its indi
 
 The byte and big-endian operations and the view checks they use are typed in `lib/buffer-typed.shen`.
 In a [typed program](modules.md#typed-programs), the loop below inlines `buffer.u8` and keeps the view's
-offsets and the bytes it reads in registers while checking the view and index.
+offsets and the bytes it reads in registers. It checks the view once, before the loop, and the index each round.
 
 ```shen
 (define sum-bytes {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (sum-bytes V (fx+ I 1) N (fx+ Acc (buffer.u8 V I)))))
 ```
 
-Called with `(buffer.length V)` as N, each round checks the view and the index once; taking the length each
-round, as `(fx>= I (buffer.length V))` would, checks the view twice.
+Called with `(buffer.length V)` as N, the view is checked before the first round and only then, as
+`buffer.check` is declared a check (`shen-jit.guard`, [bytecode.md](bytecode.md#lowering-rules)). Taking the
+length each round, as `(fx>= I (buffer.length V))` would, checks the view in each round, at the loop's head.
 
 ## Format examples
 

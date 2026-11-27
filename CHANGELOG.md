@@ -5,8 +5,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `shen-jit.guard` declares a function a check of its argument, which a typed loop that passes that argument on each round runs once, before the loop.
+
 ### Changed
 
+- A typed loop that reads or writes one view with `buffer.u8` or `buffer.u8->`, passing the view on as it is, checks the view once, before the loop, instead of each round: summing or filling a view's bytes takes about half the time.
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 
 ### Fixed

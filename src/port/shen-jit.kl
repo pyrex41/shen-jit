@@ -606,6 +606,15 @@ Stage 1 registers its arity so that Shen code can call it."
         ((= X -) (do (shen-jit.sealing false) -))
         (true (simple-error "shen-jit.seal: expected + or -"))))
 
+"(shen-jit.guard F) declares that F, as defined now, checks its one argument:
+it gives the argument back when it holds and raises otherwise, and what it
+finds cannot change while a loop runs that calls nothing and kills no pointer.
+A typed loop that passes the same argument on each round then checks it once,
+before the loop (docs/bytecode.md). Redefining F drops the claim. It gives F."
+
+(defun shen-jit.guard (F)
+  (do (put F shen-jit.guard (cons (shen-jit.function F) true) (value *property-vector*)) F))
+
 "(shen-jit.code F) is F's bytecode, from lowering its KLambda again as
 define does. Kernel functions keep no
 KLambda, so ps, and this, refuse them, as in Shen/Scheme. It shows the
@@ -1168,7 +1177,7 @@ from a template, which needs the arity."
                         (cons shen-jit.lower.code-form (cons 1 (cons shen-jit.lower.prim-arity (cons 1
                           (cons shen-jit.lower.fixed? (cons 1
                             (cons shen-jit.property (cons 3 (cons shen-jit.eval-checked (cons 1
-                              (cons shen-jit.finally (cons 2 (cons shen-jit.on-error (cons 2 ())))))))))))))))))))))))))))))))))))))))))))
+                              (cons shen-jit.finally (cons 2 (cons shen-jit.on-error (cons 2 (cons shen-jit.guard (cons 1 ())))))))))))))))))))))))))))))))))))))))))))))
       (do (shen.set-lambda-form-entry (shen.lambda-entry shen-jit.finally))
       (do (shen.set-lambda-form-entry (shen.lambda-entry shen-jit.on-error))
       (do (declare shen-jit.fixnum? (cons A (cons --> (cons boolean ()))))

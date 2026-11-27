@@ -225,6 +225,11 @@ These keep a definition's floats boxed:
   loaded sealed, so after `-m numbers` it gives boxed code.
 - **Arithmetic on `number`,** after `fl->number`, which runs as in untyped code.
 
+A loop that passes a [buffer](buffers.md) view on as it is checks it once, before the loop, where the first thing
+each round does is read or write it with `buffer.u8` or `buffer.u8->`: `buffer.check` is declared a check of its
+argument with `shen-jit.guard`, which a function of one argument that gives it back or raises can be too
+([Lowering rules](bytecode.md#lowering-rules)).
+
 ### What to expect
 
 Five numeric programs and a path tracer, each written in C, in untyped Shen and as a typed program, all printing

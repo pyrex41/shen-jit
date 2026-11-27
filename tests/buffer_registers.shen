@@ -27,6 +27,17 @@
 (define buffer-registers.error
   F -> (trap-error (do (thaw F) none) (/. E (error-to-string E))))
 
+\\ The instructions after a loop's head, and whether some inlines F.
+(define buffer-registers.in-loop
+  [] -> []
+  [[loop _] | Is] -> Is
+  [_ | Is] -> (buffer-registers.in-loop Is))
+
+(define buffer-registers.inlines?
+  _ [] -> false
+  F [[inline F | _] | _] -> true
+  F [_ | Is] -> (buffer-registers.inlines? F Is))
+
 (tc +)
 (load "tests/buffer_loop.shen")
 (tc -)
@@ -42,5 +53,33 @@
       (buffer-registers.check "a slice" 197 (let S (buffer.slice V 1 2) (buffer-loop.sum S 0 2 0)))
       (buffer-registers.check "a negative index" "buffer: -1 is not a nonnegative index"
         (buffer-registers.error (freeze (buffer.u8 V -1))))))
+
+\\ The view's check runs once, before the loop, and only if the loop goes round: a view that is not
+\\ whole raises as it did in the first round, and goes unchecked where no round reads it.
+(let Is (buffer-registers.instructions buffer-loop.sum)
+  (buffer-registers.check "the view checked before the loop, not in it" [true false]
+    [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))]))
+(let Short (buffer.make (shen-jit.bytes 2) 0 3)
+  (do (buffer-registers.check "a view longer than its storage" "buffer: backing storage is shorter than the view"
+        (buffer-registers.error (freeze (buffer-loop.sum Short 0 3 0))))
+      (buffer-registers.check "not a view" "buffer: 42 is not a view"
+        (buffer-registers.error (freeze (buffer-loop.sum 42 0 3 0))))
+      (buffer-registers.check "no round, no check" 7 (buffer-loop.sum Short 3 3 7))))
+(let W (buffer.new 3)
+     Is (buffer-registers.instructions buffer-loop.marked)
+  (do (buffer-registers.check "a check after a write stays in the loop" [true true]
+        [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))])
+      (buffer-registers.check "and raises after it" "buffer: backing storage is shorter than the view"
+        (buffer-registers.error (freeze (buffer-loop.marked W (buffer.make (shen-jit.bytes 1) 0 3) 0 3 0))))
+      (buffer-registers.check "the write made first" 1 (buffer.u8 W 0))
+      (buffer-registers.check "both read and written" 294
+        (buffer-loop.marked W (buffer.from-string "abc") 0 3 0))))
+(let V (buffer.new 4)
+     Is (buffer-registers.instructions buffer-loop.fill)
+  (do (buffer-registers.check "a check before a write, out of the loop" [true false]
+        [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))])
+      (buffer-registers.check "written" [4 7 7] [(buffer-loop.fill V 0 4 7) (buffer.u8 V 0) (buffer.u8 V 3)])
+      (buffer-registers.check "past the end, after the writes before it" ["buffer: range 4 + 1 exceeds 4 bytes" 9]
+        [(buffer-registers.error (freeze (buffer-loop.fill V 2 5 9))) (buffer.u8 V 3)])))
 
 (output "~A passed, ~A failed~%" (value buffer-registers.passed) (value buffer-registers.failed))

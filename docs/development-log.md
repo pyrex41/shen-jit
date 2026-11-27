@@ -5660,6 +5660,31 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### A view's check hoisted out of typed loops (2026-11-27, Apple M3 Max at load 2 to 3, against the commit before)
+
+- **What.** A typed loop that reads a view with `buffer.u8` each round ran `buffer.check` each round: the view's tag,
+  its storage's type tests, the closed-pointer test and the length compare, about 96 of the loop's 118 arm64
+  instructions a byte, against 12 for the same loop over the storage. `(shen-jit.guard F)` now declares F a check: it
+  gives its one argument back or raises, and what it finds holds while a loop runs that calls nothing and kills no
+  pointer. Where a definition's own loop passes a parameter on as it is, the test at its head cannot raise, and the
+  branch that goes round meets a check of that parameter before anything that may raise or write, the lowerer runs
+  the check once before the loop, when the test would go round, and makes it its argument in that branch.
+  `buffer.check` is declared one. About 110 lines of the lowerer, and a port function.
+- **Measured.** 100 passes over a 1 MiB view, sealed, under `(optimise +)`, at load 4.6, interleaved, each loop
+  against the same loop with a head test the hoist does not take: summing with `buffer.u8` 3.63-3.67 to 1.75 ns a
+  byte, filling with `buffer.u8->` 3.56 to 1.70-1.71. The sum over the storage itself: 0.54.
+- **Left.** What each round still does, measured on loops hoisted by hand: the view's three fields, read into slots
+  and then registers, and the byte read without the JIT's kept memory, which the range error's message, made by
+  calls, turns off for the whole definition. The fields and storage as loop parameters, the message still made by
+  calls: 1.03 ns; with a constant message, so no calls: 0.51; the view checked at entry and a loop over the storage,
+  as `lib/grammar.shen` does: 0.79. Hoisting the fields needs registers kept round the loop that no parameter holds;
+  keeping memory needs the JIT to accept calls that only raise, and a slot written only before the loop. Testing the
+  storage when a view is made, so that each access tests the view and the index only, gave 2.05: not taken.
+- **Checked.** `tests/buffer_registers.shen`: the check is before the loop and not in it, for a read and for a
+  write, a view that is not whole raises the first round's error, a loop that goes round no time raises nothing, and
+  a check that a write comes before stays in the loop, after the write. `buffer.u16-be` and the wider accessors are
+  not inlined into such a loop, so they keep their calls and their checks.
+
 ### Loops inlined into typed loops (2026-11-14 and 16, Apple M3 Max)
 
 - **What.** Each numeric program's inner loop is a definition of its own, called once for each pass of the outer

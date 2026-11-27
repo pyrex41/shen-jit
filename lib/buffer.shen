@@ -15,6 +15,10 @@
 (define make
   Storage Start End -> (view.make Storage Start End))
 
+\\ check gives back a view it finds whole, and what it found holds while a loop that calls nothing and
+\\ kills no pointer runs: a typed loop over one view checks it once.
+(shen-jit.guard check)
+
 (defstruct builder
   (limit : fixnum)
   (mutable storage : (option.t view))

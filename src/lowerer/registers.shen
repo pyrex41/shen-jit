@@ -93,18 +93,122 @@
           Floats (address-> B 12 0)
           Layout (layout B Kinds 2)
           Calls (self-calls F (length Params) Body)
-          Env (append (stepped Params Layout (kept F Params Body) [] Calls
-                               (binders Body) 1)
+          Kept (kept F Params Body)
+          Env (append (stepped Params Layout Kept [] Calls (binders Body) 1)
                       (layout-env Params Layout))
-          Loop (if (and (cons? Calls)
-                        (or (element? F Sealed) (shen-jit.sealed? F) (sealing?)))
+          Looping (and (cons? Calls) (or (element? F Sealed) (shen-jit.sealed? F) (sealing?)))
+          Hoisted (if Looping (hoisted-check Env F Params Kept Body) [])
+          Ahead (if (cons? Hoisted) (shen-jit.lower.effect B Env (hd Hoisted) (+ 2 (length Params))) skip)
+          Inner (if (cons? Hoisted) (second Hoisted) Body)
+          Loop (if Looping
                    (let L (new-label B)
-                     (do (emit B [loop L]) (address-> B 13 [[L Layout Params F (head-tested Env Body Layout)]])))
+                     (do (emit B [loop L]) (address-> B 13 [[L Layout Params F (head-tested Env Inner Layout)]])))
                    skip)
-          Done (expr B Env Body tail (+ 2 (length Params)))
+          Done (expr B Env Inner tail (+ 2 (length Params)))
        (if (and (keeps-nothing-across? (<-address B 3)) (computes? (<-address B 3)))
            (code-form B)
            [])))
+
+\\ A check hoisted out of F's own loop (docs/bytecode.md): where the test at the head of Body cannot
+\\ raise, one branch of it goes round and the other does not, and the branch that goes round meets a
+\\ check (shen-jit.guard) of a parameter that each round passes on as it is, before anything that may
+\\ raise or write, the check runs once before the loop, when the test would go round, and is its
+\\ argument in that branch from then on. A loop that calls nothing and kills no pointer changes
+\\ nothing that the check found. [Before Body], or [] where there is none.
+(define hoisted-check
+  Env F Params Kept Body -> (hoisted-in Env F (length Params) (kept-names Params Kept) Body)
+      where (not (shen-jit.lower.occurs? shen-jit.pointer-kill Body))
+  _ _ _ _ _ -> [])
+
+(define kept-names
+  [P | Ps] [true | Ks] -> [P | (kept-names Ps Ks)]
+  [_ | Ps] [_ | Ks] -> (kept-names Ps Ks)
+  _ _ -> [])
+
+(define hoisted-in
+  Env F N Kept [let inlining G Body]
+  -> (let Hoisted (hoisted-in Env F N Kept Body)
+       (if (cons? Hoisted) [(hd Hoisted) [let inlining G (second Hoisted)]] []))
+  Env F N Kept [if C X Y]
+  -> (let Round [(cons? (self-calls F N X)) (cons? (self-calls F N Y))]
+       (cond ((not (test-only? Env [] C)) [])
+             ((= Round [true false]) (hoisted-branch Env Kept C true X (/. X2 [if C X2 Y])))
+             ((= Round [false true]) (hoisted-branch Env Kept C false Y (/. Y2 [if C X Y2])))
+             (true [])))
+  _ _ _ _ _ -> [])
+
+(define hoisted-branch
+  Env Kept C Truth Branch Rebuild
+  -> (let Check (first-check Env (shen-jit.lower.below Env C Truth) [] Branch)
+       (if (and (cons? Check) (element? (hd Check) Kept))
+           [(if Truth [if C (second Check) [const 0]] [if C [const 0] (second Check)])
+            (Rebuild (without-check (hd Check) [] Branch))]
+           [])))
+
+\\ Whether test C can neither raise nor write: a comparison of fixnums in word registers or constants,
+\\ through the lets of inlining. As holds what each let's variable is another name of.
+(define test-only?
+  Env As [let inlining _ C] -> (test-only? Env As C)
+  Env As [let X [var Y] C] -> (test-only? Env [[X | (alias-root Y As)] | As] C)
+  Env As [prim Op [X Y]] -> (and (element? Op [< > <= >= =]) (word-operand? Env As X) (word-operand? Env As Y))
+  _ _ _ -> false)
+
+(define word-operand?
+  Env As [var X] -> (cons? (word-of Env (alias-root X As)))
+  _ _ [const N] -> (shen-jit.fixnum? N)
+  _ _ _ -> false)
+
+(define alias-root
+  X As -> (let Binding (assoc X As) (if (cons? Binding) (tl Binding) X)))
+
+\\ What X meets first as it runs, past variables, constants and steps of 0 or 1 of word register W, which
+\\ the test at the loop's head finds below a fixnum, so that they cannot raise: pure, for nothing; a
+\\ check, [P Check], P the parameter that it checks and Check it, of P itself; or stop, for anything else.
+\\ A check of one argument, inlined, is its parameter bound to that argument around its body.
+(define first-check
+  _ _ _ [var _] -> pure
+  _ _ _ [const _] -> pure
+  _ _ As [let X [var Y] [let inlining [const G] Body]]
+  -> (let P (alias-root Y As)
+       [P [let X [var P] [let inlining [const G] Body]]])
+      where (guard? G)
+  _ _ _ [let shen-jit.lower.loop _ _] -> stop
+  Env W As [let inlining _ Body] -> (first-check Env W As Body)
+  Env W As [let X V Body]
+  -> (let First (first-check Env W As V)
+       (if (= First pure)
+           (first-check Env W [[X | (if (= (hd V) var) (alias-root (second V) As) X)] | As] Body)
+           First))
+  Env W As [prim + [[var X] [const K]]] -> pure
+      where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
+  Env W As [do X Y] -> (let First (first-check Env W As X) (if (= First pure) (first-check Env W As Y) First))
+  Env W As [prim _ Args] -> (first-check-in Env W As Args)
+  Env W As [call _ Args] -> (first-check-in Env W As Args)
+  Env W As [if C _ _] -> (let First (first-check Env W As C) (if (= First pure) stop First))
+  _ _ _ _ -> stop)
+
+\\ What arguments meet first, left to right, and then what takes them, which may raise or write.
+(define first-check-in
+  _ _ _ [] -> stop
+  Env W As [A | Args] -> (let First (first-check Env W As A)
+                           (if (= First pure) (first-check-in Env W As Args) First)))
+
+\\ X with each check of P, the value it gives being its argument, as that argument. An inlined loop
+\\ binds its parameters again each round, so its body keeps its checks.
+(define without-check
+  _ _ [const K] -> [const K]
+  _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
+  P As [let X [var Y] [let inlining [const G] Body]] -> [var Y]
+      where (and (guard? G) (= (alias-root Y As) P))
+  P As [let X [var Y] Body] -> [let X [var Y] (without-check P [[X | (alias-root Y As)] | As] Body)]
+  P As [let X V Body] -> [let X (without-check P As V) (without-check P [[X | X] | As] Body)]
+  P As [lambda X Body] -> [lambda X (without-check P [[X | X] | As] Body)]
+  P As [X | Xs] -> (map (/. Z (without-check P As Z)) [X | Xs])
+  _ _ X -> X)
+
+\\ Whether F, as defined now, was declared a check (shen-jit.guard).
+(define guard?
+  G -> (and (shen-jit.symbol? G) (definition-property G shen-jit.guard false)))
 
 \\ Whether what is defined now is sealed as it is installed: while sealing is on, a name with no
 \\ definition counts as sealed, and this one never has one. F's own calls then reach the code made

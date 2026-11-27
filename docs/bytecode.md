@@ -493,6 +493,16 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     constant, a sum, difference or product of floats, or a sum of fixnums left unchecked, waits until
     no other argument reads its register: a dot product's indices step in place after the sum that
     reads them. The others keep their order, left to right.
+  - A check of a parameter that those calls pass on as it is runs once, before the `loop`, where the test
+    at the head of the body can neither raise nor write, as a comparison of fixnums in registers does, one
+    of its branches calls the definition and the other does not, and that branch meets the check first,
+    past variables, constants and steps of 0 or 1 of a parameter that the test finds below a fixnum. A
+    check is a function declared with `(shen-jit.guard F)`: it gives its one argument back or raises, and
+    what it finds holds while a loop runs that calls nothing and kills no pointer, as `buffer.check` of a
+    view. Before the head the test runs, and the check if the test would go round; in that branch the
+    check is its argument from then on. A loop that goes round no time checks nothing, and one that does
+    raises as its first round would. A body that kills a pointer keeps its checks, and so does a loop
+    inlined in it, whose parameters change each round.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to
