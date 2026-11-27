@@ -115,9 +115,11 @@
   (freeze [(smt-test.kind (smt.check [[<= [* 2305843009213693951 x] 1] [or [<= [* 2305843009213693951 x] -2] p] [= x 0]]))
            (smt-test.kind (smt.check [[<= x -2305843009213693951] [or p [>= x 2305843009213693951]]]))
            (smt-test.kind (smt.check [[<= x -1000] [or [>= x 1] [and [<= y -1000] [>= y 1]]]]))]))
-(smt-test.check "cached row state across prop splits and reset on new rows" ["no integers found" sat]
-  (freeze [(smt-test.kind (smt.check [[= [* 3 x] [+ [* 2 y] 1]] [or p q] [not p]]))
-           (smt-test.kind (smt.check [[= [* 3 x] [+ [* 2 y] 1]] [or p [= x 1]] [not p]]))]))
+\\ A check of the rows is kept for cases that add none, and not for those that add some: there a kept
+\\ model would not hold, and check would raise.
+(smt-test.check "a check kept across cases that add no rows, and not across those that do" [sat unsat]
+  (freeze [(smt-test.kind (smt.check [[<= x y] [<= y 10] [or p q]]))
+           (smt-test.kind (smt.check [[<= x y] [<= y 10] [or [and p [>= x 20]] [and q [>= x 30]]]]))]))
 \\ Without the row of [>= [* -4 z] [- u 5]], no integers are found for the rest, though r makes its choice hold.
 (smt-test.check "a model found by splitting a choice that holds" sat
   (freeze (smt-test.kind (smt.check [[< [- y] [* 2 u]] [< [+ y [* 2 z]] [- x 4]] r [<= [+ [* 5 x] y [* 5 z]] 0]

@@ -178,9 +178,12 @@
 
 (define opposite-contradiction
   _ [] -> []
-  R [[M | S] | Ls] -> [M | S] where (and (sum-negative? (row.bound R) (row.bound S))
-                                         (negated-terms? (row.terms R) (row.terms S)))
+  R [[M | S] | Ls] -> [M | S] where (denies? R S)
   R [_ | Ls] -> (opposite-contradiction R Ls))
+
+\\ Whether two rows deny each other outright: the same terms negated, and bounds whose sum is below 0.
+(define denies?
+  R S -> (and (sum-negative? (row.bound R) (row.bound S)) (negated-terms? (row.terms R) (row.terms S))))
 
 \\ Whether A + B < 0 without overflowing fixnums.
 (define sum-negative?
@@ -435,13 +438,13 @@
 (define row-state
   R _ -> held where (true-row? R)
   R _ -> closed where (false-row? R)
-  R Rows -> (row-state-in (row.terms R) (row.bound R) Rows))
+  R Rows -> (row-state-in R Rows))
 
 (define row-state-in
-  _ _ [] -> open
-  Ts B [S | Rows] -> (cases (and (fx<= (row.bound S) B) (= Ts (row.terms S))) held
-                            (and (sum-negative? B (row.bound S)) (negated-terms? Ts (row.terms S))) closed
-                            true (row-state-in Ts B Rows)))
+  _ [] -> open
+  R [S | Rows] -> (cases (and (fx<= (row.bound S) (row.bound R)) (= (row.terms R) (row.terms S))) held
+                         (denies? R S) closed
+                         true (row-state-in R Rows)))
 
 (define all-state
   [] _ _ Acc -> Acc
@@ -461,8 +464,7 @@
 
 (define contradicting-row
   _ [] _ -> 0
-  R [S | Rows] N -> N where (and (sum-negative? (row.bound R) (row.bound S))
-                                 (negated-terms? (row.terms R) (row.terms S)))
+  R [S | Rows] N -> N where (denies? R S)
   R [_ | Rows] N -> (contradicting-row R Rows (fx- N 1)))
 
 (define quick-refute
