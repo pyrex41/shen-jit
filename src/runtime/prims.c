@@ -973,7 +973,7 @@ static V save_executable(VM *vm, bool closed)
        collect, which would drop it. */
     V *entry_slot = global_slot_new(vm, intern_cstr(vm, "shen-jit.*entry*"));
     if (!entry_slot) {
-        remove(temporary);
+        sj_remove(temporary);
         free(name);
         free(temporary);
         return sj_raise(vm, "out of memory");
@@ -989,7 +989,7 @@ static V save_executable(VM *vm, bool closed)
         image_closed(vm, vm->args[2], temporary, &image);
     /* The old file is replaced only by a whole new one. */
     bool written = (closed ? image_append_contents(temporary, &image, program)
-                           : image_append(vm, temporary, program)) && chmod(temporary, 0755) == 0;
+                           : image_append(vm, temporary, program)) && sj_chmod(temporary, 0755) == 0;
 #ifdef _WIN32
     written = written && win_replace(temporary, name);
 #else
@@ -997,7 +997,7 @@ static V save_executable(VM *vm, bool closed)
 #endif
     if (!written) {
         fprintf(stderr, "shen-jit: cannot write %s\n", name);
-        remove(temporary);
+        sj_remove(temporary);
         exit(1);
     }
     exit(0); /* flushes every open stream */

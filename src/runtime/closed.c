@@ -13,6 +13,7 @@
 
    A closed program can no more compile than an isolate can, and what asks (shen-jit.builder?) is
    told so: what only the builder would do is not followed. */
+#include "file.h"
 #include "ops.h"
 
 #include <stdlib.h>
@@ -89,7 +90,7 @@ static bool hooked[2], changed;
 
 static _Noreturn void end(void)
 {
-    remove(output);
+    sj_remove(output);
     exit(1);
 }
 

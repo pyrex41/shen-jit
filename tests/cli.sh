@@ -1595,5 +1595,31 @@ check deep-equal-both "$dir/deep.out" "both true false"
 check deep-equal-wide "$dir/deep.out" "wide true false"
 fi
 
+# Names outside ASCII, which Windows takes only as UTF-16: a file that open writes and reads, a source
+# to load, an executable run from such a directory, what build writes there, an image that
+# SHEN_JIT_IMAGE names, and a directory of modules that SHEN_JIT_PATH lists.
+wide="$dir/dé"
+mkdir -p "$wide"
+printf '(define from-file -> loaded)\n' > "$wide/café.shen"
+"$SHEN" eval -e "(cd \"$wide\")" -e '(let S (open "café.txt" out) (do (pr "written" S) (close S)))' \
+    -e '(output "read ~A~%" (read-file-as-string "café.txt"))' -l "café.shen" -e '(output "~A~%" (from-file))' \
+    > "$dir/wide.out" 2>&1
+check wide-open "$dir/wide.out" "read written"
+check wide-load "$dir/wide.out" "loaded"
+if [ -f "$wide/café.txt" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL wide-name: no $wide/café.txt"; ls "$wide"; fi
+cp "$SHEN" "$wide/"
+"$wide/$(basename "$SHEN")" eval -e '(output "~A~%" (+ 40 2))' > "$dir/wide-self.out" 2>&1
+check wide-executable "$dir/wide-self.out" "42"
+"$SHEN" build tests/modules/hello.shenmod -o "$wide/hello" > /dev/null 2>&1
+"$wide/hello" one > "$dir/wide-build.out" 2>&1
+check wide-build "$dir/wide-build.out" 'hello ["one"] 20'
+"$SHEN" --save "$wide/app.img" eval -e '(define triple X -> (* 3 X))' > /dev/null 2>&1
+SHEN_JIT_IMAGE="$wide/app.img" "$SHEN" eval -e '(output "~A~%" (triple 14))' > "$dir/wide-image.out" 2>&1
+check wide-image "$dir/wide-image.out" "42"
+cp -R tests/modules "$wide/"
+SHEN_JIT_PATH="$wide/modules" "$SHEN" eval -m a -e '(output "~A~%" (mod-a 2))' > "$dir/wide-module.out" 2>&1
+check wide-module-path "$dir/wide-module.out" "23"
+
 echo "cli tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

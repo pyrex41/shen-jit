@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 void win_startup(void);
 char **win_arguments(int argc, wchar_t **wide);
@@ -13,6 +14,12 @@ void win_arguments_free(int argc, char **argv);
 double win_run_seconds(void);
 double win_unix_seconds(void);
 bool win_executable(char *path, size_t size);
+/* Paths are UTF-8, as the arguments are made so: these take them as UTF-16. win_getenv gives a
+   setting that names files as UTF-8, malloc'd, or NULL. */
+FILE *win_fopen(const char *path, const char *mode);
+int win_remove(const char *path);
+int win_chmod(const char *path, int mode);
+char *win_getenv(const char *name);
 void *win_reserve(size_t bytes);
 bool win_commit(void *at, size_t bytes);
 void win_release(void *at);

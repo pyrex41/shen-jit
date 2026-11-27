@@ -84,6 +84,8 @@ The executable is statically linked and runs from PowerShell or cmd with nothing
   Ctrl-D is not the end of input there.
 - **Not available:** `SHEN_JIT_PROFILE`, and scripts that run directly through `#!`.
 - **`(get-time run)`** is elapsed time, not processor time.
+- **File names** are UTF-8, as elsewhere: one outside ASCII, given to `open`, `load`, `-l`, `build`, `SHEN_JIT_PATH` or
+  `SHEN_JIT_IMAGE`, or in the directory the executable runs from, reaches Windows as UTF-16.
 - **Non-ASCII text** at the console has not been tested.
 
 ### First steps

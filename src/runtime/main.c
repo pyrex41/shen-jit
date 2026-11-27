@@ -234,6 +234,17 @@ static const char *executable_file(const char *name, char *path, size_t size)
     return name;
 }
 
+/* A setting that names files, as UTF-8 on Windows too, where getenv would give it in the ANSI code
+   page. It is read once a run, and kept. */
+static const char *path_setting(const char *name)
+{
+#ifdef _WIN32
+    return win_getenv(name);
+#else
+    return getenv(name);
+#endif
+}
+
 /* Puts the root of len bytes before the list in slot. */
 static bool push_root(VM *vm, V *slot, const char *root, size_t len)
 {
@@ -273,7 +284,7 @@ static bool set_module_roots(VM *vm, const char *self)
 #else
     const char separator = ':';
 #endif
-    const char *path = getenv("SHEN_JIT_PATH");
+    const char *path = path_setting("SHEN_JIT_PATH");
     const char *at = path ? path + strlen(path) : NULL;
     while (at && at > path) { /* from the last entry to the first, as each goes in front */
         const char *start = at;
@@ -312,7 +323,7 @@ static int run(int argc, char **argv)
 #endif
     char path[4096];
     const char *self = executable_file(argv[0], path, sizeof path);
-    const char *image = getenv("SHEN_JIT_IMAGE");
+    const char *image = path_setting("SHEN_JIT_IMAGE");
     if (!image || image_is_program(self))
         image = self;
     Jit *jit = jit_create();

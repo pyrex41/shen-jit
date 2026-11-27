@@ -384,7 +384,7 @@ bool image_copy_runtime(const char *from, const char *to)
         ok = false;
     fclose(f);
     if (!ok)
-        remove(to);
+        sj_remove(to);
     return ok;
 }
 

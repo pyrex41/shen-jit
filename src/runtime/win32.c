@@ -2,10 +2,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include "win32.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
 
 /* The narrow CRT argument list uses the active ANSI code page and loses names
@@ -66,10 +68,81 @@ double win_unix_seconds(void)
     return (double)(u.QuadPart - 116444736000000000ULL) * 1e-7;
 }
 
+/* Paths are UTF-8 here, as the arguments are made so; the A functions and the
+   C library's narrow ones would take them in the ANSI code page. A path's
+   UTF-16, malloc'd, or NULL with errno set. */
+static wchar_t *wide_path(const char *path)
+{
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    wchar_t *wide = n ? malloc((size_t)n * sizeof *wide) : NULL;
+    if (wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n))
+        return wide;
+    errno = n && !wide ? ENOMEM : EINVAL;
+    free(wide);
+    return NULL;
+}
+
+/* UTF-8 of UTF-16, malloc'd, or NULL. */
+static char *narrow(const wchar_t *wide)
+{
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, NULL, 0, NULL, NULL);
+    char *text = n ? malloc((size_t)n) : NULL;
+    if (text && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, n, NULL, NULL))
+        return text;
+    free(text);
+    return NULL;
+}
+
+FILE *win_fopen(const char *path, const char *mode)
+{
+    wchar_t *wide = wide_path(path), wide_mode[8];
+    size_t i = 0;
+    for (; mode[i] && i + 1 < sizeof wide_mode / sizeof *wide_mode; i++)
+        wide_mode[i] = (unsigned char)mode[i];
+    wide_mode[i] = 0;
+    FILE *f = wide ? _wfopen(wide, wide_mode) : NULL;
+    int error = errno; /* what fopen leaves, for the message */
+    free(wide);
+    errno = error;
+    return f;
+}
+
+int win_remove(const char *path)
+{
+    wchar_t *wide = wide_path(path);
+    int result = wide ? _wremove(wide) : -1;
+    free(wide);
+    return result;
+}
+
+int win_chmod(const char *path, int mode)
+{
+    wchar_t *wide = wide_path(path);
+    int result = wide ? _wchmod(wide, mode) : -1;
+    free(wide);
+    return result;
+}
+
+char *win_getenv(const char *name)
+{
+    wchar_t *wide = wide_path(name);
+    const wchar_t *value = wide ? _wgetenv(wide) : NULL;
+    free(wide);
+    return value ? narrow(value) : NULL;
+}
+
 bool win_executable(char *path, size_t size)
 {
-    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)size);
-    return n > 0 && n < size;
+    wchar_t wide[4096];
+    DWORD n = GetModuleFileNameW(NULL, wide, sizeof wide / sizeof *wide);
+    if (n == 0 || n >= sizeof wide / sizeof *wide)
+        return false;
+    char *text = narrow(wide);
+    bool fits = text && strlen(text) < size;
+    if (fits)
+        strcpy(path, text);
+    free(text);
+    return fits;
 }
 
 void *win_reserve(size_t bytes) { return VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_NOACCESS); }
@@ -120,12 +193,29 @@ long win_read_input(unsigned char *into, size_t size)
 
 void win_sleep_briefly(void) { Sleep(10); }
 
-void *win_library_open(const char *file) { return file ? LoadLibraryA(file) : GetModuleHandleA(NULL); }
+void *win_library_open(const char *file)
+{
+    if (!file)
+        return GetModuleHandleW(NULL);
+    wchar_t *wide = wide_path(file);
+    void *library = wide ? LoadLibraryW(wide) : NULL;
+    DWORD error = GetLastError(); /* for win_last_error */
+    free(wide);
+    SetLastError(error);
+    return library;
+}
 
 void *win_library_find(void *library, const char *name) { return (void *)GetProcAddress(library, name); }
 
 int win_last_error(void) { return (int)GetLastError(); }
 
-bool win_replace(const char *from, const char *to) { return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0; }
+bool win_replace(const char *from, const char *to)
+{
+    wchar_t *wide_from = wide_path(from), *wide_to = wide_path(to);
+    bool moved = wide_from && wide_to && MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING) != 0;
+    free(wide_from);
+    free(wide_to);
+    return moved;
+}
 
 #endif
