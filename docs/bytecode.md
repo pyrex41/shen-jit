@@ -594,10 +594,11 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
   small one. A definition with
   type annotations whose code keeps values in registers carries `(Params Body typed)` instead when it
   is not small, up to 800 nodes, or `(Params Body calling)` when that code calls on its way out
-  anything but, in tail position, a closure or sealed functions made before it. Either is
+  anything but, in tail position, a closure or sealed functions made before it, or but on its way to a
+  raise, as an error's message is made. Either is
   inlined only into a definition that keeps values in registers: a typed body at any depth where the
-  callee is sealed, as it calls only what was made before it and it cannot be redefined, and two levels
-  deep otherwise, and a calling body two levels deep, as its calls could reach it again. One whose code is a loop, its own tail calls,
+  callee is sealed, as it calls only what was made before it, or what then raises, and it cannot be
+  redefined, and two levels deep otherwise, and a calling body two levels deep, as its calls could reach it again. One whose code is a loop, its own tail calls,
   carries `(Params Body loop Kinds)`, Kinds saying where each parameter goes, and such a definition
   inlines it where the callee is sealed, two levels deep at most, as a loop of its own (above): its arguments stay arguments, and
   its calls of itself stay calls, which the loop makes jumps. The other arguments are bound to fresh variables, then the

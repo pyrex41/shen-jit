@@ -57,7 +57,9 @@
 \\ the body inlines little more than that code held; nor is it a level
 \\ (inlined-norm). So is a typed body, larger, which only code that keeps values
 \\ in registers inlines, where F is sealed: F's own code called nothing but, on
-\\ its way out, what was made before it. One whose code calls anything else,
+\\ its way out, what was made before it, or but on its way to a raise, as an
+\\ error's message is made, which no call comes back from. One whose code calls
+\\ anything else,
 \\ calling, is inlined into such code two levels deep, as those calls could reach
 \\ it again. A loop is inlined two levels deep, only where F is sealed: its own
 \\ calls of F go back to its head. None of these but a calling body is inlined

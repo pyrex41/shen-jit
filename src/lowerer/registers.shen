@@ -1358,7 +1358,8 @@
              ((or (not (value *typed*)) (not (computes? (instructions Code)))
                   (> (size Body) 800))
               Inline)
-             ((inlinable? F Body false) [Params Body (if (calls-only-made? (instructions Code)) typed calling)])
+             ((inlinable? F Body false)
+              [Params Body (if (or (calls-only-made? (instructions Code)) (calls-only-to-raise? (instructions Code))) typed calling)])
              \\ inlinable? with a name no body has, as Body calls F
              ((and (inlinable? shen-jit.lower.loop Body false)
                    (loops-in? (instructions Code))

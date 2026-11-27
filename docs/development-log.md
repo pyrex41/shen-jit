@@ -5660,6 +5660,18 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### Typed bodies whose calls only raise, inlined at any depth (2026-11-27, Apple M3 Max at load 5, against the commit before)
+
+- **What.** A typed body was inlined at any depth only if its code called nothing but, in tail position, what was
+  made before it; one whose error's message was made by calls was `calling`, inlined two levels deep. So a loop over
+  `buffer.u16-be` inlined it, but not `buffer.field-offset` under it, which stayed a call whose value the loop used,
+  and the loop was boxed. Code that calls only on its way to a raise is now `typed` too: nothing comes back from such
+  a call, so it cannot call back into what inlines it. The review's idea.
+- **Measured.** ns a byte over 1 MiB, alternated: a loop over `buffer.u16-be` 2.83 to 2.03, and now in registers;
+  over `buffer.u32-be` 1.44 to 1.18. Loading `buffer`, `json`, `grammar` and `http/server` (5 runs, medians): 34.4,
+  108.7, 93.2 and 143.6 ms before, 34.3, 107.4, 92.4 and 144.4 after. `bench-numeric`'s typed programs and tracer,
+  built by each and alternated 7 times, and mandelbrot and matmul 15 times more: unchanged, the checks equal.
+
 ### A byte's index tested by one unsigned comparison (2026-11-27, Apple M3 Max at load 2.7 to 4.6, against the commit before)
 
 - **What.** `buffer.u8` and `buffer.u8->` tested the index with `buffer.index`, a `bit-or` with 0 and `>= 0`, then
