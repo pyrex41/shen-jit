@@ -608,6 +608,8 @@ typedef struct {
     bool slow_prims;
     uint32_t floats, word_regs, vectors; /* how many of each register the code uses */
     uint32_t memory[CACHED_MEMORY], nmemory; /* the slots whose memory is cached (emit_memory_caches) */
+    size_t refresh[CACHED_MEMORY]; /* where the caches are worked out again, after a slot's one write */
+    uint32_t nrefresh, refreshed;
     /* Where memory is reached at one width and at word indices alone, the log2 of that width, and
        its lengths are limits on the index; else -1. */
     int8_t limit_size[CACHED_MEMORY];
@@ -1142,14 +1144,21 @@ static int word_access_size(uint32_t op)
 /* Memory in a loop: a parameter that a loop calling nothing never changes, and reads or stores
    through, has its base and lengths worked out once, on the way in. They hold until C runs, as
    only C can collect or kill a pointer, and fill works them out again after that, and after a
-   call, which register code, with a loop instruction, may make (home_count). Anything else gets
-   length 0, so that its first access takes the slow path, which says what is wrong; and a
-   read-only pointer gets 0 for stores. */
+   call, which register code, with a loop instruction, may make (home_count). So does a slot of
+   register code that one move or primitive writes, before the first loop and not into a test
+   of it that could take it along (fusion), as a view's storage read before the loop that reads
+   its bytes: its memory is worked out again just after that write, and until then the slot holds
+   what it held at entry, never memory another write gave it. Anything else gets length 0, so that
+   its first access takes the slow path, which says what is wrong; and a read-only pointer gets 0
+   for stores. */
 static void choose_cached_memory(Emit *e, const uint32_t *words, size_t nwords)
 {
     bool loop = false, raw = raw_loop(words, nwords);
+    size_t first_loop = nwords;
     for (size_t i = 0; i < nwords; i += insn_length(words + i)) {
         const uint32_t *p = words + i;
+        if (p[0] == OP_LOOP && first_loop == nwords)
+            first_loop = i;
         switch (p[0]) {
         case OP_CALL: case OP_CALL_SEALED: case OP_CALL_VALUE:
             if (!raw)
@@ -1174,13 +1183,28 @@ static void choose_cached_memory(Emit *e, const uint32_t *words, size_t nwords)
     }
     for (size_t i = 0; loop && i < nwords && e->nmemory < CACHED_MEMORY; i += insn_length(words + i)) {
         uint32_t m = memory_operand(words + i);
-        bool usable = m != NONE && !(m & OPERAND_CONST) && m >= 2 && m < e->arity + 2;
+        bool usable = m != NONE && !(m & OPERAND_CONST) && m >= 2;
         for (uint32_t k = 0; usable && k < e->nmemory; k++)
             usable = e->memory[k] != m;
+        size_t writer = nwords;
+        uint32_t writes = 0;
         for (size_t j = 0; usable && j < nwords; j += insn_length(words + j))
-            usable = !writes_slot(words + j, m);
-        if (usable)
+            if (writes_slot(words + j, m)) {
+                writes++;
+                writer = j;
+            }
+        if (!usable)
+            continue;
+        if (m < e->arity + 2 && writes == 0)
             e->memory[e->nmemory++] = m;
+        else if (m >= e->arity + 2 && raw && writes == 1 && writer < first_loop
+                 && (words[writer] == OP_MOVE || words[writer] == OP_PRIM)) {
+            size_t next = writer + insn_length(words + writer);
+            if (next < nwords && !reads_slot(words + next, m)) {
+                e->refresh[e->nrefresh++] = next;
+                e->memory[e->nmemory++] = m;
+            }
+        }
     }
 }
 
@@ -4335,6 +4359,11 @@ static void *compile_code(VM *vm, V code)
     size_t mark = 0;
     for (size_t i = 0; i < nwords; i += insn_length(words + i)) {
         const uint32_t *p = words + i;
+        for (uint32_t k = 0; k < e.nrefresh; k++)
+            if (!(e.refreshed & 1u << k) && e.refresh[k] <= i) {
+                e.refreshed |= 1u << k;
+                emit_memory_caches(&e);
+            }
         uint32_t pre = e.cached;
         size_t first_slow = e.nslow;
         while (e.ninl && e.inl_end[e.ninl - 1] <= i) { /* past the end of an inlined body */

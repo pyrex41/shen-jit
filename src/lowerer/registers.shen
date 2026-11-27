@@ -98,13 +98,16 @@
                       (layout-env Params Layout))
           Looping (and (cons? Calls) (or (element? F Sealed) (shen-jit.sealed? F) (sealing?)))
           Hoisted (if Looping (hoisted-check Env F Params Kept Body) [])
-          Ahead (if (cons? Hoisted) (shen-jit.lower.effect B Env (hd Hoisted) (+ 2 (length Params))) skip)
+          Ahead (if (cons? Hoisted)
+                    (ahead B Env (hd Hoisted) (+ 2 (length Params)))
+                    [Env (+ 2 (length Params))])
+          Within (hd Ahead)
           Inner (if (cons? Hoisted) (second Hoisted) Body)
           Loop (if Looping
                    (let L (new-label B)
-                     (do (emit B [loop L]) (address-> B 13 [[L Layout Params F (head-tested Env Inner Layout)]])))
+                     (do (emit B [loop L]) (address-> B 13 [[L Layout Params F (head-tested Within Inner Layout)]])))
                    skip)
-          Done (expr B Env Inner tail (+ 2 (length Params)))
+          Done (expr B Within Inner tail (second Ahead))
        (if (and (keeps-nothing-across? (<-address B 3)) (computes? (<-address B 3)))
            (code-form B)
            [])))
@@ -113,8 +116,14 @@
 \\ raise, one branch of it goes round and the other does not, and the branch that goes round meets a
 \\ check (shen-jit.guard) of a parameter that each round passes on as it is, before anything that may
 \\ raise or write, the check runs once before the loop, when the test would go round, and is its
-\\ argument in that branch from then on. A loop that calls nothing and kills no pointer changes
-\\ nothing that the check found. [Before Body], or [] where there is none.
+\\ argument in that branch from then on. A loop that calls nothing, kills no pointer and writes into no
+\\ object changes nothing that the check found, nor any field of the parameter: those that branch reads
+\\ before any call, and outside loops inlined in it and closures, are read before the loop too, after
+\\ the check, unless the branch tests the parameter's type again, as a match of one of several structs
+\\ does, where a field of one may be past the end of another. [[P C Truth Check Fields] Body], or []
+\\ where there is none: P is the parameter, C the test and Truth what it is where it goes round, and
+\\ Fields each [X Op I], X the variable the branch reads field I as, by Op, shen-jit.field or
+\\ shen-jit.field-word.
 (define hoisted-check
   Env F Params Kept Body -> (hoisted-in Env F (length Params) (kept-names Params Kept) Body)
       where (not (writes-objects? Body))
@@ -142,18 +151,109 @@
   Env F N Kept [if C X Y]
   -> (let Round [(cons? (self-calls F N X)) (cons? (self-calls F N Y))]
        (cond ((not (test-only? Env [] C)) [])
-             ((= Round [true false]) (hoisted-branch Env Kept C true X (/. X2 [if C X2 Y])))
-             ((= Round [false true]) (hoisted-branch Env Kept C false Y (/. Y2 [if C X Y2])))
+             ((= Round [true false]) (hoisted-branch F Env Kept C true X (/. X2 [if C X2 Y])))
+             ((= Round [false true]) (hoisted-branch F Env Kept C false Y (/. Y2 [if C X Y2])))
              (true [])))
   _ _ _ _ _ -> [])
 
 (define hoisted-branch
-  Env Kept C Truth Branch Rebuild
-  -> (let Check (first-check Env (shen-jit.lower.below Env C Truth) [] Branch)
+  F Env Kept C Truth Branch Rebuild
+  -> (let Check (first-check F Env (shen-jit.lower.below Env C Truth) [] Branch)
        (if (and (cons? Check) (element? (hd Check) Kept))
-           [(if Truth [if C (second Check) [const 0]] [if C [const 0] (second Check)])
-            (Rebuild (without-check (hd Check) (check-of (second Check)) [] Branch))]
+           (let P (hd Check)
+                Unchecked (without-check P (check-of (second Check)) [] Branch)
+                Fields (if (tests-type? P [] Unchecked)
+                           []
+                           (map (/. Read [(shen-jit.lower.fresh field) | Read]) (field-reads P [] Unchecked [])))
+             [[P C Truth (second Check) Fields] (Rebuild (with-fields P [] Fields Unchecked))])
            [])))
+
+\\ Whether X tests whether P is a struct of some kind, as a struct's predicate does.
+(define tests-type?
+  _ _ [const _] -> false
+  P As [prim shen-jit.tagged? [[var Y] _]] -> true where (= (alias-root Y As) P)
+  P As [let X [var Y] Body] -> (tests-type? P [[X | (alias-root Y As)] | As] Body)
+  P As [let X V Body] -> (or (tests-type? P As V) (tests-type? P [[X | (bound-as As X V)] | As] Body))
+  P As [X | Xs] -> (or (tests-type? P As X) (tests-type? P As Xs))
+  _ _ _ -> false)
+
+\\ The fields of P that X reads where with-fields puts them, each [Op I] once, Reads those found before.
+(define field-reads
+  _ _ [const _] Reads -> Reads
+  _ _ [let shen-jit.lower.loop _ _] Reads -> Reads
+  _ _ [lambda _ _] Reads -> Reads
+  P As [prim Op [[var Y] [const I]]] Reads -> (adjoin [Op I] Reads)
+      where (and (element? Op [shen-jit.field shen-jit.field-word]) (= (alias-root Y As) P))
+  P As [let X [var Y] Body] Reads -> (field-reads P [[X | (alias-root Y As)] | As] Body Reads)
+  P As [let X V Body] Reads -> (let In (field-reads P As V Reads)
+                                 (if (calls? V) In (field-reads P [[X | (bound-as As X V)] | As] Body In)))
+  P As [if C X Y] Reads -> (let In (field-reads P As C Reads)
+                             (if (calls? C) In (field-reads P As Y (field-reads P As X In))))
+  P As [Op | Parts] Reads -> (field-reads-in P As Parts Reads) where (element? Op [do and or])
+  P As [Op _ Args] Reads -> (field-reads-in P As Args Reads) where (element? Op [prim call])
+  _ _ _ Reads -> Reads)
+
+(define field-reads-in
+  _ _ [] Reads -> Reads
+  P As [X | Xs] Reads -> (let In (field-reads P As X Reads) (if (calls? X) In (field-reads-in P As Xs In))))
+
+\\ X with each of those reads as the variable it was put in, where without-check would rewrite.
+(define with-fields
+  _ _ _ [const K] -> [const K]
+  _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
+  _ _ _ [lambda X Body] -> [lambda X Body]
+  P As Fields [prim Op [[var Y] [const I]]] -> (field-variable Op I Fields [prim Op [[var Y] [const I]]])
+      where (and (element? Op [shen-jit.field shen-jit.field-word]) (= (alias-root Y As) P))
+  P As Fields [let X [var Y] Body] -> [let X [var Y] (with-fields P [[X | (alias-root Y As)] | As] Fields Body)]
+  P As Fields [let X V Body] -> [let X (with-fields P As Fields V)
+                                      (if (calls? V) Body (with-fields P [[X | (bound-as As X V)] | As] Fields Body))]
+  P As Fields [if C X Y] -> (if (calls? C)
+                                [if (with-fields P As Fields C) X Y]
+                                [if (with-fields P As Fields C) (with-fields P As Fields X) (with-fields P As Fields Y)])
+  P As Fields [Op | Parts] -> [Op | (with-fields-in P As Fields Parts)] where (element? Op [do and or])
+  P As Fields [Op F Args] -> [Op F (with-fields-in P As Fields Args)] where (element? Op [prim call])
+  _ _ _ X -> X)
+
+(define with-fields-in
+  _ _ _ [] -> []
+  P As Fields [X | Xs] -> [(with-fields P As Fields X) | (if (calls? X) Xs (with-fields-in P As Fields Xs))])
+
+(define field-variable
+  _ _ [] Read -> Read
+  Op I [[X Op I] | _] _ -> [var X]
+  Op I [_ | Fields] Read -> (field-variable Op I Fields Read))
+
+\\ Before the loop: the test, the check where the test goes round, and there the fields, each fixnum read
+\\ into a word register of its own and anything else into a slot of its own, from Top up, which the
+\\ loop then keeps and nothing else writes, so that the JIT may keep the memory it holds as it keeps a
+\\ parameter's: the test and the check work above them. The loop's environment and its first free slot.
+(define ahead
+  B Env [P C Truth Check Fields] Top
+  -> (let Free (+ Top (length (slot-fields Fields)))
+          Reserved (if (> Free Top) (reserve B (- Free 1)) B)
+          Skip (new-label B)
+          Tested (if Truth
+                     (test B Env C Skip Free)
+                     (let Go (new-label B)
+                       (do (test B Env C Go Free) (emit B [jump Skip]) (emit B [label Go]))))
+          Checked (shen-jit.lower.effect B Env Check Free)
+          Placed (place-fields B Env P Fields Top Free [])
+          Joined (emit B [label Skip])
+       [Placed Free]))
+
+(define slot-fields
+  [] -> []
+  [[X shen-jit.field I] | Fields] -> [[X shen-jit.field I] | (slot-fields Fields)]
+  [_ | Fields] -> (slot-fields Fields))
+
+(define place-fields
+  _ Env _ [] _ _ Bound -> (append Bound Env)
+  B Env P [[X shen-jit.field I] | Fields] At Free Bound
+  -> (do (shen-jit.lower.value B Env [prim shen-jit.field [[var P] [const I]]] At (+ At 1))
+         (place-fields B Env P Fields (+ At 1) Free [[X | At] | Bound]))
+  B Env P [[X shen-jit.field-word I] | Fields] At Free Bound
+  -> (let W (word-from B (read-slot B Env shen-jit.field-word [[var P] [const I]] Free))
+       (place-fields B Env P Fields At Free [[X word W] | Bound])))
 
 (define check-of
   [let _ _ [let inlining [const G] _]] -> G)
@@ -200,32 +300,42 @@
 \\ check, [P Check], P the parameter that it checks and Check it, of P itself; or stop, for anything else.
 \\ A check of one argument, inlined, is its parameter bound to that argument around its body.
 (define first-check
-  _ _ _ [var _] -> pure
-  _ _ _ [const _] -> pure
-  _ _ As [let X [var Y] [let inlining [const G] Body]]
+  _ _ _ _ [var _] -> pure
+  _ _ _ _ [const _] -> pure
+  _ _ _ As [let X [var Y] [let inlining [const G] Body]]
   -> (let P (alias-root Y As)
        [P [let X [var P] [let inlining [const G] Body]]])
       where (guard? G)
-  _ _ _ [let shen-jit.lower.loop _ _] -> stop
-  Env W As [let inlining _ Body] -> (first-check Env W As Body)
-  Env W As [let X V Body]
-  -> (let First (first-check Env W As V)
+  _ _ _ _ [let shen-jit.lower.loop _ _] -> stop
+  F Env W As [let inlining _ Body] -> (first-check F Env W As Body)
+  F Env W As [let X V Body]
+  -> (let First (first-check F Env W As V)
        (if (= First pure)
-           (first-check Env W [[X | (bound-as As X V)] | As] Body)
+           (first-check F Env W [[X | (bound-as As X V)] | As] Body)
            First))
-  Env W As [prim + [[var X] [const K]]] -> pure
+  _ Env W As [prim + [[var X] [const K]]] -> pure
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
-  Env W As [do X Y] -> (let First (first-check Env W As X) (if (= First pure) (first-check Env W As Y) First))
-  Env W As [prim _ Args] -> (first-check-in Env W As Args)
-  Env W As [call _ Args] -> (first-check-in Env W As Args)
-  Env W As [if C _ _] -> (let First (first-check Env W As C) (if (= First pure) stop First))
-  _ _ _ _ -> stop)
+  F Env W As [do X Y] -> (let First (first-check F Env W As X) (if (= First pure) (first-check F Env W As Y) First))
+  F Env W As [prim _ Args] -> (first-check-in F Env W As Args false)
+  F Env W As [call G Args] -> (first-check-in F Env W As Args (= G F))
+  F Env W As [if C _ _] -> (let First (first-check F Env W As C) (if (= First pure) stop First))
+  _ _ _ _ _ -> stop)
 
-\\ What arguments meet first, left to right, and then what takes them, which may raise or write.
+\\ What arguments meet first, left to right, and then what takes them, which may raise or write. An
+\\ argument of the loop's own call (Own) that steps the word register the head test bounds by a
+\\ constant that is not negative raises nothing here: register code leaves such a step unchecked until
+\\ that test (stepping).
 (define first-check-in
-  _ _ _ [] -> stop
-  Env W As [A | Args] -> (let First (first-check Env W As A)
-                           (if (= First pure) (first-check-in Env W As Args) First)))
+  _ _ _ _ [] _ -> stop
+  F Env W As [A | Args] Own -> (let First (if (and Own (steps-headed? Env W As A)) pure (first-check F Env W As A))
+                                 (if (= First pure) (first-check-in F Env W As Args Own) First)))
+
+(define steps-headed?
+  Env W As [let inlining _ A] -> (steps-headed? Env W As A)
+  Env W As [let X [var Y] A] -> (steps-headed? Env W [[X | (alias-root Y As)] | As] A)
+  Env W As [prim + [[var X] [const K]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
+  Env W As [prim + [[const K] [var X]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
+  _ _ _ _ -> false)
 
 \\ X with each check of P by G, the one made before the loop, the value it gives being its argument,
 \\ as that argument; a let of what only names P then binds P itself, which no move copies. What runs

@@ -634,7 +634,7 @@ Foreign functions are procedures entered through one shared stub, so a call need
 [ffi.md](ffi.md).
 
 Memory outside the heap is a pointer with a length, and the byte primitives take one as they take a buffer. Their compiled code tests for a buffer, as it always has, so a buffer's path
-is unchanged. A loop that calls nothing and reads through a parameter it never changes works these out once on the way in ([bytecode.md](bytecode.md), "Byte buffers and bit operations"). Otherwise, what is not a buffer leaves through an out-of-line block that tests for a pointer, loads its length and address into the registers the buffer's length and base would be in, and comes back for the
+is unchanged. A loop that calls nothing and reads through a parameter it never changes, or through a slot written once before it, works these out once on the way in ([bytecode.md](bytecode.md), "Byte buffers and bit operations"). Otherwise, what is not a buffer leaves through an out-of-line block that tests for a pointer, loads its length and address into the registers the buffer's length and base would be in, and comes back for the
 same bounds check and access. A pointer that is dead or has no length has length 0, so nothing else needs to test for that.
 
 ## Datalog

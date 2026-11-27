@@ -5660,6 +5660,26 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### A checked view's fields read before the loop, again (2026-11-27, Apple M3 Max at load 3.3, against the commit before)
+
+- **What.** The field hoist taken back after the review (below), redone so that each of its wrong answers is ruled
+  out. Reads of the checked parameter's fields are collected and replaced exactly where `without-check` rewrites:
+  before any call but an error's message, not in a loop inlined in the body nor in a closure. Nothing writes into an
+  object in such a body, as the hoist is refused there, so no field changes between rounds. A branch that tests the
+  parameter's type again (`shen-jit.tagged?`), as a match among several structs does, hoists no field, as one
+  struct's field may be past the end of another. Fixnums go into word registers, the rest into slots of their own,
+  and the JIT again keeps memory in a slot that one `move` or `prim` writes before the first `loop`, worked out
+  just after the write (sound by the review's reading). Also: in the loop's own call, a step of the counter the
+  head test bounds by any constant that is not negative now passes before a check, as register code leaves it
+  unchecked until that test; a loop over `buffer.u16-be`, stepping by 2, had kept its check.
+- **Measured.** ns a byte over 1 MiB: a sum with `buffer.u8` 1.54 to 0.80, a fill with `buffer.u8->` 1.62 to
+  1.05, a loop over `buffer.u16-be` 1.94 to 0.62 and over `buffer.u32-be` 1.14 to 0.63. The sum over the storage
+  itself is 0.51.
+- **Checked.** `tests/buffer_registers.shen`, 24, also under `SHEN_JIT_GC_STRESS=1`: no field read is left in the
+  loop; a 16-bit loop stepping by 2 is checked before it; a branch that tests the view's type again keeps its field
+  reads; a field read after a call on a way out sees what the call changed (the review's second wrong answer); a
+  loop inlined in the body whose view changes reads its own (the first).
+
 ### Typed bodies whose calls only raise, inlined at any depth (2026-11-27, Apple M3 Max at load 5, against the commit before)
 
 - **What.** A typed body was inlined at any depth only if its code called nothing but, in tail position, what was

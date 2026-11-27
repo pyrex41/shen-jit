@@ -279,7 +279,8 @@ a string to write into.
 Code that loops, calls nothing and has no handlers, and reads or stores through a parameter it never changes, works out that memory's base and lengths once, on the way in, for any code,
 written by hand or not, however many loops it has, for eight parameters at most where integer registers are many, as on arm64, and four
 where they are few, as on x86-64. Code with a `loop` may call too: the lowerer makes it only where each call leads out, to a raise or a
-return, as an error's message is made. They hold until C runs or a function is called, as only C can collect or kill a pointer, and they are worked out again each time. What is not memory gets length 0, so that its first access raises as it would have, and a read-only pointer or a string gets 0 for stores. Memory reached only at word indices, all of bytes or all of elements of one size, keeps limits in place of lengths, the first index without room for the narrowest width it is reached at, so that an access at that width is one comparison, a wider one a second, of its last byte, and what is in registers is used where it is.
+return, as an error's message is made; and such code may keep memory in a slot that one `move` or `prim` writes before the first
+`loop`, worked out just after that write. They hold until C runs or a function is called, as only C can collect or kill a pointer, and they are worked out again each time. What is not memory gets length 0, so that its first access raises as it would have, and a read-only pointer or a string gets 0 for stores. Memory reached only at word indices, all of bytes or all of elements of one size, keeps limits in place of lengths, the first index without room for the narrowest width it is reached at, so that an access at that width is one comparison, a wider one a second, of its last byte, and what is in registers is used where it is.
 
 | Form | Result |
 | --- | --- |
@@ -497,7 +498,9 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
   - A check of a parameter that those calls pass on as it is runs once, before the `loop`, where the test
     at the head of the body can neither raise nor write, as a comparison of fixnums in registers does, one
     of its branches calls the definition and the other does not, and that branch meets the check first,
-    past variables, constants and steps of 0 or 1 of a parameter that the test finds below a fixnum. A
+    past variables, constants and steps of 0 or 1 of a parameter that the test finds below a fixnum, or in
+    the definition's own call steps of it by any constant that is not negative, which stay unchecked until
+    that test. A
     check is a function of one argument declared with `(shen-jit.guard F)`: it gives that argument back or
     raises, and what it finds holds while a loop runs that calls nothing, kills no pointer and writes into
     no object, as `buffer.check` of a view. Before the head the test runs, and the check if the test would
@@ -506,7 +509,10 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     would. A body that kills a pointer or writes into an object, as `address->` does, keeps its checks; so
     does what runs after a call, as on a way out, since the call may change what they find, but for the
     calls that make an error's message, after which it raises; and so does a loop inlined in the body, whose
-    parameters change each round.
+    parameters change each round. The fields of the parameter that the branch reads where its checks go
+    are read before the loop too, after the check, unless the branch tests the parameter's type again, as a
+    match among several structs does: a fixnum into a word register of its own, anything else into a slot
+    of its own, which the JIT can keep memory in, as a view's storage.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to

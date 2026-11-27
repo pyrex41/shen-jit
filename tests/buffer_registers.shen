@@ -28,6 +28,14 @@
   F -> (trap-error (do (thaw F) none) (/. E (error-to-string E))))
 
 \\ The instructions after a loop's head, and whether some inlines F.
+(define buffer-registers.reads-field?
+  [] -> false
+  [[prim _ shen-jit.field | _] | _] -> true
+  [_ | Is] -> (buffer-registers.reads-field? Is))
+
+(define buffer-registers.loops?
+  Is -> (element? loop (map (fn hd) Is)))
+
 (define buffer-registers.in-loop
   [] -> []
   [[loop _] | Is] -> Is
@@ -57,8 +65,19 @@
 \\ The view's check runs once, before the loop, and only if the loop goes round: a view that is not
 \\ whole raises as it did in the first round, and goes unchecked where no round reads it.
 (let Is (buffer-registers.instructions buffer-loop.sum)
-  (buffer-registers.check "the view checked before the loop, not in it" [true false]
-    [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))]))
+  (buffer-registers.check "the view checked before the loop, not in it, and its fields read there" [true false false]
+    [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-registers.reads-field? (buffer-registers.in-loop Is))]))
+(let Is (buffer-registers.instructions buffer-loop.sum16)
+  (buffer-registers.check "a loop stepping by 2, checked before it" [true false false 50374]
+    [(buffer-registers.loops? Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-registers.reads-field? (buffer-registers.in-loop Is))
+     (buffer-loop.sum16 (buffer.from-string "abcd") 0 4 0)]))
+(let Is (buffer-registers.instructions buffer-loop.typed-again)
+  (buffer-registers.check "a branch that tests the type again reads its fields in the loop" [false true 297]
+    [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-registers.reads-field? (buffer-registers.in-loop Is))
+     (buffer-loop.typed-again (buffer.from-string "abc") 0 3 0)]))
 (let Short (buffer.make (shen-jit.bytes 2) 0 3)
   (do (buffer-registers.check "a view longer than its storage" "buffer: backing storage is shorter than the view"
         (buffer-registers.error (freeze (buffer-loop.sum Short 0 3 0))))
@@ -82,9 +101,6 @@
       (buffer-registers.check "past the end, after the writes before it" ["buffer: range 4 + 1 exceeds 4 bytes" 9]
         [(buffer-registers.error (freeze (buffer-loop.fill V 2 5 9))) (buffer.u8 V 3)])))
 
-(define buffer-registers.loops?
-  Is -> (element? loop (map (fn hd) Is)))
-
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks out of the loop" [false 194]
     [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
@@ -99,6 +115,7 @@
 
 \\ A check that a call can change is checked again after that call, on a way out.
 (shen-jit.guard buffer-loop.open-door)
+(shen-jit.guard buffer-loop.named)
 (tc +)
 (load "tests/buffer_guarded.shen")
 (tc -)
@@ -106,6 +123,8 @@
   (buffer-registers.check "a check after a call stays" [true true "door: closed"]
     [(buffer-registers.loops? Is) (buffer-registers.inlines? buffer-loop.open-door (buffer-registers.in-loop Is))
      (buffer-registers.error (freeze (buffer-guarded.walk (buffer-loop.door.make true) (shen-jit.bytes 8) 0 5 0)))]))
+(buffer-registers.check "a field read after a call sees what the call changed" 100
+  (buffer-guarded.names (buffer-loop.tag.make "old") (shen-jit.bytes 8) 0 5 0))
 (buffer-registers.check "a check takes one argument" "shen-jit.guard: buffer-registers.check is no function of one argument"
   (buffer-registers.error (freeze (shen-jit.guard buffer-registers.check))))
 

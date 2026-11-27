@@ -13,7 +13,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - `buffer.make` refuses a start below 0 or past the end, and `buffer.u8` and `buffer.u8->` test an index with one comparison.
 - A typed loop over `buffer.u16-be`, `buffer.u32-be` and the other wider accessors runs in registers: typed helpers whose only calls make an error's message are inlined at any depth.
-- A typed loop that reads or writes one view with `buffer.u8` or `buffer.u8->`, passing the view on as it is, checks the view once, before the loop, instead of each round: summing or filling a view's bytes takes about half the time.
+- A typed loop that reads or writes one view with `buffer.u8`, `buffer.u8->`, `buffer.u16-be` and the other accessors, passing the view on as it is, checks the view and reads its fields once, before the loop, instead of each round: summing or filling a view's bytes takes a quarter to a third of the time it took.
 - Typed loops keep their values and the memory they read in registers even where an error's message is made by calls.
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 
