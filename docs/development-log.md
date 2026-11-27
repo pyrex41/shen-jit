@@ -5660,6 +5660,23 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### A byte's index tested by one unsigned comparison (2026-11-27, Apple M3 Max at load 2.7 to 4.6, against the commit before)
+
+- **What.** `buffer.u8` and `buffer.u8->` tested the index with `buffer.index`, a `bit-or` with 0 and `>= 0`, then
+  `< length`: three instructions and two branches each byte. A view's length is now never negative, as
+  `buffer.make` refuses a start below 0 or past the end (`wrap` and `slice` already made only such views), so
+  `0 <= I < length` is `I < length` as unsigned words, one `word-unless-u<` (`buffer.below?`), and only where it
+  fails is it told which error. The review's idea.
+- **Measured.** Interleaved, 5 runs each, medians, ns a byte over 1 MiB: a typed loop with the check hoisted 1.66
+  to 1.54; one whose head test keeps the check in the loop 3.56 to 3.47; untyped code calling `buffer.u8` each byte
+  4.79 to 4.68.
+- **Rejected first: testing `0 <= start <= end` in `buffer.check`.** The same comparison, but the check read the
+  view's start and end twice more and built a Boolean for `not`: the hoisted loop gained as much, the loop that
+  checks each round lost 28% (3.58 to 4.60) and untyped calls 35% (4.84 to 6.53). Every view is made once and read
+  many times, so the test went to `buffer.make`.
+- **Left:** the length's overflow test each round. Without it, `end - start` would need word arithmetic whose way back
+  to a fixnum is checked too, which saves nothing.
+
 ### A review of the hoisted check (2026-11-27, Apple M3 Max at load 3.7, against the commit before)
 
 - **What it found in the check's hoist,** besides the fields (below): a check after a call on a way out was taken out

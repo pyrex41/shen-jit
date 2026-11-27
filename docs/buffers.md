@@ -17,6 +17,7 @@ transport EOF declaration. Failed captures and movement leave its position uncha
 | --- | --- |
 | `buffer.new N`, `buffer.from-string S` | A view over fresh managed bytes, zeroed or copied from S |
 | `buffer.wrap Storage` | Borrow an existing managed buffer or sized pointer |
+| `buffer.make Storage Start End` | A view of Storage from owner-relative Start to End, refused unless 0 <= Start <= End; that Storage reaches End is checked at each access |
 | `buffer.slice V Start Count` | A subview relative to V, bounded by V rather than the whole owner |
 | `buffer.length V`, `buffer.owner V`, `buffer.offset V`, `buffer.end V` | Logical length, original owner and owner-relative start/exclusive end |
 | `buffer.offset-at V I N` | Owner-relative offset of the N bytes at relative offset I, checked, for code that then stores into the owner itself, as `write-layout` does |

@@ -12,8 +12,12 @@
   (export append! append-byte! builder builder-length bytes copy-into!
     buffer.cursor => cursor equal? finish from-string make new slice storage buffer.string => string wrap)
 
+\\ A view's start is not negative and not past its end, so that its length is not negative, which the
+\\ accessors' one unsigned comparison relies on; that its storage reaches the end, check tests.
 (define make
-  Storage Start End -> (view.make Storage Start End))
+  Storage Start End -> (view.make Storage Start End)
+      where (and (shen-jit.fixnum? Start) (shen-jit.fixnum? End) (<= 0 Start) (<= Start End))
+  _ Start End -> (error "buffer: ~S to ~S is no range of a view" Start End))
 
 \\ check gives back a view it finds whole, and what it found holds while a loop that calls nothing and
 \\ kills no pointer runs: a typed loop over one view checks it once.

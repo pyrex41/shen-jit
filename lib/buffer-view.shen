@@ -4,6 +4,7 @@
 (shen.x.namespace buffer
   (use shen-jit)
   (import struct defstruct)
+  (externals [wof wu<])
   (export view view? view.end view.owner view.start)
 
 (define show-view
@@ -14,6 +15,13 @@
   (owner : storage)
   (start : fixnum)
   (end : fixnum))
+
+\\ Whether 0 <= I < N, for an N that is not negative: I below N as unsigned 64-bit words, which typed
+\\ code compares in one instruction, as a negative I is above any such N.
+(define below?
+  I N -> (shen-jit.word-op wu< (shen-jit.word-op wof I 0) (shen-jit.word-op wof N 0)))
+
+(declare below? [fixnum --> [fixnum --> boolean]])
 
 \\ Additional native signatures for checked view operations.
 (declare shen-jit.pointer? [A --> boolean])

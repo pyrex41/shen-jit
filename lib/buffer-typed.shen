@@ -63,26 +63,33 @@
   {view --> fixnum}
   V -> (let Checked (check V) (fx- (view.end Checked) (view.start Checked))))
 
-\\ A byte read or written at I: range's tests for one byte, made here for the same reason.
+\\ A byte read or written at I: range's tests for one byte, made here for the same reason. A view's
+\\ length is not negative, as make, wrap and slice see to, so one unsigned comparison tests both ends;
+\\ only where it fails is it told which.
 (define u8
   {view --> fixnum --> fixnum}
   V I -> (let Checked (check V)
               Start (view.start Checked)
               Length (fx- (view.end Checked) Start)
-              At (index I)
-           (if (fx< At Length)
-               (shen-jit.u8 (view.owner Checked) (fx+ Start At))
-               (error "buffer: range ~A + ~A exceeds ~A bytes" At 1 Length))))
+           (if (below? I Length)
+               (shen-jit.u8 (view.owner Checked) (fx+ Start I))
+               (outside I 1 Length))))
 
 (define u8->
   {view --> fixnum --> fixnum --> view}
   V I Byte -> (let Checked (check V)
                    Start (view.start Checked)
                    Length (fx- (view.end Checked) Start)
-                   At (index I)
-                (if (fx< At Length)
-                    (do (shen-jit.u8! (view.owner Checked) (fx+ Start At) Byte) V)
-                    (error "buffer: range ~A + ~A exceeds ~A bytes" At 1 Length))))
+                (if (below? I Length)
+                    (do (shen-jit.u8! (view.owner Checked) (fx+ Start I) Byte) V)
+                    (outside I 1 Length))))
+
+\\ The error of N bytes at I that are not all within Length.
+(define outside
+  {fixnum --> fixnum --> fixnum --> A}
+  I N Length -> (if (fx< I 0)
+                    (error "buffer: ~S is not a nonnegative index" I)
+                    (error "buffer: range ~A + ~A exceeds ~A bytes" I N Length)))
 
 \\ Where a field of Width bytes at I starts in the storage: range's tests for a width that is not
 \\ negative, made here as u8 makes them, so that an accessor's code calls nothing.
