@@ -5660,6 +5660,24 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### A review of the hoisted check (2026-11-27, Apple M3 Max at load 3.7, against the commit before)
+
+- **What it found in the check's hoist,** besides the fields (below): a check after a call on a way out was taken out
+  too, though the call may change what it finds; a check of a struct that the loop writes into, by `address->` or the
+  primitives of dictionaries and Prolog's bindings, was hoisted; `shen-jit.guard` took a function of any arity, and
+  an inlined call of one with a number argument has the shape of a check of one; and a let of anything but another
+  name kept its own name as what it named, so that it could stand for a parameter of that name outside.
+- **Fixed.** Nothing that runs after a call is rewritten, but after the calls that make an error's message, which
+  then raises; a body that kills a pointer or writes into an object keeps its checks; `shen-jit.guard` refuses a
+  function that does not take one argument; a let of anything else names `[local X]`. Only the hoisted check, by the
+  same function, is taken out of the loop, where before any declared check of the parameter was. A let of a check's
+  result names the parameter too, so a second check of it goes, and a let that only renames the parameter binds it
+  itself, which drops a move each round.
+- **Checked.** `tests/buffer_registers.shen`, 21: a check after a call on a way out stays and raises (it fails with
+  the barrier taken away), two reads of one view a round both lose their checks, a loop that sets a struct's field
+  keeps its check, a function of three arguments is refused, and a loop inlined in the body whose view starts as the
+  checked one and changes each round reads its own. A view's sum, 1.68 ns a byte, and fill, 1.67, as before.
+
 ### Calls that only raise keep registers in typed loops (2026-11-27, Apple M3 Max at load 2.5 to 3.5, against the commit before)
 
 - **What.** The JIT kept no slot in registers and no memory for a definition with any call, though in register code

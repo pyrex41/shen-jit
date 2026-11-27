@@ -13,3 +13,28 @@
 \\ A loop that writes into the view it passes on, each round: the check goes before the loop.
 (define buffer-loop.fill {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Byte -> (if (fx>= I N) I (do (buffer.u8-> V I Byte) (buffer-loop.fill V (fx+ I 1) N Byte))))
+
+\\ Two reads of one view a round: both checks go before the loop.
+(define buffer-loop.pairs {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V I N Acc -> (if (fx>= I N) Acc (buffer-loop.pairs V (fx+ I 1) N (fx+ Acc (fx+ (buffer.u8 V I) (buffer.u8 V 0))))))
+
+\\ A loop inlined here whose view starts as the outer one's and changes each round: what it reads is its own.
+(define buffer-loop.end-of {buffer.view --> buffer.view --> fixnum --> fixnum}
+  U W K -> (if (fx>= K 1) (buffer.view.end U) (buffer-loop.end-of W U (fx+ K 1))))
+(define buffer-loop.with-ends {buffer.view --> buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V O I N Acc -> (if (fx>= I N)
+                     Acc
+                     (buffer-loop.with-ends V O (fx+ I 1) N (fx+ Acc (fx+ (buffer.u8 V I) (buffer-loop.end-of V O 0))))))
+
+\\ A door with a check that a call can change: declared a check in tests/buffer_registers.shen.
+(defstruct buffer-loop.door (mutable open : boolean))
+(define buffer-loop.open-door {buffer-loop.door --> buffer-loop.door}
+  D -> (if (buffer-loop.door.open D) D (simple-error "door: closed")))
+(define buffer-loop.shut {buffer-loop.door --> buffer-loop.door}
+  D -> (trap-error (buffer-loop.door.open-> D false) (/. E D)))
+
+\\ A loop that sets a struct's field each round writes into an object: its check stays in the loop.
+(define buffer-loop.mark-zeros {buffer.view --> fixnum --> fixnum --> buffer-loop.door --> fixnum}
+  V I N D -> (if (fx>= I N)
+                 I
+                 (do (buffer-loop.door.open-> D (fx= (buffer.u8 V I) 0)) (buffer-loop.mark-zeros V (fx+ I 1) N D))))

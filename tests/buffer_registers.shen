@@ -82,4 +82,31 @@
       (buffer-registers.check "past the end, after the writes before it" ["buffer: range 4 + 1 exceeds 4 bytes" 9]
         [(buffer-registers.error (freeze (buffer-loop.fill V 2 5 9))) (buffer.u8 V 3)])))
 
+(define buffer-registers.loops?
+  Is -> (element? loop (map (fn hd) Is)))
+
+(let Is (buffer-registers.instructions buffer-loop.pairs)
+  (buffer-registers.check "two reads of one view a round, both checks out of the loop" [false 194]
+    [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-loop.pairs (buffer.from-string "ab") 0 1 0)]))
+(let Is (buffer-registers.instructions buffer-loop.mark-zeros)
+     D (buffer-loop.door.make false)
+  (buffer-registers.check "a loop that writes into an object keeps its check" [true true 3 false]
+    [(buffer-registers.loops? Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-loop.mark-zeros (buffer.from-string "abc") 0 3 D) (buffer-loop.door.open D)]))
+(buffer-registers.check "a loop inlined whose view changes reads its own" 416
+  (buffer-loop.with-ends (buffer.from-string "aaaa") (buffer.from-string "zzzzzzz") 0 4 0))
+
+\\ A check that a call can change is checked again after that call, on a way out.
+(shen-jit.guard buffer-loop.open-door)
+(tc +)
+(load "tests/buffer_guarded.shen")
+(tc -)
+(let Is (buffer-registers.instructions buffer-guarded.walk)
+  (buffer-registers.check "a check after a call stays" [true true "door: closed"]
+    [(buffer-registers.loops? Is) (buffer-registers.inlines? buffer-loop.open-door (buffer-registers.in-loop Is))
+     (buffer-registers.error (freeze (buffer-guarded.walk (buffer-loop.door.make true) (shen-jit.bytes 8) 0 5 0)))]))
+(buffer-registers.check "a check takes one argument" "shen-jit.guard: buffer-registers.check is no function of one argument"
+  (buffer-registers.error (freeze (shen-jit.guard buffer-registers.check))))
+
 (output "~A passed, ~A failed~%" (value buffer-registers.passed) (value buffer-registers.failed))

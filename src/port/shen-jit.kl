@@ -608,12 +608,15 @@ Stage 1 registers its arity so that Shen code can call it."
 
 "(shen-jit.guard F) declares that F, as defined now, checks its one argument:
 it gives the argument back when it holds and raises otherwise, and what it
-finds cannot change while a loop runs that calls nothing and kills no pointer.
-A typed loop that passes the same argument on each round then checks it once,
-before the loop (docs/bytecode.md). Redefining F drops the claim. It gives F."
+finds cannot change while a loop runs that calls nothing, kills no pointer and
+writes into no object: not the contents of bytes. A typed loop that passes the
+same argument on each round then checks it once, before the loop
+(docs/bytecode.md). Redefining F drops the claim. It gives F."
 
 (defun shen-jit.guard (F)
-  (do (put F shen-jit.guard (cons (shen-jit.function F) true) (value *property-vector*)) F))
+  (if (= (arity F) 1)
+      (do (put F shen-jit.guard (cons (shen-jit.function F) true) (value *property-vector*)) F)
+      (simple-error (cn "shen-jit.guard: " (shen.app F " is no function of one argument" shen.a)))))
 
 "(shen-jit.code F) is F's bytecode, from lowering its KLambda again as
 define does. Kernel functions keep no

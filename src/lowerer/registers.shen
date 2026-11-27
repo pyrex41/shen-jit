@@ -117,8 +117,18 @@
 \\ nothing that the check found. [Before Body], or [] where there is none.
 (define hoisted-check
   Env F Params Kept Body -> (hoisted-in Env F (length Params) (kept-names Params Kept) Body)
-      where (not (shen-jit.lower.occurs? shen-jit.pointer-kill Body))
+      where (not (writes-objects? Body))
   _ _ _ _ _ -> [])
+
+\\ Whether X kills a pointer or writes into an object, in place, as a setter, a vector's store, a
+\\ dictionary or Prolog's bindings do: what a check found could change between rounds.
+(define writes-objects?
+  X -> (some-occurs? [shen-jit.pointer-kill address-> shen-jit.dict-put shen-jit.dict-remove shen-jit.newpv
+                      shen-jit.reserve-pvars shen-jit.gc shen-jit.gc-pvars] X))
+
+(define some-occurs?
+  [] _ -> false
+  [Op | Ops] X -> (or (shen-jit.lower.occurs? Op X) (some-occurs? Ops X)))
 
 (define kept-names
   [P | Ps] [true | Ks] -> [P | (kept-names Ps Ks)]
@@ -142,8 +152,11 @@
   -> (let Check (first-check Env (shen-jit.lower.below Env C Truth) [] Branch)
        (if (and (cons? Check) (element? (hd Check) Kept))
            [(if Truth [if C (second Check) [const 0]] [if C [const 0] (second Check)])
-            (Rebuild (without-check (hd Check) [] Branch))]
+            (Rebuild (without-check (hd Check) (check-of (second Check)) [] Branch))]
            [])))
+
+(define check-of
+  [let _ _ [let inlining [const G] _]] -> G)
 
 \\ Whether test C can neither raise nor write: a comparison of fixnums in word registers or constants,
 \\ through the lets of inlining. As holds what each let's variable is another name of.
@@ -158,8 +171,29 @@
   _ _ [const N] -> (shen-jit.fixnum? N)
   _ _ _ -> false)
 
+\\ What X names in As: a variable outside, as itself, or what a let made X another name of, or for a
+\\ let of anything else [local X], which names no variable outside.
 (define alias-root
   X As -> (let Binding (assoc X As) (if (cons? Binding) (tl Binding) X)))
+
+\\ What a let binds X to in As: the variable that V's value is, through lets that rename and checks,
+\\ which give their argument, as inlining leaves them, or else [local X].
+(define bound-as
+  As X V -> (let Root (value-root As V) (if (empty? Root) [local X] Root)))
+
+(define value-root
+  As [var Y] -> (alias-root Y As)
+  As [let _ [var Y] [let inlining [const G] _]] -> (alias-root Y As) where (guard? G)
+  As [let inlining _ V] -> (value-root As V)
+  As [let X [var Y] V] -> (value-root [[X | (alias-root Y As)] | As] V)
+  _ _ -> [])
+
+\\ The variable that V's value is, through lets that only rename, or [].
+(define renamed
+  As [var Y] -> (alias-root Y As)
+  As [let inlining _ V] -> (renamed As V)
+  As [let X [var Y] V] -> (renamed [[X | (alias-root Y As)] | As] V)
+  _ _ -> [])
 
 \\ What X meets first as it runs, past variables, constants and steps of 0 or 1 of word register W, which
 \\ the test at the loop's head finds below a fixnum, so that they cannot raise: pure, for nothing; a
@@ -177,7 +211,7 @@
   Env W As [let X V Body]
   -> (let First (first-check Env W As V)
        (if (= First pure)
-           (first-check Env W [[X | (if (= (hd V) var) (alias-root (second V) As) X)] | As] Body)
+           (first-check Env W [[X | (bound-as As X V)] | As] Body)
            First))
   Env W As [prim + [[var X] [const K]]] -> pure
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
@@ -193,18 +227,42 @@
   Env W As [A | Args] -> (let First (first-check Env W As A)
                            (if (= First pure) (first-check-in Env W As Args) First)))
 
-\\ X with each check of P, the value it gives being its argument, as that argument. An inlined loop
-\\ binds its parameters again each round, so its body keeps its checks.
+\\ X with each check of P by G, the one made before the loop, the value it gives being its argument,
+\\ as that argument; a let of what only names P then binds P itself, which no move copies. What runs
+\\ after a call, as on a way out, keeps its checks, as the call may have changed what they find; so
+\\ does the body of a loop inlined here, which binds its parameters again each round, and of a closure.
 (define without-check
-  _ _ [const K] -> [const K]
-  _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
-  P As [let X [var Y] [let inlining [const G] Body]] -> [var Y]
-      where (and (guard? G) (= (alias-root Y As) P))
-  P As [let X [var Y] Body] -> [let X [var Y] (without-check P [[X | (alias-root Y As)] | As] Body)]
-  P As [let X V Body] -> [let X (without-check P As V) (without-check P [[X | X] | As] Body)]
-  P As [lambda X Body] -> [lambda X (without-check P [[X | X] | As] Body)]
-  P As [X | Xs] -> (map (/. Z (without-check P As Z)) [X | Xs])
-  _ _ X -> X)
+  _ _ _ [const K] -> [const K]
+  _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
+  _ _ _ [lambda X Body] -> [lambda X Body]
+  P G As [let X [var Y] [let inlining [const G] Body]] -> [var Y]
+      where (= (alias-root Y As) P)
+  P G As [let X [var Y] Body] -> [let X [var Y] (without-check P G [[X | (alias-root Y As)] | As] Body)]
+  P G As [let X V Body]
+  -> (let Unchecked (without-check P G As V)
+          Named (= (renamed As Unchecked) P)
+       [let X (if Named [var P] Unchecked)
+            (if (calls? V) Body (without-check P G [[X | (if Named P (bound-as As X V))] | As] Body))])
+  P G As [if C X Y] -> (if (calls? C)
+                           [if (without-check P G As C) X Y]
+                           [if (without-check P G As C) (without-check P G As X) (without-check P G As Y)])
+  P G As [Op | Parts] -> [Op | (without-check-in P G As Parts)] where (element? Op [do and or])
+  P G As [Op F Args] -> [Op F (without-check-in P G As Args)] where (element? Op [prim call])
+  _ _ _ X -> X)
+
+\\ Each of Xs, which run in turn, until one that calls: those after it are left as they are.
+(define without-check-in
+  _ _ _ [] -> []
+  P G As [X | Xs] -> [(without-check P G As X) | (if (calls? X) Xs (without-check-in P G As Xs))])
+
+\\ Whether X calls a function or applies a closure anywhere, but in an error's message, which then raises:
+\\ nothing runs after that.
+(define calls?
+  [const _] -> false
+  [prim simple-error _] -> false
+  [Op | _] -> true where (element? Op [call apply])
+  [X | Xs] -> (or (calls? X) (calls? Xs))
+  _ -> false)
 
 \\ Whether F, as defined now, was declared a check (shen-jit.guard).
 (define guard?
