@@ -16,8 +16,8 @@
   (start : fixnum)
   (end : fixnum))
 
-\\ Whether 0 <= I < N, for an N that is not negative: I below N as unsigned 64-bit words, which typed
-\\ code compares in one instruction, as a negative I is above any such N.
+\\ Whether 0 <= I < N, for an N that is not negative: I below N as unsigned 64-bit words, as a negative I
+\\ is above any such N, which typed code compares in one instruction and other code without making them.
 (define below?
   I N -> (shen-jit.word-op wu< (shen-jit.word-op wof I 0) (shen-jit.word-op wof N 0)))
 

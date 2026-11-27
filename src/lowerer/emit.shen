@@ -9,7 +9,7 @@
   (use shen-jit)
   (externals [apply call-sealed call-value capture closure const entry exit goto jump jump-if-false
     jump-unless-entry label move none pop-handler prim push-handler skip slot tail-call
-    tail-call-sealed tail-call-value trap var])
+    tail-call-sealed tail-call-value trap var wof wu< wu<=])
 
 (define shen-jit.lower.slot
   X Env -> (let Binding (assoc X Env)
@@ -251,6 +251,10 @@
   B Env [prim Op Args] D Top
   -> (shen-jit.lower.if B Env [prim Op Args] [const true] [const false] D Top)
       where (unboxed-test? B Env Op Args)
+  B Env [prim shen-jit.word-op [[const Op] [prim shen-jit.word-op [[const wof] X [const _]]]
+                                           [prim shen-jit.word-op [[const wof] Y [const _]]]]] D Top
+  -> (value-h B Env (fixnum-order Op X Y) D Top)
+      where (element? Op [wu< wu<=])
   B Env [var X] D _ -> (load-var B Env X D)
   \\ A chain of conses with constant heads stays in one slot: only the innermost
   \\ reads other slots. A parameter's slot is left out, as nothing but a tail
@@ -409,11 +413,23 @@
       where (unboxed-test? B Env Op [X Y])
   B Env [prim shen-jit.word-op [[const Op] X Y]] Else Top -> (unboxed-test B Env Op X Y Else Top)
       where (unboxed-test? B Env shen-jit.word-op [[const Op] X Y])
+  B Env [prim shen-jit.word-op [[const Op] [prim shen-jit.word-op [[const wof] X [const _]]]
+                                           [prim shen-jit.word-op [[const wof] Y [const _]]]]] Else Top
+  -> (test B Env (fixnum-order Op X Y) Else Top)
+      where (element? Op [wu< wu<=])
   B Env [let X V Body] Else Top -> (let Bound (let-bound B Env X V Top) (test B (hd Bound) Body Else (tl Bound)))
   B Env [do X Y] Else Top -> (do (shen-jit.lower.effect B Env X Top)
                                  (test B Env Y Else Top))
   B Env X Else Top -> (emit B [jump-if-false (operand B Env X Top)
                                                               Else]))
+
+\\ Two fixnums compared as unsigned 64-bit words where no word register holds them, as in boxed
+\\ code, which would box each word: the fixnums with their sign bits flipped, compared as they are,
+\\ are in the same order, and the flip tests each for a fixnum, as making its word does. The sign
+\\ bit is the least fixnum, computed, as its literal's magnitude is past the greatest one.
+(define fixnum-order
+  Op X Y -> (let Sign [const (- -2305843009213693951 1)]
+              [prim (if (= Op wu<) < <=) [[prim shen-jit.bit-xor [X Sign]] [prim shen-jit.bit-xor [Y Sign]]]]))
 
 (define constant?
   [const _] -> true

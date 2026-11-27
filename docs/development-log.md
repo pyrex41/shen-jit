@@ -5711,6 +5711,13 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
 - **Then `buffer.field-offset`,** which the wider accessors use: `Width <= Length` and `I <= Length - Width` as one
   unsigned comparison, in place of `buffer.index` and a subtraction. Loops over `buffer.u16-be` 2.01 to 1.98 ns a byte
   and over `u32-be` 1.19 to 1.17, alternated 5 times at load 3.6.
+- **Then code outside registers,** where `buffer.below?` made both words, 8 new bytes each, at every call: untyped
+  code calling `buffer.u8` where the library's typed code is not in registers (not sealed, or without `optimise`)
+  took 60.4 ns a byte, where `buffer.index` had taken 8.5. Two fixnum comparisons in `below?` brought it to 7.6, but
+  cost the hoisted typed loop 0.81 to 1.02 and `u16-be`'s 0.62 to 0.65. The lowerer instead makes `wu<` and `wu<=`
+  of two `wof`s outside word registers `<` or `<=` of the fixnums with their sign bits flipped by `bit-xor`, in the
+  same order: 7.6 ns a byte there, and the rest unchanged (hoisted 0.80, checked each round 3.48, `u16-be` 0.61,
+  sealed untyped 4.75), alternated 5 times at load 2.9 to 4.0 against the commit before.
 
 ### A review of the hoisted check (2026-11-27, Apple M3 Max at load 3.7, against the commit before)
 

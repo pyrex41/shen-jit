@@ -240,7 +240,9 @@ plus:
   taken modulo 64, and `w<`, `w<=`, `wu<` and `wu<=`, a Boolean. An operand of another kind raises "X is
   not a word" or "X is not an integer", or, for `wget`, as the byte primitives do, and another symbol
   "shen-jit.word-op: X is not an operation". The module `word` defines its functions with it; unboxed code computes it
-  in word registers (see the lowering rules).
+  in word registers (see the lowering rules). Outside them, `wu<` or `wu<=` of two `wof`s, each with a constant
+  second operand, which would make both words, is `<` or `<=` of the two fixnums with their sign bits flipped
+  by `shen-jit.bit-xor`, which orders them the same way and raises as it does for an operand that is no fixnum.
 - `shen-jit.decimal`: arity 2, a string holding a decimal number, which may have an
   exponent, and a power of ten to scale it by. It gives the nearest float, for the reader's
   literals past the fixnum range.

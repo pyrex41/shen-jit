@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - `buffer.make` refuses a start below 0 or past the end, and `buffer.u8` and `buffer.u8->` test an index with one comparison.
+- Code that does not keep words in registers compares two fixnums as unsigned words, `wu<` or `wu<=` of two `wof`s, without making the words.
 - A typed loop over `buffer.u16-be`, `buffer.u32-be` and the other wider accessors runs in registers: typed helpers whose only calls make an error's message are inlined at any depth.
 - A typed loop that reads or writes one view with `buffer.u8`, `buffer.u8->`, `buffer.u16-be` and the other accessors, passing the view on as it is, checks the view and reads its fields once, before the loop, instead of each round: summing or filling a view's bytes takes a quarter to a third of the time it took.
 - Typed loops keep their values and the memory they read in registers even where an error's message is made by calls.
