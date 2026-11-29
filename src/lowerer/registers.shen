@@ -158,14 +158,22 @@
 
 (define hoisted-branch
   F Env Kept C Truth Branch Rebuild
-  -> (let Check (first-check F Env (shen-jit.lower.below Env C Truth) [] Branch)
+  -> (let W (shen-jit.lower.below Env C Truth)
+          Check (nth 3 (pure-prefix check F Env W [] [] Branch))
        (if (and (cons? Check) (element? (hd Check) Kept))
            (let P (hd Check)
                 Unchecked (tl (before-call check P [] (check-of (second Check)) Branch))
                 Hoisted (if (tests-type? P [] Unchecked)
                             [[] | Unchecked]
                             (before-call field P [] [] Unchecked))
-             [[P C Truth (second Check) (hd Hoisted)] (Rebuild (tl Hoisted))])
+                Fields (hd Hoisted)
+                Body1 (tl Hoisted)
+                Limit (- 12 (+ (word-regs Env) (length (field-words Fields))))
+                Invs (if (> Limit 0)
+                         (reverse (second (nth 3 (pure-prefix inv F Env W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
+                         [])
+                Body2 (if (cons? Invs) (tl (before-call inv P [] Invs Body1)) Body1)
+             [[P C Truth (second Check) Fields Invs] (Rebuild Body2)])
            [])))
 
 \\ Whether X tests whether P is a struct of some kind, as a struct's predicate does.
@@ -181,6 +189,7 @@
 \\ alias roots of P in As and threading State through hoist-step:
 \\   check: replaces each check of P by G (the one hoisted before the loop) with its argument.
 \\   field: collects each [X Op I] field read of P once in State and replaces it with [var X].
+\\   inv: replaces each hoisted invariant word op in State with its variable.
 (define before-call
   _ _ _ State [const K] -> [State | [const K]]
   _ _ _ State [let shen-jit.lower.loop Info Body] -> [State | [let shen-jit.lower.loop Info Body]]
@@ -199,6 +208,12 @@
            (let X (shen-jit.lower.fresh field)
              [[[X Op I] | Fields] | [var X]])))
       where (and (element? Op [shen-jit.field shen-jit.field-word]) (= (alias-root Y As) P))
+  inv _ As Invs [prim Op [A B]]
+  -> (let A1 (inv-operand As A)
+          B1 (inv-operand As B)
+          Found (if (and (cons? A1) (cons? B1)) (inv-variable Op A1 B1 Invs) [])
+       (if (cons? Found) [Invs | Found] []))
+      where (inv-op? Op)
   _ _ _ _ _ -> [])
 
 (define before-call-step
@@ -212,7 +227,7 @@
           V3 (if Named [var P] V2)
        (if (calls? V)
            [(hd RV) | [let X V3 Body]]
-           (let RB (before-call Mode P [[X | (if Named P (bound-as As X V))] | As] (hd RV) Body)
+           (let RB (before-call Mode P [[X | (if Named P (bound-as As X V3))] | As] (hd RV) Body)
              [(hd RB) | [let X V3 (tl RB)]])))
   Mode P As State [if C X Y]
   -> (let RC (before-call Mode P As State C)
@@ -250,7 +265,7 @@
 \\ loop then keeps and nothing else writes, so that the JIT may keep the memory it holds as it keeps a
 \\ parameter's: the test and the check work above them. The loop's environment and its first free slot.
 (define ahead
-  B Env [P C Truth Check Fields] Top
+  B Env [P C Truth Check Fields Invs] Top
   -> (let Free (+ Top (length (slot-fields Fields)))
           Reserved (if (> Free Top) (reserve B (- Free 1)) B)
           Skip (new-label B)
@@ -260,8 +275,15 @@
                        (do (test B Env C Go Free) (emit B [jump Skip]) (emit B [label Go]))))
           Checked (shen-jit.lower.effect B Env Check Free)
           Placed (place-fields B Env P Fields Top Free [])
+          Computed (place-invs B Placed Invs Free)
           Joined (emit B [label Skip])
-       [Placed Free]))
+       [Computed Free]))
+
+(define place-invs
+  _ Env [] _ -> Env
+  B Env [[X Op A B2] | Invs] Free
+  -> (let W (word-arithmetic-to B Env Op A B2 Free new)
+       (place-invs B [[X word W] | Env] Invs Free)))
 
 (define slot-fields
   [] -> []
@@ -311,40 +333,67 @@
   As Guards [let X [var Y] V] -> (root-of [[X | (alias-root Y As)] | As] Guards V)
   _ _ _ -> [])
 
-\\ What X meets first as it runs, past variables, constants and steps of 0 or 1 of word register W, which
-\\ the test at the loop's head finds below a fixnum, so that they cannot raise: pure, for nothing; a
-\\ check, [P Check], P the parameter that it checks and Check it, of P itself; or stop, for anything else.
-\\ A check of one argument, inlined, is its parameter bound to that argument around its body.
-(define first-check
-  _ _ _ _ [var _] -> pure
-  _ _ _ _ [const _] -> pure
-  _ _ _ As [let X [var Y] [let inlining [const G] Body]]
+\\ Walk the must-execute pure prefix of X (past variables, constants, steps of 0 or 1 of word register W
+\\ bounded by the loop's head test, and steps-headed? arguments of F's own call), returning
+\\ [Status Val State]:
+\\   check: stops at the first guard check, setting State to [P Check] (P the checked parameter).
+\\   inv:   collects loop-invariant fixnum word ops in State = [Inv Invs Limit], up to Limit.
+(define pure-prefix
+  _ _ _ _ _ State [var _] -> [pure none State]
+  _ _ _ _ _ State [const _] -> [pure none State]
+  check _ _ _ As _ [let X [var Y] [let inlining [const G] Body]]
   -> (let P (alias-root Y As)
-       [P [let X [var P] [let inlining [const G] Body]]])
+       [stop none [P [let X [var P] [let inlining [const G] Body]]]])
       where (guard? G)
-  _ _ _ _ [let shen-jit.lower.loop _ _] -> stop
-  F Env W As [let inlining _ Body] -> (first-check F Env W As Body)
-  F Env W As [let X V Body]
-  -> (let First (first-check F Env W As V)
-       (if (= First pure)
-           (first-check F Env W [[X | (bound-as As X V)] | As] Body)
-           First))
-  _ Env W As [prim + [[var X] [const K]]] -> pure
+  _ _ _ _ _ State [let shen-jit.lower.loop _ _] -> [stop none State]
+  Mode F Env W As State [let inlining _ Body] -> (pure-prefix Mode F Env W As State Body)
+  Mode F Env W As State [let X V Body]
+  -> (let RV (pure-prefix Mode F Env W As State V)
+       (if (= (hd RV) pure)
+           (let Val (second RV)
+                Root (if (= Val none) (bound-as As X V) Val)
+             (pure-prefix Mode F Env W [[X | Root] | As] (nth 3 RV) Body))
+           RV))
+  inv F Env W As [Inv Invs Limit] [prim Op [A B]]
+  -> (let A1 (inv-operand As A)
+          B1 (inv-operand As B)
+       (if (inv-operands? Inv A1 B1)
+           (let Found (inv-variable Op A1 B1 Invs)
+             (cond ((cons? Found) [pure (second Found) [Inv Invs Limit]])
+                   ((< (length Invs) Limit)
+                    (let Z (shen-jit.lower.fresh inv)
+                      [pure Z [[Z | Inv] [[Z Op A1 B1] | Invs] Limit]]))
+                   (true [stop none [Inv Invs Limit]])))
+           (pure-prefix-prim inv F Env W As [Inv Invs Limit] Op [A B])))
+      where (inv-op? Op)
+  Mode F Env W As State [prim Op Args] -> (pure-prefix-prim Mode F Env W As State Op Args)
+  Mode F Env W As State [do X Y]
+  -> (let RX (pure-prefix Mode F Env W As State X)
+       (if (= (hd RX) pure) (pure-prefix Mode F Env W As (nth 3 RX) Y) RX))
+  Mode F Env W As State [call G Args] -> (pure-prefix-in Mode F Env W As State Args (= G F))
+  Mode F Env W As State [if C _ _]
+  -> (let RC (pure-prefix Mode F Env W As State C)
+       [stop none (nth 3 RC)])
+  _ _ _ _ _ State _ -> [stop none State])
+
+(define pure-prefix-prim
+  _ _ Env W As State + [[var X] [const K]] -> [pure none State]
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
-  F Env W As [do X Y] -> (let First (first-check F Env W As X) (if (= First pure) (first-check F Env W As Y) First))
-  F Env W As [prim _ Args] -> (first-check-in F Env W As Args false)
-  F Env W As [call G Args] -> (first-check-in F Env W As Args (= G F))
-  F Env W As [if C _ _] -> (let First (first-check F Env W As C) (if (= First pure) stop First))
-  _ _ _ _ _ -> stop)
+  Mode F Env W As State _ Args -> (pure-prefix-in Mode F Env W As State Args false))
 
 \\ What arguments meet first, left to right, and then what takes them, which may raise or write. An
 \\ argument of the loop's own call (Own) that steps the word register the head test bounds by a
 \\ constant that is not negative raises nothing here: register code leaves such a step unchecked until
 \\ that test (stepping).
-(define first-check-in
-  _ _ _ _ [] _ -> stop
-  F Env W As [A | Args] Own -> (let First (if (and Own (steps-headed? Env W As A)) pure (first-check F Env W As A))
-                                 (if (= First pure) (first-check-in F Env W As Args Own) First)))
+(define pure-prefix-in
+  _ _ _ _ _ State [] _ -> [stop none State]
+  Mode F Env W As State [A | Args] Own
+  -> (let RA (if (and Own (steps-headed? Env W As A))
+                 [pure none State]
+                 (pure-prefix Mode F Env W As State A))
+       (if (= (hd RA) pure)
+           (pure-prefix-in Mode F Env W As (nth 3 RA) Args Own)
+           RA)))
 
 (define steps-headed?
   Env W As [let inlining _ A] -> (steps-headed? Env W As A)
@@ -352,6 +401,46 @@
   Env W As [prim + [[var X] [const K]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
   Env W As [prim + [[const K] [var X]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
   _ _ _ _ -> false)
+
+(define word-regs
+  [] -> 0
+  [[X K _] | Env] -> (+ 1 (word-regs Env)) where (and (shen-jit.symbol? X) (element? K [word bits]))
+  [_ | Env] -> (word-regs Env))
+
+(define inv-words
+  Env Kept Fields -> (append (field-words Fields) (kept-words Env Kept)))
+
+(define field-words
+  [] -> []
+  [[X shen-jit.field-word _] | Fields] -> [X | (field-words Fields)]
+  [_ | Fields] -> (field-words Fields))
+
+(define kept-words
+  _ [] -> []
+  Env [K | Kept] -> (if (cons? (word-of Env K)) [K | (kept-words Env Kept)] (kept-words Env Kept)))
+
+(define inv-op?
+  Op -> (element? Op [+ - * shen-jit.bit-and shen-jit.bit-or shen-jit.bit-xor]))
+
+(define inv-operand
+  As [var X] -> [var (alias-root X As)]
+  _ [const K] -> [const K] where (and (integer? K) (shen-jit.fixnum? K))
+  _ _ -> [])
+
+(define inv-operand?
+  Inv [var X] -> (element? X Inv)
+  _ [const _] -> true
+  _ _ -> false)
+
+(define inv-operands?
+  Inv A B -> (and (inv-operand? Inv A) (inv-operand? Inv B)
+                  (or (and (cons? A) (= (hd A) var))
+                      (and (cons? B) (= (hd B) var)))))
+
+(define inv-variable
+  _ _ _ [] -> []
+  Op A B [[X Op A B] | _] -> [var X]
+  Op A B [_ | Invs] -> (inv-variable Op A B Invs))
 
 \\ Whether X calls a function or applies a closure anywhere, but in an error's message, which then raises:
 \\ nothing runs after that.
@@ -638,7 +727,8 @@
 \\ A branch computed into R, or, one that raises, only run.
 (define branch-into
   B Kind Env X R Top -> (shen-jit.lower.effect B Env X Top) where (raises? X)
-  B Kind Env X R Top -> (emit B [(move-op Kind) R (register-of B Kind Env X Top)]))
+  B Kind Env X R Top -> (let T (register-of B Kind Env X Top)
+                          (if (= T R) skip (emit B [(move-op Kind) R T]))))
 
 \\ What a word operation (lib/word.shen) gives: a 64-bit word, bits, from words, a fixnum or bytes
 \\ as each takes them; a fixnum or a float from a word; or, for a comparison or anything else, slot.
@@ -857,6 +947,8 @@
           Done (frozen-value B Env G E Body Kind R Top)
        R)
       where (> (thaws G Body true) 0)
+  B Kind Env [let X [var Y] Body] Top -> (register-of B Kind (bound-to B Env X [var Y] Top) Body Top)
+      where (unboxed? B Env [var Y])
   B Kind Env [let X V Body] Top -> (down B Kind Env [let X V Body] Top)
       where (unboxed? B Env V)
   B Kind Env [let X V Body] Top

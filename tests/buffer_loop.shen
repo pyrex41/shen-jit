@@ -57,3 +57,9 @@
   T -> (if (buffer-loop.tag? T) T (simple-error "not a tag")))
 (define buffer-loop.rename {buffer-loop.tag --> buffer-loop.tag}
   T -> (trap-error (buffer-loop.tag.name-> T "new") (/. E T)))
+
+\\ A span of two fixnums, guarded in tests/buffer_registers.shen: tests hoisting of loop-invariant
+\\ arithmetic out of guarded loops, including non-speculative overflow behaviour.
+(defstruct buffer-loop.span (lo : fixnum) (hi : fixnum))
+(define buffer-loop.valid-span {buffer-loop.span --> buffer-loop.span}
+  S -> (if (buffer-loop.span? S) S (simple-error "not a span")))

@@ -16,3 +16,31 @@
                            (do (buffer-loop.rename D) (if (= (buffer-loop.tag.name D) "new") 100 0))
                            (buffer-guarded.names T B (fx+ I 1) N
                                                  (fx+ Acc (fx+ (shen-jit.u8 B I) (if (= (buffer-loop.tag.name D) "old") 0 1))))))))
+
+\\ Unconditional invariant difference of hoisted fixnum fields: hoisted before the loop, still guarded
+\\ by the loop test so 0 iterations never overflows.
+(define buffer-guarded.span-sum {buffer-loop.span --> fixnum --> fixnum --> fixnum --> fixnum}
+  S I N Acc -> (if (fx>= I N)
+                   Acc
+                   (let C (buffer-loop.valid-span S)
+                        D (fx- (buffer-loop.span.hi C) (buffer-loop.span.lo C))
+                     (buffer-guarded.span-sum S (fx+ I 1) N (fx+ Acc D)))))
+
+\\ Conditional invariant difference inside an if branch: must stay inside the loop.
+(define buffer-guarded.span-branch {buffer-loop.span --> fixnum --> fixnum --> fixnum --> fixnum}
+  S I N Acc -> (if (fx>= I N)
+                   Acc
+                   (let C (buffer-loop.valid-span S)
+                     (buffer-guarded.span-branch S (fx+ I 1) N
+                       (if (fx= I 0)
+                           Acc
+                           (fx+ Acc (fx- (buffer-loop.span.hi C) (buffer-loop.span.lo C))))))))
+
+\\ Invariant difference after a byte store: must stay inside the loop so the store runs before overflow.
+(define buffer-guarded.span-after-write {buffer-loop.span --> buffer.storage --> fixnum --> fixnum --> fixnum --> fixnum}
+  S B I N Acc -> (if (fx>= I N)
+                     Acc
+                     (let C (buffer-loop.valid-span S)
+                          _ (shen-jit.u8! B I 42)
+                          D (fx- (buffer-loop.span.hi C) (buffer-loop.span.lo C))
+                       (buffer-guarded.span-after-write S B (fx+ I 1) N (fx+ Acc D)))))

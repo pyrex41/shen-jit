@@ -65,9 +65,11 @@
 \\ The view's check runs once, before the loop, and only if the loop goes round: a view that is not
 \\ whole raises as it did in the first round, and goes unchecked where no round reads it.
 (let Is (buffer-registers.instructions buffer-loop.sum)
-  (buffer-registers.check "the view checked before the loop, not in it, and its fields read there" [true false false]
+  (buffer-registers.check "the view checked before the loop, not in it, and its fields and length computed there"
+    [true false false true false]
     [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
-     (buffer-registers.reads-field? (buffer-registers.in-loop Is))]))
+     (buffer-registers.reads-field? (buffer-registers.in-loop Is))
+     (buffer-registers.has? fix- Is) (buffer-registers.has? fix- (buffer-registers.in-loop Is))]))
 (let Is (buffer-registers.instructions buffer-loop.sum16)
   (buffer-registers.check "a loop stepping by 2, checked before it" [true false false 50374]
     [(buffer-registers.loops? Is) (buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
@@ -102,8 +104,9 @@
         [(buffer-registers.error (freeze (buffer-loop.fill V 2 5 9))) (buffer.u8 V 3)])))
 
 (let Is (buffer-registers.instructions buffer-loop.pairs)
-  (buffer-registers.check "two reads of one view a round, both checks out of the loop" [false 194]
+  (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]
     [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))
+     (buffer-registers.has? fix- (buffer-registers.in-loop Is))
      (buffer-loop.pairs (buffer.from-string "ab") 0 1 0)]))
 (let Is (buffer-registers.instructions buffer-loop.mark-zeros)
      D (buffer-loop.door.make false)
@@ -116,6 +119,7 @@
 \\ A check that a call can change is checked again after that call, on a way out.
 (shen-jit.guard buffer-loop.open-door)
 (shen-jit.guard buffer-loop.named)
+(shen-jit.guard buffer-loop.valid-span)
 (tc +)
 (load "tests/buffer_guarded.shen")
 (tc -)
@@ -125,6 +129,30 @@
      (buffer-registers.error (freeze (buffer-guarded.walk (buffer-loop.door.make true) (shen-jit.bytes 8) 0 5 0)))]))
 (buffer-registers.check "a field read after a call sees what the call changed" 100
   (buffer-guarded.names (buffer-loop.tag.make "old") (shen-jit.bytes 8) 0 5 0))
+(let Is (buffer-registers.instructions buffer-guarded.span-sum)
+     Good (buffer-loop.span.make 3 10)
+     Bad (buffer-loop.span.make -1 2305843009213693951)
+  (buffer-registers.check "unconditional invariant diff hoisted, non-speculative on 0 rounds"
+    [true false 28 7 "integer overflow"]
+    [(buffer-registers.has? fix- Is) (buffer-registers.has? fix- (buffer-registers.in-loop Is))
+     (buffer-guarded.span-sum Good 0 4 0)
+     (buffer-guarded.span-sum Bad 0 0 7)
+     (buffer-registers.error (freeze (buffer-guarded.span-sum Bad 0 1 0)))]))
+(let Is (buffer-registers.instructions buffer-guarded.span-branch)
+     Bad (buffer-loop.span.make -1 2305843009213693951)
+  (buffer-registers.check "conditional invariant diff stays in the loop"
+    [true 9 "integer overflow"]
+    [(buffer-registers.has? fix- (buffer-registers.in-loop Is))
+     (buffer-guarded.span-branch Bad 0 1 9)
+     (buffer-registers.error (freeze (buffer-guarded.span-branch Bad 0 2 0)))]))
+(let Is (buffer-registers.instructions buffer-guarded.span-after-write)
+     B (shen-jit.bytes 4)
+     Bad (buffer-loop.span.make -1 2305843009213693951)
+  (buffer-registers.check "invariant diff after a write stays in the loop and runs after the write"
+    [true "integer overflow" 42]
+    [(buffer-registers.has? fix- (buffer-registers.in-loop Is))
+     (buffer-registers.error (freeze (buffer-guarded.span-after-write Bad B 0 1 0)))
+     (shen-jit.u8 B 0)]))
 (buffer-registers.check "a check takes one argument" "shen-jit.guard: buffer-registers.check is no function of one argument"
   (buffer-registers.error (freeze (shen-jit.guard buffer-registers.check))))
 

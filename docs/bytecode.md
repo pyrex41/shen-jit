@@ -514,7 +514,12 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     parameters change each round. The fields of the parameter that the branch reads where its checks go
     are read before the loop too, after the check, unless the branch tests the parameter's type again, as a
     match among several structs does: a fixnum into a word register of its own, anything else into a slot
-    of its own, which the JIT can keep memory in, as a view's storage.
+    of its own, which the JIT can keep memory in, as a view's storage. Loop-invariant fixnum word
+    operations (`+`, `-`, `*`, `shen-jit.bit-and`, `shen-jit.bit-or`, `shen-jit.bit-xor`) over those
+    hoisted fixnum fields, kept fixnum parameters and fixnum constants that execute unconditionally in that
+    branch's pure prefix (before any branch, write, call or other possibly-raising operation, within the
+    word-register budget) are computed once there too, still guarded by the head test so zero iterations
+    never raise, and reused at every pre-call occurrence in the branch (such as a view's `end - start`).
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to

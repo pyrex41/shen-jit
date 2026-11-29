@@ -5660,6 +5660,22 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### Hoisting must-execute loop-invariant fixnum word ops out of guarded loops (2026-11-29, Apple M3 Max, against `simplifications` `421342c7`)
+
+- **Why.** Scanning `tests/buffer_loop.shen` with `tools/scan-bytecode.shen` showed that although `ahead` already hoisted `buffer.check` and `view.start`/`view.end`/`view.owner`, every typed buffer loop still recomputed `Length = (fx- (view.end Checked) Start)` via `fix-` on every iteration (`buffer-loop.pairs` computed it twice per iteration). Checking the arithmetic with `tools/check-opt.shen` confirmed that `end - start` is fixnum-safe under the buffer invariant `0 <= start <= end < m`, but arbitrary fixnum subtraction `a - b` can overflow (`m = 2, a = -2, b = 1`), so hoisting for arbitrary guarded structs must not speculate past the loop test, a branch, a write, or an earlier raise.
+- **What.** Extended `hoisted-branch` and `ahead` in `src/lowerer/registers.shen` (+92 net lines, sharing one mode-parameterized `pure-prefix` walker between `check` and `inv`, and adding `inv` mode to `before-call`):
+  - After hoisting `P`'s guard check and fields, walks the branch's must-execute pure prefix (the same rules as guard hoisting: variables, constants, headed `0`/`1` steps and `steps-headed?` self-call args, stopping at the first `if`, write, call, or other non-invariant op) to collect loop-invariant binary fixnum ops (`+`, `-`, `*`, `bit-and`, `bit-or`, `bit-xor`) over hoisted `field-word`s, kept fixnum parameters, and fixnum constants (capped to leave headroom below the 16-word-register limit).
+  - Computes them once in `ahead` right after `place-fields` (preserving overflow checks and 0-iteration non-speculation) and substitutes every pre-call occurrence in the branch via `before-call inv`.
+  - Also avoided redundant `word-move` copies when aliasing an unboxed variable (`[let X [var Y] Body]` in `in-register`) and elided self-moves in `branch-into`.
+- **Bytecode (`tools/scan-bytecode.shen`).** Loop back-edge cycles shrank across every `buffer-loop` kernel (`fix-` removed from every byte loop): `buffer-loop.sum` 8 -> 6 instructions, `buffer-loop.fill` 7 -> 6, `buffer-loop.pairs` 14 -> 10 (both `fix-` ops gone), `buffer-loop.sum16` 15 -> 14, `buffer-loop.with-ends` 22 -> 20.
+- **Measured (7 alternated A/B runs, 200x 1 MiB, sealed `(optimise +)`, normal / shifted by 3 extra definitions).**
+  - `buffer-loop.fill`: `215.6 -> 161.2 ms` (**-25.2%**, 1.34x) / shifted `222.9 -> 166.4 ms` (**-25.4%**)
+  - `buffer-loop.pairs`: `267.8 -> 217.9 ms` (**-18.6%**, 1.23x) / shifted `268.0 -> 223.9 ms` (**-16.4%**)
+  - `buffer-loop.sum16`: `127.7 -> 112.1 ms` (**-12.3%**, 1.14x) / shifted `127.7 -> 112.1 ms` (**-12.2%**)
+  - `buffer-loop.sum`: `167.1 -> 157.7 ms` (**-5.6%**) / shifted `167.8 -> 162.8 ms` (**-3.0%**)
+  - `bench.sum32` (C-call bound on `bswap32`): `284.8 -> 286.4 ms` (-0.5%) / shifted `284.8 -> 285.4 ms` (-0.2%).
+- **Checked.** Added regression tests in `tests/buffer_registers.shen`, `tests/buffer_loop.shen`, and `tests/buffer_guarded.shen` (verifying `fix-` is hoisted out of `sum`/`pairs`/`span-sum`, 0-iteration non-speculative overflow, conditional-branch non-hoisting, and post-write raise ordering); ran `make test-core`, `make test-buffer`, `make test-hyperloglog`, `make test-datalog`, `make test-smt`, `make bench-numeric`, and `make check-docs`.
+
 ### Simplifying `registers.shen` walkers and dispatch (2026-11-29, Apple M3 Max, against `main` `063db586`)
 
 - **What.** Collapsed duplicated machinery in `src/lowerer/registers.shen` (-67 source lines; stage 0 shrinks from 69,615 to 68,408 instructions, -1,207 and -6 functions, with all 23 other stage-0 `.sbc` files and test programs bit-for-bit unchanged):
