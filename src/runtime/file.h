@@ -47,7 +47,8 @@ static inline int sj_chmod(const char *path, int mode)
 #ifdef _WIN32
     return win_chmod(path, mode);
 #else
-    return chmod(path, (mode_t)mode);
+    /* No cast: glibc names mode_t only with POSIX feature macros, which not every includer sets. */
+    return chmod(path, mode);
 #endif
 }
 #endif
