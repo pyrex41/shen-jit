@@ -208,7 +208,7 @@
   Mode P As State [let X V Body]
   -> (let RV (before-call Mode P As State V)
           V2 (tl RV)
-          Named (= (renamed As V2) P)
+          Named (= (root-of As false V2) P)
           V3 (if Named [var P] V2)
        (if (calls? V)
            [(hd RV) | [let X V3 Body]]
@@ -274,7 +274,7 @@
   -> (do (shen-jit.lower.value B Env [prim shen-jit.field [[var P] [const I]]] At (+ At 1))
          (place-fields B Env P Fields (+ At 1) Free [[X | At] | Bound]))
   B Env P [[X shen-jit.field-word I] | Fields] At Free Bound
-  -> (let W (word-from B (read-slot B Env shen-jit.field-word [[var P] [const I]] Free))
+  -> (let W (load-register B word (read-slot B Env shen-jit.field-word [[var P] [const I]] Free))
        (place-fields B Env P Fields At Free [[X word W] | Bound])))
 
 (define check-of
@@ -301,21 +301,15 @@
 \\ What a let binds X to in As: the variable that V's value is, through lets that rename and checks,
 \\ which give their argument, as inlining leaves them, or else [local X].
 (define bound-as
-  As X V -> (let Root (value-root As V) (if (empty? Root) [local X] Root)))
+  As X V -> (let Root (root-of As true V) (if (empty? Root) [local X] Root)))
 
-(define value-root
-  As [var Y] -> (alias-root Y As)
-  As [let _ [var Y] [let inlining [const G] _]] -> (alias-root Y As) where (guard? G)
-  As [let inlining _ V] -> (value-root As V)
-  As [let X [var Y] V] -> (value-root [[X | (alias-root Y As)] | As] V)
-  _ _ -> [])
-
-\\ The variable that V's value is, through lets that only rename, or [].
-(define renamed
-  As [var Y] -> (alias-root Y As)
-  As [let inlining _ V] -> (renamed As V)
-  As [let X [var Y] V] -> (renamed [[X | (alias-root Y As)] | As] V)
-  _ _ -> [])
+\\ The variable V's value names through renaming lets (and checks, when Guards is true), or [].
+(define root-of
+  As _ [var Y] -> (alias-root Y As)
+  As true [let _ [var Y] [let inlining [const G] _]] -> (alias-root Y As) where (guard? G)
+  As Guards [let inlining _ V] -> (root-of As Guards V)
+  As Guards [let X [var Y] V] -> (root-of [[X | (alias-root Y As)] | As] Guards V)
+  _ _ _ -> [])
 
 \\ What X meets first as it runs, past variables, constants and steps of 0 or 1 of word register W, which
 \\ the test at the loop's head finds below a fixnum, so that they cannot raise: pure, for nothing; a
@@ -381,12 +375,8 @@
 \\ Where each parameter is: [float R], [word W] or [bits W], read from its slot, or the slot.
 (define layout
   _ [] _ -> []
-  B [float | Kinds] S -> (let R (float-from B S)
-                          [[float R] | (layout B Kinds (+ S 1))])
-  B [word | Kinds] S -> (let W (word-from B S)
-                          [[word W] | (layout B Kinds (+ S 1))])
-  B [bits | Kinds] S -> (let W (bits-from B S)
-                          [[bits W] | (layout B Kinds (+ S 1))])
+  B [K | Kinds] S -> [[K (load-register B K S)] | (layout B Kinds (+ S 1))]
+      where (element? K [float word bits])
   B [_ | Kinds] S -> [S | (layout B Kinds (+ S 1))])
 
 (define layout-env
@@ -492,10 +482,10 @@
 (define word-register
   B -> (register B 14 16))
 
-\\ A new register holding the number in O, an operand, checked and converted.
-(define float-from
-  B O -> (let R (float-register B)
-           (do (emit B [float-number R O]) R)))
+\\ A new register of Kind holding From (a slot, constant, or register place), checked/converted.
+(define load-register
+  B Kind From -> (let R (new-register B Kind)
+                   (do (emit-to-register B Kind R From) R)))
 
 \\ Reads whose value register code takes into a register of its kind from the slot the read leaves
 \\ it in, checked as any read from a slot is: a typed struct's fixnum or float field, which
@@ -511,16 +501,6 @@
 \\ Such a read into slot Top, for a register to take it from.
 (define read-slot
   B Env Op Args Top -> (do (shen-jit.lower.value B Env [prim Op Args] Top (+ Top 1)) Top))
-
-\\ A new word register holding the fixnum in O, checked.
-(define word-from
-  B O -> (let W (word-register B)
-           (do (emit B [word-number W O]) W)))
-
-\\ A new word register holding the 64-bit word in O, a boxed one: its 8 bytes, read as bytes are.
-(define bits-from
-  B O -> (let W (word-register B)
-           (do (emit B [word-load64 W O [const (constant B 0)]]) W)))
 
 (define in-kind?
   Kind X Env -> (let Binding (assoc X Env)
@@ -730,10 +710,10 @@
        (do (emit B [float-load R | Operands]) R))
   B Env [prim shen-jit.word-op [[const wfloat] X _]] Top
   -> (let W (released B (freeze (shen-jit.lower.word B Env X Top)))
-       (shen-jit.lower.float-from-word B W))
+       (load-register B float [word W]))
       where (= bits (kind Env X))
   B Env [prim shen-jit.field-float Args] Top
-  -> (float-from B (read-slot B Env shen-jit.field-float Args Top))
+  -> (load-register B float (read-slot B Env shen-jit.field-float Args Top))
   B Env X Top -> (in-register B float Env X Top))
 
 \\ A sealed C function of doubles giving a double, which lib/ffi.shen marks, called with as many:
@@ -752,10 +732,6 @@
   _ _ [] _ -> []
   B Env [X | Xs] Top -> (let R (shen-jit.lower.float B Env X Top)
                           [R | (floats B Env Xs Top)]))
-
-(define shen-jit.lower.float-from-word
-  B W -> (let R (float-register B)
-           (do (emit B [float-from-word R W]) R)))
 
 \\ Both operands are evaluated before either is checked, as the primitive does. A
 \\ float divided by zero raises, as / does: float-divide tests the divisor, where float/ would give an
@@ -778,7 +754,7 @@
 
 (define float-of
   _ [float R] -> R
-  B O -> (float-from B O))
+  B O -> (load-register B float O))
 
 (define float-op
   + -> float+
@@ -823,7 +799,7 @@
           W (word-register B)
        (do (emit B [fix-from-float W F]) W))
       where (= float (kind Env X))
-  B Env [prim Op Args] Top -> (word-from B (read-slot B Env Op Args Top))
+  B Env [prim Op Args] Top -> (load-register B word (read-slot B Env Op Args Top))
       where (element? Op [shen-jit.field-word shen-jit.bytes-length])
   B Env X Top -> (in-register B (if (= bits (kind Env X)) bits word) Env X Top))
 
@@ -895,11 +871,9 @@
 \\ X in a register of Kind: a float or a fixnum one gives, converted, or what it gives boxed, checked.
 (define converted
   B float Env X Top -> (let W (released B (freeze (shen-jit.lower.word B Env X Top)))
-                         (shen-jit.lower.float-from-word B W))
+                         (load-register B float [word W]))
       where (unboxed? B Env X)
-  B float Env X Top -> (float-from B (operand B Env X Top))
-  B word Env X Top -> (word-from B (operand B Env X Top))
-  B bits Env X Top -> (bits-from B (operand B Env X Top)))
+  B Kind Env X Top -> (load-register B Kind (operand B Env X Top)))
 
 (define register-of
   B float Env X Top -> (shen-jit.lower.float B Env X Top)
@@ -1156,11 +1130,11 @@
 (define emit-to-register
   B float R [float From] -> (emit B [float-move R From])
   B float R [word From] -> (emit B [float-from-word R From])
-  B float R From -> (emit B [float-number R From]) where (number? From)
+  B float R From -> (emit B [float-number R From]) where (or (number? From) (constant? From))
   B word W [word From] -> (emit B [word-move W From])
-  B word W From -> (emit B [word-number W From]) where (number? From)
+  B word W From -> (emit B [word-number W From]) where (or (number? From) (constant? From))
   B bits W [bits From] -> (emit B [word-move W From])
-  B bits W From -> (emit B [word-load64 W From [const (constant B 0)]]) where (number? From)
+  B bits W From -> (emit B [word-load64 W From [const (constant B 0)]]) where (or (number? From) (constant? From))
   _ _ _ _ -> (no-register))
 
 \\ A tail call of a loop's own function, the definition's or an inlined one's, the innermost
@@ -1513,9 +1487,7 @@
 
 (define kinds-env
   [] _ -> []
-  [P | Ps] [float | Ks] -> [[P float 0] | (kinds-env Ps Ks)]
-  [P | Ps] [word | Ks] -> [[P word 0] | (kinds-env Ps Ks)]
-  [P | Ps] [bits | Ks] -> [[P bits 0] | (kinds-env Ps Ks)]
+  [P | Ps] [K | Ks] -> [[P K 0] | (kinds-env Ps Ks)] where (element? K [float word bits])
   [P | Ps] [_ | Ks] -> [[P | 0] | (kinds-env Ps Ks)])
 
 \\ The kinds X gives in tail position; a call of F, which goes back to the loop's head, gives none,
@@ -1534,9 +1506,7 @@
   _ Env X -> [(let K (kind Env X) (if (element? K [float word bits]) K slot))])
 
 (define result-kind
-  [float] -> float
-  [word] -> word
-  [bits] -> bits
+  [K] -> K where (element? K [float word bits])
   _ -> slot)
 
 (define loop-result
