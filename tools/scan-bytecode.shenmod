@@ -1,0 +1,5 @@
+(shen.module
+  (version 1)
+  (name scan-bytecode)
+  (requires datalog)
+  (sources tc- "scan-bytecode.shen"))

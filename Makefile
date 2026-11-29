@@ -127,6 +127,8 @@ test-smt: $(BUILD)/shen-jit $(BUILD)/shen-jit-stlib
 	sh tests/refused.sh $(SHEN_JIT) tests/smt_refused.shen -m smt
 	SHEN_JIT_MAX_HEAP=512M sh tests/refused.sh $(SHEN_JIT) tests/refine_refused.shen -m refine -m buffer
 	SHEN_JIT_MAX_HEAP=512M sh tests/refused.sh $(SHEN_JIT) tests/refine_contracts_refused.shen -m buffer/contracts
+	$(BUILD)/shen-jit eval -m tools/check-opt.shenmod -l tests/check_opt.shen < /dev/null | \
+	  grep -a 'FAIL\|uncaught\| checks, ' | awk '{ print } END { exit !/ 0 failed$$/ }'
 
 # The same formulas against Z3, an independent solver, if z3 is there.
 test-smt-z3: $(BUILD)/shen-jit
@@ -648,6 +650,8 @@ test-datalog: $(BUILD)/shen-jit
 	$(BUILD)/shen-jit eval -m datalog -l tests/datalog-generate.shen \
 	  -l tests/datalog_isolates.shen < /dev/null | grep -a 'FAIL\|uncaught\| checks, ' | awk '{ print } END { exit !/ 0 failed$$/ }'
 	$(BUILD)/shen-jit eval -m datalog -l tests/datalog-generate.shen -l tests/datalog_parallel.shen < /dev/null | \
+	  grep -a 'FAIL\|uncaught\| checks, ' | awk '{ print } END { exit !/ 0 failed$$/ }'
+	$(BUILD)/shen-jit eval -m tools/scan-bytecode.shenmod -l tests/scan_bytecode.shen < /dev/null | \
 	  grep -a 'FAIL\|uncaught\| checks, ' | awk '{ print } END { exit !/ 0 failed$$/ }'
 	sh example-apps/depends/test.sh $(BUILD)/shen-jit $(KERNEL_DIR)/klambda
 	CC="$(CC)" sh example-apps/source-deps/test.sh $(SHEN_JIT)
