@@ -5660,6 +5660,14 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
   (by hand 1.7, C 1.2), the others and every boxed program unchanged, every check equal. `make bench`: geomean
   1.00, no result differences; `make bench-independent`: every row within 2%.
 
+### Simplifying `registers.shen` walkers and dispatch (2026-11-29, Apple M3 Max, against `main` `063db586`)
+
+- **What.** Collapsed duplicated machinery in `src/lowerer/registers.shen` (-37 source lines; stage 0 shrinks from 69,615 to 68,616 instructions, -999, with all 23 other stage-0 `.sbc` files and test programs bit-for-bit unchanged):
+  - Unified `without-check`, `field-reads`, and `with-fields` into one pre-call alias-tracking walker (`before-call` / `hoist-step`), also collecting and replacing hoisted field reads in one pass instead of two.
+  - Unified `byte-index` and `element-index` into `index-of`, and collapsed the four duplicated scaled/byte-index load and store paths (`f64`, `wget`, `u8`/`u16`/`u32`/`s32`, `stored`) through `memory-index` and `indexed-load`.
+  - Replaced `box-h`, `to-slot`, and `to-register` with `emit-to-slot` and `emit-to-register` (removing duplicated `bits` branches in `place` and `spill`), reused `new-register`, `move-op`, `register-of`, and `unbox` in `box`, `place`, `loop-args`, and `into`, and removed repeated `assoc` lookups in `kind` and `exact-in?`.
+- **Checked.** Verified with `tools/scan-bytecode.shen` that all 16 scanned functions in `tests/buffer_loop.shen`, `lib/buffer.shen`, and `lib/hyperloglog/` emit identical instruction counts, loop cycle sizes, and cycle primitives; `make check-lowerer`, `make check-generated` (only `port/lower.kl`, `stage0/lower.forms`, and `stage0/lower.sbc` changed), `make test-core`, `make test-buffer`, and `make test-hyperloglog`.
+
 ### A checked view's fields read before the loop, again (2026-11-27, Apple M3 Max at load 3.3, against the commit before)
 
 - **What.** The field hoist taken back after the review (below), redone so that each of its wrong answers is ruled

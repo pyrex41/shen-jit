@@ -161,11 +161,11 @@
   -> (let Check (first-check F Env (shen-jit.lower.below Env C Truth) [] Branch)
        (if (and (cons? Check) (element? (hd Check) Kept))
            (let P (hd Check)
-                Unchecked (without-check P (check-of (second Check)) [] Branch)
-                Fields (if (tests-type? P [] Unchecked)
-                           []
-                           (map (/. Read [(shen-jit.lower.fresh field) | Read]) (field-reads P [] Unchecked [])))
-             [[P C Truth (second Check) Fields] (Rebuild (with-fields P [] Fields Unchecked))])
+                Unchecked (tl (before-call check P [] (check-of (second Check)) Branch))
+                Hoisted (if (tests-type? P [] Unchecked)
+                            [[] | Unchecked]
+                            (before-call field P [] [] Unchecked))
+             [[P C Truth (second Check) (hd Hoisted)] (Rebuild (tl Hoisted))])
            [])))
 
 \\ Whether X tests whether P is a struct of some kind, as a struct's predicate does.
@@ -177,51 +177,73 @@
   P As [X | Xs] -> (or (tests-type? P As X) (tests-type? P As Xs))
   _ _ _ -> false)
 
-\\ The fields of P that X reads where with-fields puts them, each [Op I] once, Reads those found before.
-(define field-reads
-  _ _ [const _] Reads -> Reads
-  _ _ [let shen-jit.lower.loop _ _] Reads -> Reads
-  _ _ [lambda _ _] Reads -> Reads
-  P As [prim Op [[var Y] [const I]]] Reads -> (adjoin [Op I] Reads)
+\\ Walk X before any call (stopping at loops, closures, and anything after a call), tracking
+\\ alias roots of P in As and threading State through hoist-step:
+\\   check: replaces each check of P by G (the one hoisted before the loop) with its argument.
+\\   field: collects each [X Op I] field read of P once in State and replaces it with [var X].
+(define before-call
+  _ _ _ State [const K] -> [State | [const K]]
+  _ _ _ State [let shen-jit.lower.loop Info Body] -> [State | [let shen-jit.lower.loop Info Body]]
+  _ _ _ State [lambda X Body] -> [State | [lambda X Body]]
+  Mode P As State X
+  -> (let Hit (hoist-step Mode P As State X)
+       (if (cons? Hit) Hit (before-call-step Mode P As State X))))
+
+(define hoist-step
+  check P As G [let _ [var Y] [let inlining [const G] _]] -> [G | [var Y]]
+      where (= (alias-root Y As) P)
+  field P As Fields [prim Op [[var Y] [const I]]]
+  -> (let Found (field-variable Op I Fields)
+       (if (cons? Found)
+           [Fields | Found]
+           (let X (shen-jit.lower.fresh field)
+             [[[X Op I] | Fields] | [var X]])))
       where (and (element? Op [shen-jit.field shen-jit.field-word]) (= (alias-root Y As) P))
-  P As [let X [var Y] Body] Reads -> (field-reads P [[X | (alias-root Y As)] | As] Body Reads)
-  P As [let X V Body] Reads -> (let In (field-reads P As V Reads)
-                                 (if (calls? V) In (field-reads P [[X | (bound-as As X V)] | As] Body In)))
-  P As [if C X Y] Reads -> (let In (field-reads P As C Reads)
-                             (if (calls? C) In (field-reads P As Y (field-reads P As X In))))
-  P As [Op | Parts] Reads -> (field-reads-in P As Parts Reads) where (element? Op [do and or])
-  P As [Op _ Args] Reads -> (field-reads-in P As Args Reads) where (element? Op [prim call])
-  _ _ _ Reads -> Reads)
+  _ _ _ _ _ -> [])
 
-(define field-reads-in
-  _ _ [] Reads -> Reads
-  P As [X | Xs] Reads -> (let In (field-reads P As X Reads) (if (calls? X) In (field-reads-in P As Xs In))))
+(define before-call-step
+  Mode P As State [let X [var Y] Body]
+  -> (let R (before-call Mode P [[X | (alias-root Y As)] | As] State Body)
+       [(hd R) | [let X [var Y] (tl R)]])
+  Mode P As State [let X V Body]
+  -> (let RV (before-call Mode P As State V)
+          V2 (tl RV)
+          Named (= (renamed As V2) P)
+          V3 (if Named [var P] V2)
+       (if (calls? V)
+           [(hd RV) | [let X V3 Body]]
+           (let RB (before-call Mode P [[X | (if Named P (bound-as As X V))] | As] (hd RV) Body)
+             [(hd RB) | [let X V3 (tl RB)]])))
+  Mode P As State [if C X Y]
+  -> (let RC (before-call Mode P As State C)
+       (if (calls? C)
+           [(hd RC) | [if (tl RC) X Y]]
+           (let RX (before-call Mode P As (hd RC) X)
+                RY (before-call Mode P As (hd RX) Y)
+             [(hd RY) | [if (tl RC) (tl RX) (tl RY)]])))
+  Mode P As State [Op | Parts]
+  -> (let RP (before-call-in Mode P As State Parts)
+       [(hd RP) | [Op | (tl RP)]])
+      where (element? Op [do and or])
+  Mode P As State [Op F Args]
+  -> (let RA (before-call-in Mode P As State Args)
+       [(hd RA) | [Op F (tl RA)]])
+      where (element? Op [prim call])
+  _ _ _ State X -> [State | X])
 
-\\ X with each of those reads as the variable it was put in, where without-check would rewrite.
-(define with-fields
-  _ _ _ [const K] -> [const K]
-  _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
-  _ _ _ [lambda X Body] -> [lambda X Body]
-  P As Fields [prim Op [[var Y] [const I]]] -> (field-variable Op I Fields [prim Op [[var Y] [const I]]])
-      where (and (element? Op [shen-jit.field shen-jit.field-word]) (= (alias-root Y As) P))
-  P As Fields [let X [var Y] Body] -> [let X [var Y] (with-fields P [[X | (alias-root Y As)] | As] Fields Body)]
-  P As Fields [let X V Body] -> [let X (with-fields P As Fields V)
-                                      (if (calls? V) Body (with-fields P [[X | (bound-as As X V)] | As] Fields Body))]
-  P As Fields [if C X Y] -> (if (calls? C)
-                                [if (with-fields P As Fields C) X Y]
-                                [if (with-fields P As Fields C) (with-fields P As Fields X) (with-fields P As Fields Y)])
-  P As Fields [Op | Parts] -> [Op | (with-fields-in P As Fields Parts)] where (element? Op [do and or])
-  P As Fields [Op F Args] -> [Op F (with-fields-in P As Fields Args)] where (element? Op [prim call])
-  _ _ _ X -> X)
-
-(define with-fields-in
-  _ _ _ [] -> []
-  P As Fields [X | Xs] -> [(with-fields P As Fields X) | (if (calls? X) Xs (with-fields-in P As Fields Xs))])
+(define before-call-in
+  _ _ _ State [] -> [State | []]
+  Mode P As State [X | Xs]
+  -> (let RX (before-call Mode P As State X)
+       (if (calls? X)
+           [(hd RX) | [(tl RX) | Xs]]
+           (let RMore (before-call-in Mode P As (hd RX) Xs)
+             [(hd RMore) | [(tl RX) | (tl RMore)]]))))
 
 (define field-variable
-  _ _ [] Read -> Read
-  Op I [[X Op I] | _] _ -> [var X]
-  Op I [_ | Fields] Read -> (field-variable Op I Fields Read))
+  _ _ [] -> []
+  Op I [[X Op I] | _] -> [var X]
+  Op I [_ | Fields] -> (field-variable Op I Fields))
 
 \\ Before the loop: the test, the check where the test goes round, and there the fields, each fixnum read
 \\ into a word register of its own and anything else into a slot of its own, from Top up, which the
@@ -336,34 +358,6 @@
   Env W As [prim + [[var X] [const K]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
   Env W As [prim + [[const K] [var X]]] -> (and (shen-jit.fixnum? K) (>= K 0) (= (word-of Env (alias-root X As)) [W]))
   _ _ _ _ -> false)
-
-\\ X with each check of P by G, the one made before the loop, the value it gives being its argument,
-\\ as that argument; a let of what only names P then binds P itself, which no move copies. What runs
-\\ after a call, as on a way out, keeps its checks, as the call may have changed what they find; so
-\\ does the body of a loop inlined here, which binds its parameters again each round, and of a closure.
-(define without-check
-  _ _ _ [const K] -> [const K]
-  _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
-  _ _ _ [lambda X Body] -> [lambda X Body]
-  P G As [let X [var Y] [let inlining [const G] Body]] -> [var Y]
-      where (= (alias-root Y As) P)
-  P G As [let X [var Y] Body] -> [let X [var Y] (without-check P G [[X | (alias-root Y As)] | As] Body)]
-  P G As [let X V Body]
-  -> (let Unchecked (without-check P G As V)
-          Named (= (renamed As Unchecked) P)
-       [let X (if Named [var P] Unchecked)
-            (if (calls? V) Body (without-check P G [[X | (if Named P (bound-as As X V))] | As] Body))])
-  P G As [if C X Y] -> (if (calls? C)
-                           [if (without-check P G As C) X Y]
-                           [if (without-check P G As C) (without-check P G As X) (without-check P G As Y)])
-  P G As [Op | Parts] -> [Op | (without-check-in P G As Parts)] where (element? Op [do and or])
-  P G As [Op F Args] -> [Op F (without-check-in P G As Args)] where (element? Op [prim call])
-  _ _ _ X -> X)
-
-\\ Each of Xs, which run in turn, until one that calls: those after it are left as they are.
-(define without-check-in
-  _ _ _ [] -> []
-  P G As [X | Xs] -> [(without-check P G As X) | (if (calls? X) Xs (without-check-in P G As Xs))])
 
 \\ Whether X calls a function or applies a closure anywhere, but in an error's message, which then raises:
 \\ nothing runs after that.
@@ -557,14 +551,7 @@
   B Env X Top -> [word (shen-jit.lower.word B Env X Top)])
 
 (define box
-  B Env X D Top -> (released B (freeze (box-h B Env X D Top))))
-
-(define box-h
-  B Env X D Top -> (emit B [float-box D (shen-jit.lower.float B Env X Top)])
-      where (float-kind? Env X)
-  B Env X D Top -> (box-bits B D (shen-jit.lower.word B Env X Top))
-      where (= bits (kind Env X))
-  B Env X D Top -> (emit B [word-box D (shen-jit.lower.word B Env X Top)]))
+  B Env X D Top -> (released B (freeze (emit-to-slot B D (unbox B Env X Top)))))
 
 \\ A 64-bit word in W boxed into slot D: new bytes, its 8 there.
 (define box-bits
@@ -613,10 +600,11 @@
   _ [const X] -> (cond ((and (integer? X) (shen-jit.fixnum? X)) word)
                        ((number? X) float)
                        (true slot))
-  Env [var X] -> (cond ((in-kind? float X Env) float)
-                       ((in-kind? word X Env) word)
-                       ((in-kind? bits X Env) bits)
-                       (true slot))
+  Env [var X] -> (let Binding (assoc X Env)
+                   (if (and (cons? Binding) (cons? (tl Binding))
+                            (element? (hd (tl Binding)) [float word bits]))
+                       (hd (tl Binding))
+                       slot))
   Env [prim shen-jit.word-op [[const Op] X Y]] -> (word-op-kind Env Op X Y)
   Env [prim Op [X Y]] -> (let KX (kind Env X)
                            (cond ((and (= KX float) (= float (kind Env Y))) float)
@@ -734,12 +722,7 @@
           R (float-register B)
        (do (emit B [float-sqrt R RX]) R))
   B Env [prim shen-jit.f64 [M I]] Top
-  -> (let OM (operand B Env M Top)
-          Top1 (if (= OM Top) (+ Top 1) Top)
-          Scaled (scaled-index? B Env I)
-          OI (released B (freeze (if Scaled (element-index B Env I Top1) (byte-index B Env I Top1))))
-          R (float-register B)
-       (do (emit B [(if Scaled float-load-index float-load-at) R OM OI]) R))
+  -> (indexed-load B Env M I true float-load-index float-load-at float Top)
       where (word-index? B Env I)
   B Env [prim shen-jit.f64 Args] Top
   -> (let Operands (operands B Env Args Top)
@@ -810,11 +793,7 @@
       where (and (element? Op [+ - * shen-jit.bit-and shen-jit.bit-or shen-jit.bit-xor])
                  (word-kind? Env X) (word-kind? Env Y))
   B Env [prim Op [M I]] Top
-  -> (let OM (operand B Env M Top)
-          Top1 (if (= OM Top) (+ Top 1) Top)
-          OI (released B (freeze (byte-index B Env I Top1)))
-          W (word-register B)
-       (do (emit B [(word-load Op) W OM OI]) W))
+  -> (indexed-load B Env M I false none (word-load Op) new Top)
       where (element? Op [shen-jit.u8 shen-jit.u16 shen-jit.u32 shen-jit.s32])
   \\ A shift right keeps the sign, as word-sar does. What a shift left moves past the 62 bits of a
   \\ fixnum is gone, so its result shifts 2 further, then back with the sign.
@@ -857,12 +836,7 @@
           W (word-to B To)
        (do (emit B [fix+ W OX [const (constant B 0)]]) W))
   B Env wget M I Top To
-  -> (let OM (operand B Env M Top)
-          Top1 (if (= OM Top) (+ Top 1) Top)
-          Scaled (scaled-index? B Env I)
-          OI (released B (freeze (if Scaled (element-index B Env I Top1) (byte-index B Env I Top1))))
-          W (word-to B To)
-       (do (emit B [(if Scaled word-load-index word-load64) W OM OI]) W))
+  -> (indexed-load B Env M I true word-load-index word-load64 To Top)
   B Env Op X Y Top To -> (word-instruction-to B Env (word-instruction Op) X Y Top To))
 
 (define bit-count
@@ -939,21 +913,20 @@
   float -> float-move
   _ -> word-move)
 
-\\ A fixnum index of an access to bytes. Its last sum or difference, of two fixnums, cannot
-\\ leave 64 bits, and one that is no fixnum is past the end of any bytes, which the access's own
-\\ check raises for, so it needs no test of its own.
-(define byte-index
-  B Env [prim Op [X Y]] Top -> (word-instruction-to B Env (if (= Op +) word+ word-) X Y Top new)
+\\ An index of an access to bytes or elements: for Scaled=true (where scaled-index? found X * 8),
+\\ the unscaled word operand X; for Scaled=false, a byte index whose last sum or difference of two
+\\ fixnums needs no overflow check of its own because any non-fixnum is past the end of any bytes.
+(define index-of
+  B Env true [prim * [X [const 8]]] Top -> (shen-jit.lower.word B Env X Top)
+  B Env true [prim * [[const 8] X]] Top -> (shen-jit.lower.word B Env X Top)
+  B Env false [prim Op [X Y]] Top -> (word-instruction-to B Env (if (= Op +) word+ word-) X Y Top new)
       where (and (element? Op [+ -]) (word-kind? Env X) (word-kind? Env Y))
-  B Env [let inlining [const F] Body] Top
-  -> (mark B F (freeze (byte-index B Env Body Top)))
-  B Env [let X V Body] Top
-  -> (byte-index B (bound-to B Env X V Top) Body Top)
+  B Env Scaled [let inlining [const F] I] Top -> (mark B F (freeze (index-of B Env Scaled I Top)))
+  B Env Scaled [let X V I] Top -> (index-of B (bound-to B Env X V Top) Scaled I Top)
       where (unboxed? B Env V)
-  B Env [let X [var Y] Body] Top
-  -> (byte-index B [[X | (shen-jit.lower.slot Y Env)] | Env] Body Top)
+  B Env Scaled [let X [var Y] I] Top -> (index-of B [[X | (shen-jit.lower.slot Y Env)] | Env] Scaled I Top)
       where (number? (shen-jit.lower.slot Y Env))
-  B Env I Top -> (shen-jit.lower.word B Env I Top))
+  B Env false I Top -> (shen-jit.lower.word B Env I Top))
 
 \\ Whether the index of bytes I of a double or a word is a fixnum X times 8, as (fx* X 8),
 \\ floats.get and words.get give it, through the lets that inlining leaves: the access then takes X
@@ -972,16 +945,19 @@
       where (number? (shen-jit.lower.slot Y Env))
   _ _ _ -> false)
 
-\\ The word operand of X, of an index that scaled-index? finds X times 8, its lets made as
-\\ byte-index makes them.
-(define element-index
-  B Env [prim * [X [const 8]]] Top -> (shen-jit.lower.word B Env X Top)
-  B Env [prim * [[const 8] X]] Top -> (shen-jit.lower.word B Env X Top)
-  B Env [let inlining [const F] I] Top -> (mark B F (freeze (element-index B Env I Top)))
-  B Env [let X V I] Top -> (element-index B (bound-to B Env X V Top) I Top)
-      where (unboxed? B Env V)
-  B Env [let X [var Y] I] Top -> (element-index B [[X | (shen-jit.lower.slot Y Env)] | Env] I Top)
-      where (number? (shen-jit.lower.slot Y Env)))
+\\ [Scaled | OI] for a memory index I: scaled element index when AllowScaled and I is X * 8,
+\\ otherwise a byte index.
+(define memory-index
+  B Env AllowScaled I Top -> (let Scaled (and AllowScaled (scaled-index? B Env I))
+                               [Scaled | (index-of B Env Scaled I Top)]))
+
+(define indexed-load
+  B Env M I AllowScaled ScaledOp ByteOp Dest Top
+  -> (let OM (operand B Env M Top)
+          Top1 (if (= OM Top) (+ Top 1) Top)
+          Idx (released B (freeze (memory-index B Env AllowScaled I Top1)))
+          R (cases (= Dest float) (float-register B) (= Dest new) (word-register B) true Dest)
+       (do (emit B [(if (hd Idx) ScaledOp ByteOp) R OM (tl Idx)]) R)))
 
 (define word-arithmetic-to
   B Env Op X Y Top To -> (word-instruction-to B Env (word-op-of Env Op X Y) X Y Top To))
@@ -1090,22 +1066,16 @@
   B Env shen-jit.f64! OM I V Top
   -> (let Top1 (if (= OM Top) (+ Top 1) Top)
           Word (word-index? B Env I)
-          Scaled (and Word (scaled-index? B Env I))
-          OI (cases Scaled (element-index B Env I Top1)
-                    Word (byte-index B Env I Top1)
-                    true (operand B Env I Top1))
-          Top2 (if (= OI Top1) (+ Top1 1) Top1)
+          Idx (if Word (memory-index B Env true I Top1) [false | (operand B Env I Top1)])
+          Top2 (if (= (tl Idx) Top1) (+ Top1 1) Top1)
           R (shen-jit.lower.float B Env V Top2)
-       (emit B (cases Scaled [float-store-index OM OI R]
-                      Word [float-store-at OM OI R]
-                      true [float-store OM OI R])))
+       (emit B [(cases (hd Idx) float-store-index Word float-store-at true float-store) OM (tl Idx) R]))
   B Env Op OM I V Top
   -> (let Top1 (if (= OM Top) (+ Top 1) Top)
-          Scaled (and (= Op shen-jit.s64!) (scaled-index? B Env I))
-          OI (if Scaled (element-index B Env I Top1) (byte-index B Env I Top1))
-          Top2 (if (= OI Top1) (+ Top1 1) Top1)
+          Idx (memory-index B Env (= Op shen-jit.s64!) I Top1)
+          Top2 (if (= (tl Idx) Top1) (+ Top1 1) Top1)
           W (shen-jit.lower.word B Env V Top2)
-       (emit B [(if Scaled word-store-index (fixnum-store Op)) OM OI W])))
+       (emit B [(if (hd Idx) word-store-index (fixnum-store Op)) OM (tl Idx) W])))
 
 \\ Whether a copy of 8 bytes from 0 is a 64-bit word's into bytes at a fixnum index, as word.set
 \\ makes it: the word's register stored there, as word-store64.
@@ -1158,14 +1128,10 @@
               (place B Env Ps Ks More Top [Now | Layout]))
              ((= Kind slot)
               (do (reserve B Top)
-                  (if (and (cons? Now) (= (hd Now) bits))
-                      (box-bits B Top (hd (tl Now)))
-                      (emit B (to-slot Top Now)))
+                  (emit-to-slot B Top Now)
                   (place B Env Ps Ks More (+ Top 1) [Top | Layout])))
-             (true (let R (if (= Kind float) (float-register B) (word-register B))
-                     (do (if (and (= Kind bits) (number? Now))
-                             (emit B [word-load64 R Now [const (constant B 0)]])
-                             (emit B (to-register Kind R Now)))
+             (true (let R (new-register B Kind)
+                     (do (emit-to-register B Kind R Now)
                          (place B Env Ps Ks More Top [[Kind R] | Layout])))))))
 
 \\ A raise's message is computed by calls, after which no register holds what it held: each register
@@ -1177,25 +1143,25 @@
   -> (let Binding (assoc V Env)
        (if (and (cons? Binding) (cons? (tl Binding)) (element? (hd (tl Binding)) [float word bits]))
            (do (reserve B Top)
-               (if (= bits (hd (tl Binding)))
-                   (box-bits B Top (hd (tl (tl Binding))))
-                   (emit B (to-slot Top (tl Binding))))
+               (emit-to-slot B Top (tl Binding))
                (spill B [[V | Top] | Env] Vs (+ Top 1)))
            (spill B Env Vs Top))))
 
-(define to-slot
-  S [float R] -> [float-box S R]
-  S [word W] -> [word-box S W]
-  S From -> [move S From])
+(define emit-to-slot
+  B S [float R] -> (emit B [float-box S R])
+  B S [word W] -> (emit B [word-box S W])
+  B S [bits W] -> (box-bits B S W)
+  B S From -> (emit B [move S From]))
 
-(define to-register
-  float R [float From] -> [float-move R From]
-  float R [word From] -> [float-from-word R From]
-  float R From -> [float-number R From] where (number? From)
-  word W [word From] -> [word-move W From]
-  word W From -> [word-number W From] where (number? From)
-  bits W [bits From] -> [word-move W From]
-  _ _ _ -> (no-register))
+(define emit-to-register
+  B float R [float From] -> (emit B [float-move R From])
+  B float R [word From] -> (emit B [float-from-word R From])
+  B float R From -> (emit B [float-number R From]) where (number? From)
+  B word W [word From] -> (emit B [word-move W From])
+  B word W From -> (emit B [word-number W From]) where (number? From)
+  B bits W [bits From] -> (emit B [word-move W From])
+  B bits W From -> (emit B [word-load64 W From [const (constant B 0)]]) where (number? From)
+  _ _ _ _ -> (no-register))
 
 \\ A tail call of a loop's own function, the definition's or an inlined one's, the innermost
 \\ first: its arguments go to the parameters, the floats and fixnums among them to their
@@ -1289,12 +1255,10 @@
          (loop-args B Env Xs Ls Layout Top Moves RMoves))
       where (not (reads-register? Env Xs [Kind R]))
   B Env [X | Xs] [[Kind R] | Ls] Layout Top Moves RMoves
-  -> (let T (if (= Kind float)
-                (shen-jit.lower.float B Env X Top)
-                (shen-jit.lower.word B (step-env Env Kind X R) X Top))
-          Move (if (= Kind float) float-move word-move)
+  -> (let T (register-of B Kind (step-env Env Kind X R) X Top)
+          Move (move-op Kind)
           Kept (if (and (element? [Kind T] Layout) (not (= T R)))
-                   (let C (if (= Kind float) (float-register B) (word-register B))
+                   (let C (new-register B Kind)
                      (do (emit B [Move C T]) C))
                    T)
        (loop-args B Env Xs Ls Layout Top Moves
@@ -1398,16 +1362,12 @@
   B Env Kind [let X [var Y] Body] R Top
   -> (into B [[X | (shen-jit.lower.slot Y Env)] | Env] Kind Body R Top)
       where (number? (shen-jit.lower.slot Y Env))
-  B Env float X R Top
-  -> (released B (freeze (let T (shen-jit.lower.float B Env X Top)
-                                           (if (= T R) skip (emit B [float-move R T])))))
   B Env bits [prim shen-jit.word-op [[const Op] X Y]] R Top
   -> (released B (freeze (word-op-to B Env Op X Y Top R)))
       where (= bits (word-op-kind Env Op X Y))
   B Env Kind X R Top
-  -> (released B (freeze (let T (shen-jit.lower.word B Env X Top)
-                                           (if (= T R) skip (emit B [word-move R T])))))
-      where (element? Kind [word bits]))
+  -> (released B (freeze (let T (register-of B Kind Env X Top)
+                           (if (= T R) skip (emit B [(move-op Kind) R T]))))))
 
 \\ An if into R: each branch's value to R, with the registers the test took and each branch takes
 \\ given back after it, so that the if holds none of its own. Dead, a let's variable that the if is the
@@ -1736,10 +1696,13 @@
   _ [let shen-jit.lower.loop _ _] _ -> false
   Env [let G [freeze E] Body] Branch -> (and (exact-in? Env E Branch) (exact-in? [[G frozen] | Env] Body Branch))
   Env [apply [var G]] _ -> true where (in-kind? frozen G Env)
-  Env [let X V Body] Branch -> (exact-in? [[X | (tl (assoc (alias-of V) Env))] | Env] Body Branch)
-      where (cons? (assoc (alias-of V) Env))
   Env [let X V Body] Branch
-  -> (exact-in? [[X | (if (exact-in? Env V Branch) [word none] none)] | Env] Body Branch)
+  -> (let Binding (assoc (alias-of V) Env)
+       (exact-in? [[X | (if (cons? Binding)
+                            (tl Binding)
+                            (if (exact-in? Env V Branch) [word none] none))]
+                   | Env]
+                  Body Branch))
   _ _ _ -> false)
 
 \\ The variable a let's value is, through the lets inlining leaves, which the let's variable then
