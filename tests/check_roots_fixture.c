@@ -50,3 +50,21 @@ V good_ifdef(VM *vm, V x)
 V good_loop_redefined(VM *vm) { for (int i = 0; i < n; i++) { V y = make_pair(vm, 1, 2); use(y); make_pair(vm, 1, 2); } return 0; }
 V good_break(VM *vm, V x) { for (;;) { use(x); make_pair(vm, 1, 2); break; } return 0; }
 V good_rooted_loop(VM *vm, V x) { vm_root(vm, &x); while (c) { use(x); make_pair(vm, 1, 2); } vm_unroot(vm, 1); return 0; }
+
+/* The C API: include/shen.h's functions call through the runtime's table. */
+#define SHEN_NIL ((shen_value)0x2)
+#define EXPORT __attribute__((visibility("default")))
+V api_cons(shen_vm *sv, shen_value head, shen_value tail) { V p = make_pair(0, head, tail); return p; }
+int api_is_pair(shen_vm *sv, shen_value v) { return 0; }
+static const struct shen_api api_table = {.cons = api_cons, .is_pair = api_is_pair};
+static inline shen_value shen_cons(shen_vm *vm, shen_value head, shen_value tail) { return (*vm)->cons(vm, head, tail); }
+static inline int shen_is_pair(shen_vm *vm, shen_value v) { return (*vm)->is_pair(vm, v); }
+
+shen_value bad_api_held(shen_vm *vm, shen_value x) { shen_value p = shen_cons(vm, x, SHEN_NIL); shen_cons(vm, SHEN_NIL, SHEN_NIL); return p; }
+int bad_api_bytes(shen_vm *vm, shen_value s) { size_t n; const char *b = shen_string_bytes(vm, s, &n); shen_cons(vm, SHEN_NIL, SHEN_NIL); return b[0]; }
+shen_value bad_api_operand(shen_vm *vm, shen_value x) { return shen_cons(vm, shen_cons(vm, SHEN_NIL, SHEN_NIL), x); }
+EXPORT shen_value bad_api_exported(shen_vm *vm, shen_value *args) { shen_value p = shen_cons(vm, args[0], SHEN_NIL); shen_cons(vm, SHEN_NIL, SHEN_NIL); return p; }
+
+shen_value good_api_rooted(shen_vm *vm, shen_value x) { shen_value p = shen_cons(vm, x, SHEN_NIL); shen_root(vm, &p); shen_cons(vm, SHEN_NIL, SHEN_NIL); shen_unroot(vm, 1); return p; }
+shen_value good_api_reading(shen_vm *vm, shen_value x) { shen_value p = shen_cons(vm, x, SHEN_NIL); shen_is_pair(vm, p); return p; }
+shen_value good_api_constant(shen_vm *vm) { shen_value v = SHEN_NIL, n = shen_make_fixnum(3); shen_cons(vm, SHEN_NIL, SHEN_NIL); return shen_cons(vm, v, n); }

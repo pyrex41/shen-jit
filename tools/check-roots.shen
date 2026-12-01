@@ -1,36 +1,45 @@
-\\ Values held across a collection in the runtime's C: a value from the heap read after a call that may
-\\ collect, without a root. The collector moves heap objects and frees symbols nothing keeps, so such a
-\\ read sees an old copy or a freed slot; GC stress finds one only if a collection falls there.
+\\ Values held across a collection in the runtime's C, and in C written over the C API (include/shen.h):
+\\ a value from the heap read after a call that may collect, without a root. The collector moves heap
+\\ objects and frees symbols nothing keeps, so such a read sees an old copy or a freed slot; GC stress
+\\ finds one only if a collection falls there.
 \\ A module, tools/check-roots.shenmod; tools/check-roots.sh runs it, as does make check-roots.
 \\
 \\ (check-roots.main Grammar Mode Paths Known) parses each C file in Paths with Tree-sitter and prints
-\\ every flag. Mode "runtime" fails on a flag or a skipped function that the file Known does not list, or
+\\ every flag. Mode "sources" fails on a flag or a skipped function that the file Known does not list, or
 \\ on an entry of Known that no longer shows; mode "fixture" fails unless exactly the functions named
 \\ bad_* are flagged. It ends the process with status 0 or 1.
 \\
 \\ The rules, over each function's syntax:
-\\ - Tracked: parameters and locals of type V, and pointers given ptr(...), vm_alloc, vm_alloc_object
-\\   or string_bytes(...). Not tracked, as nothing moves or frees them: literals, macros whose value is
-\\   SPECIAL(...) or another such macro, fix(...), procedures read from a function cell, and what a
-\\   function returns when every return gives one of those. Symbols are tracked: they never move, but a
-\\   collection frees an unpublished one that nothing reaches and that has no value, function or arity.
-\\ - A call may collect if it has a path of calls to vm_collect; a call resolves to a definition in
-\\   the caller's file first, as static functions do, then by name in any file.
+\\ - Tracked: parameters and locals of type V or shen_value, and pointers given ptr(...), vm_alloc,
+\\   vm_alloc_object, string_bytes(...), shen_string_bytes(...) or shen_bytes_data(...). Not tracked, as
+\\   nothing moves or frees them: literals, macros whose value is SPECIAL(...), ((shen_value)0x...) or
+\\   another such macro, fix(...) and shen_make_fixnum(...), procedures read from a function cell, and
+\\   what a function returns when every return gives one of those. Symbols are tracked: they never move,
+\\   but a collection frees an unpublished one that nothing reaches and that has no value, function or
+\\   arity. An array of values is one value, which any use of its name reads.
+\\ - A call may collect if it has a path of calls to vm_collect. A call resolves to a definition in the
+\\   caller's file first, as static functions do, then by name among the files linked with it: the
+\\   runtime's files link together, and any other file links alone, with include/shen.h's inline
+\\   functions. A call through a field of struct shen_api, as include/shen.h's functions make, resolves
+\\   to what the runtime's table gives that field, in its designated initializer.
 \\ - Order: statements in sequence, a call after its arguments, an assignment's target after its right
 \\   side. Each arm of if, switch, ?: and #if/#ifdef/#else starts from the state before it; an arm that
 \\   returns, goes to, or calls fatal/abort/exit/longjmp ends there. A loop's body is taken twice, the
-\\   second time from where the first ends, for the edge back.
-\\ - vm_root(vm, &x) roots x until vm_unroot pops it.
+\\   second time from where the first ends, for the edge back. A label is reached only from the statement
+\\   before it, not from a goto: what follows a label that a goto reaches is read by hand.
+\\ - vm_root(vm, &x) and shen_root(vm, &x) root x until vm_unroot or shen_unroot pops it.
 \\ - A flag: the value given to x last, read after a call that may collect while x was not rooted; or
 \\   read in one operand of a call or of an assignment while another operand may collect, as C leaves
 \\   their order open.
-\\ A function whose syntax does not parse without the preprocessor is skipped and reported.
+\\ A macro defined as an attribute alone, such as EXPORT, is read as spaces. A function whose syntax still
+\\ does not parse without the preprocessor is skipped and reported.
 \\
 \\ A state is [Vars Roots]: Vars holds [Name Kind DefinedAt Pending], Pending [] or [Callee Line];
 \\ Roots is a stack of names. A statement gives [State Breaks], State none where control leaves.
 
 (shen.x.namespace check-roots
   (import result ok err)
+  (use buffer)
   (use io)
   (use treesitter)
   (use shen-jit)
@@ -118,7 +127,10 @@
 
 (define callee
   Call -> (let F (node-field Call "function")
-            (if (= (node-kind F) "identifier") (node-text F) none)))
+            (cases (= (node-kind F) "identifier") (node-text F)
+                   (= (node-kind F) "field_expression")
+                     (dict-get (value *api*) (node-text (node-field F "field")) none)
+                   true none)))
 
 (define calls-in
   N -> (mapcan (/. D (if (= (node-kind D) "call_expression")
@@ -176,7 +188,48 @@
 
 (define resolve
   Path Name -> (let Files (dict-get (value *defined*) Name [])
-                 (if (element? Path Files) [[Path Name]] (map (/. F [F Name]) Files))))
+                 (if (element? Path Files) [[Path Name]]
+                     (mapcan (/. F (if (linked? Path Name F) [[F Name]] [])) Files))))
+
+\\ The runtime's files link together, any other file alone with include/shen.h, and the functions the
+\\ C API's table gives are reached from any file. Path none, for any file.
+(define linked?
+  none _ _ -> true
+  Path Name File -> (or (= (linked-with Path) (linked-with File)) (= File "include/shen.h")
+                        (element? Name (value *api-functions*))))
+
+(define linked-with
+  Path -> "src/runtime/" where (starts-with? "src/runtime/" Path)
+  Path -> Path)
+
+\\ The C API's table: for each field of struct shen_api, the function its designated initializer gives.
+(define find-api
+  Trees -> (let Api (shen.dict 64)
+                Pairs (mapcan (fn api-pairs) Trees)
+             (do (map (/. P (shen.dict-> Api (hd P) (hd (tl P)))) Pairs)
+                 (set *api* Api)
+                 (set *api-functions* (map (/. P (hd (tl P))) Pairs)))))
+
+(define api-pairs
+  Tree -> (do (in-tree Tree)
+              (mapcan (/. D (if (= (node-text (node-field D "type")) "struct shen_api")
+                                (mapcan (fn api-pair)
+                                        (mapcan (fn initializer-pairs)
+                                                (filter-field "declarator" (treesitter.children (current-tree) D))))
+                                []))
+                      (nodes-of-kind "declaration"))))
+
+(define initializer-pairs
+  D -> (let V (node-field D "value")
+         (if (= (node-kind V) "initializer_list") (filter-kind "initializer_pair" (named-children V)) [])))
+
+(define api-pair
+  P -> (let Designator (node-field P "designator")
+            Value (node-field P "value")
+            Field (filter-kind "field_identifier" (named-children Designator))
+         (if (and (cons? Field) (= (node-kind Value) "identifier"))
+             [[(node-text (hd Field)) (node-text Value)]]
+             [])))
 
 (define may-collect?
   _ "vm_collect" -> true
@@ -226,7 +279,7 @@
 
 (define find-immovable
   Trees -> (do (set *immovable-names* (immovable-names (mapcan (fn preproc-defs) Trees) []))
-               (set *immovable-functions* ["fix" "SPECIAL"])
+               (set *immovable-functions* ["fix" "SPECIAL" "shen_make_fixnum"])
                (immovable-functions (mapcan (fn returns-of) Trees))))
 
 (define preproc-defs
@@ -237,7 +290,9 @@
 
 (define immovable-names
   Defs Names -> (let New (mapcan (/. D (if (and (not (element? (hd D) Names))
-                                                (or (starts-with? "SPECIAL(" (hd (tl D))) (element? (hd (tl D)) Names)))
+                                                (or (starts-with? "SPECIAL(" (hd (tl D)))
+                                                    (starts-with? "((shen_value)0x" (hd (tl D)))
+                                                    (element? (hd (tl D)) Names)))
                                            [(hd D)] []))
                                  Defs)
                   (if (empty? New) Names (immovable-names Defs (append New Names)))))
@@ -348,13 +403,17 @@
 (define value-kind
   Name Rhs -> (let Type (assoc Name (value *types*))
                 (cases (empty? Type) none
-                       (and (= (nth 2 Type) "V") (not (nth 3 Type)))
-                         (if (and (not (= Rhs 0)) (immovable? Rhs)) none "V")
+                       (and (value-type? (nth 2 Type)) (not (nth 3 Type)))
+                         (if (and (not (= Rhs 0)) (immovable? Rhs)) none (nth 2 Type))
                        (and (nth 3 Type) (not (= Rhs 0))
-                            (any? (/. C (element? C ["ptr" "vm_alloc" "vm_alloc_object" "string_bytes"]))
+                            (any? (/. C (element? C ["ptr" "vm_alloc" "vm_alloc_object" "string_bytes"
+                                                     "shen_string_bytes" "shen_bytes_data"]))
                                   (calls-in Rhs)))
                          "heap pointer"
                        true none)))
+
+(define value-type?
+  Type -> (element? Type ["V" "shen_value"]))
 
 (define define-var
   [Vars Roots] Name Rhs N true -> (let E (var-entry Name Vars)
@@ -421,11 +480,11 @@
                Callee (callee N)
                Args (named-children (node-field N "arguments"))
                St1 (if (and (not (= F 0)) (= Callee none)) (expr St F) St)
-            (if (= Callee "vm_root") (root-arguments St1 (if (empty? Args) [] (tl Args)))
+            (if (element? Callee ["vm_root" "shen_root"]) (root-arguments St1 (if (empty? Args) [] (tl Args)))
                 (after-call (exprs (unsequenced St1 Args) Args) Callee Args N))))
 
 (define after-call
-  [Vars Roots] "vm_unroot" Args _ -> [Vars (unroot Roots (count-of Args))]
+  [Vars Roots] Callee Args _ -> [Vars (unroot Roots (count-of Args))] where (element? Callee ["vm_unroot" "shen_unroot"])
   St Callee _ N -> (collecting-call St Callee N) where (and (not (= Callee none)) (may-collect? (value *path*) Callee))
   St _ _ _ -> St)
 
@@ -624,8 +683,8 @@
                    Name (declarator-name (node-field P "declarator"))
                 (if (= (hd Name) none) (parameters Ps)
                     (do (set-type (hd Name) TypeText (hd (tl Name)))
-                        (if (and (= TypeText "V") (not (hd (tl Name))))
-                            [[(hd Name) "V" (node-line P) []] | (parameters Ps)]
+                        (if (and (value-type? TypeText) (not (hd (tl Name))))
+                            [[(hd Name) TypeText (node-line P) []] | (parameters Ps)]
                             (parameters Ps))))))
 
 \\ Running it
@@ -634,17 +693,56 @@
   Language Path -> (read-input Language Path (io.read-file Path 16777216)))
 
 (define read-input
-  Language Path (:ok Input) -> (parsed Path (treesitter.parse Language Input
-                                              [[input-limit 16777216] [node-limit 4194304] [timeout 60000]]))
+  Language Path (:ok Input) -> (parsed Path (without-attributes Language Path Input (tree-of Path (parse Language Input))))
   _ Path _ -> (error "check-roots: cannot read ~A" Path))
+
+(define parse
+  Language Input -> (treesitter.parse Language Input [[input-limit 16777216] [node-limit 4194304] [timeout 60000]]))
+
+(define tree-of
+  _ (:ok T) -> T
+  Path (:err E) -> (error "check-roots: ~A: ~A" Path (treesitter.error-message E)))
+
+\\ A macro defined as an attribute alone, as EXPORT is, as __attribute__((visibility("default"))) or as
+\\ __declspec(dllexport), does not parse before a function without the preprocessor: its uses are read
+\\ as spaces, which keeps every other byte and line where it was.
+(define without-attributes
+  Language Path Input T -> (do (set *tree* T)
+                               (let Uses (attribute-uses (attribute-macros))
+                                 (if (empty? Uses) T
+                                     (do (map (/. U (blank Input (treesitter.start-byte T U) (treesitter.end-byte T U))) Uses)
+                                         (tree-of Path (parse Language Input)))))))
+
+(define attribute-macros
+  -> (mapcan (/. D (let N (node-field D "name") V (node-field D "value")
+                     (if (and (not (= N 0)) (not (= V 0))
+                              (any? (/. P (starts-with? P (trim-both (node-text V)))) ["__attribute__" "__declspec"]))
+                         [(node-text N)] [])))
+             (nodes-of-kind "preproc_def")))
+
+(define attribute-uses
+  [] -> []
+  Names -> (filter-nodes (/. N (and (element? (node-kind N) ["identifier" "type_identifier"])
+                                    (element? (node-text N) Names)
+                                    (not (= (node-kind (treesitter.parent (current-tree) N)) "preproc_def"))))))
+
+(define filter-nodes
+  F -> (filter-nodes-from F 1 (treesitter.node-count (current-tree)) []))
+
+(define filter-nodes-from
+  _ I N Found -> (reverse Found) where (> I N)
+  F I N Found -> (filter-nodes-from F (+ I 1) N (if (F I) [I | Found] Found)))
+
+(define blank
+  _ I End -> true where (>= I End)
+  Input I End -> (do (buffer.u8-> Input I 32) (blank Input (+ I 1) End)))
 
 (define language-of
   _ (:ok Language) -> Language
   Grammar _ -> (error "check-roots: cannot load the C grammar ~A" Grammar))
 
 (define parsed
-  Path (:ok T) -> (do (set *tree* T) [Path T (functions-of)])
-  Path (:err E) -> (error "check-roots: ~A: ~A" Path (treesitter.error-message E)))
+  Path T -> (do (set *tree* T) [Path T (functions-of)]))
 
 (define check-tree
   [Path T Fns] -> (do (in-tree [Path T Fns])
@@ -699,7 +797,9 @@
 (define main
   Grammar Mode Paths Known ->
     (let Language (language-of Grammar (treesitter.load-language "C" [Grammar] "tree_sitter_c"))
+         _ (distinct-basenames Paths [])
          Trees (map (/. P (read-tree Language P)) Paths)
+         _ (find-api Trees)
          _ (find-collecting Trees)
          _ (find-immovable Trees)
          _ (set *flags* [])
@@ -712,6 +812,12 @@
                    (length Flags) (value *checked*) (length (value *skipped*))
                    (- (value *collect-count*) 1))
       (shen-jit.exit (if (= Mode "fixture") (fixture-result Trees Flags) (known-result Flags Known)))))
+
+\\ Flags and Known name a file by its basename.
+(define distinct-basenames
+  [] _ -> true
+  [P | Ps] Seen -> (error "check-roots: two files named ~A" (basename P)) where (element? (basename P) Seen)
+  [P | Ps] Seen -> (distinct-basenames Ps [(basename P) | Seen]))
 
 (define fixture-result
   Trees Flags ->

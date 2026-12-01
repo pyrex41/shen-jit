@@ -1,6 +1,7 @@
 #!/bin/sh
 # Values held across a collection, checked over C syntax (tools/check-roots.shen).
-#   sh tools/check-roots.sh SHEN runtime   src/runtime against tools/check-roots-known.txt (make check-roots)
+#   sh tools/check-roots.sh SHEN sources   src/runtime, include/shen.h and the C over it (each file that
+#       names shen_vm) against tools/check-roots-known.txt (make check-roots)
 #   sh tools/check-roots.sh SHEN fixture [ADAPTER GRAMMAR]   tests/check_roots_fixture.c (test-tree-sitter)
 # It builds the Tree-sitter adapter and C grammar from make deps-tree-sitter's sources, unless given them.
 set -eu
@@ -30,9 +31,10 @@ else
         "$TREE_SITTER_C_SOURCE/src/parser.c" -o "$grammar"
 fi
 case $mode in
-    runtime) files=$(ls src/runtime/*.c src/runtime/*.h) ;;
+    sources) files="$(ls src/runtime/*.c src/runtime/*.h) $(find include lib tests -name '*.[ch]' \
+        ! -name check_roots_fixture.c | xargs grep -l shen_vm | sort)" ;;
     fixture) files=tests/check_roots_fixture.c ;;
-    *) echo "usage: sh tools/check-roots.sh SHEN runtime|fixture [ADAPTER GRAMMAR]" >&2; exit 2 ;;
+    *) echo "usage: sh tools/check-roots.sh SHEN sources|fixture [ADAPTER GRAMMAR]" >&2; exit 2 ;;
 esac
 list=$(for f in $files; do printf ' "%s"' "$f"; done)
 "$SHEN" eval -e "(set treesitter.*adapter-files* [\"$adapter\"])" -m tools/check-roots.shenmod \

@@ -722,6 +722,24 @@ So that isolates can call them, the two kinds of definition that stayed in the h
   - **Rejected: comparing call graphs between revisions.** On the commits that brought the logged bugs of this kind in
     `intern_name`, `save-executable`, `sj_init_host` and `table_grow`, it flagged none of those functions: two were new
     and came with their bug, and the others became unsafe when the collector changed under them.
+- **The same check over the C API's clients** (2026-12-01, Apple M3 Max). `include/shen.h` states the runtime's rule
+  for `shen_value`, so `make check-roots` now also reads `include/shen.h` and each other C file that names `shen_vm`:
+  `lib/`'s five adapters, `tests/ffi_lib.c` and `tests/net_tun_probe.c`. A call through `(*vm)->F` resolves to what
+  `ffi.c`'s table gives `F` in its designated initializer, so the runtime's own call graph says which API functions
+  collect; the runtime's files link together, and each other file alone with `shen.h`. A macro defined as an attribute
+  alone, as `EXPORT` and `CASTS` are, is read as spaces: without that, 44 functions of the adapters did not parse.
+  It found no hazard there. 993 functions checked, 11 flags: the runtime's 9, `ffi_lib.c`'s `allocated_past`, stale on
+  purpose for the tests of the runtime's own check, and `curl.c`'s `stream_event`, an array whose two elements are
+  rooted. 13 functions do not parse, 8 of them in the adapters, for a conditional inside an initializer or an `else if`
+  chain, or a Windows calling convention: read by hand, none holds a value unrooted. Removing each of the 14 roots the
+  adapters take, one at a time, gave a flag for 8; of the others, 3 are in functions it skips and 3 roots guard a value
+  no call that may collect separates from its last read. On the archive trees and today's runtime the flags are the same
+  as before; `call_procedure` and two other functions of `ffi.c` now parse. Not covered: a label reached by `goto` is
+  checked only from the statement before it; the 6 such labels, read by hand, read no value held across a collection.
+  - **Rejected: a list of the API's functions that collect, written by hand.** The table names each implementation,
+    and the call graph already knows which of those collect, so the list cannot drift from `ffi.c`.
+  - **Rejected: a root of one element rooting a whole array.** It would remove `stream_event`'s flag, and hide an array
+    rooted in part; one listed flag is cheaper.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every
