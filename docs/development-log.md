@@ -695,6 +695,17 @@ So that isolates can call them, the two kinds of definition that stayed in the h
 - **Two more values held across an intern** (2026-11-10). `sj_init_host` kept each standard stream, and the empty home
   directory, in a C local across an `intern_cstr` that may collect. It runs only while building the image, where no
   collection had fallen there. Both are rooted now.
+- **And one more in the features list** (2026-11-30, Apple M3 Max). `stage1` held the pair `[shen-jit/ffi]` in a C local
+  across `intern_cstr` of `shen/shen-jit`, a name no stage 0 code holds, so interning it makes a string and may collect.
+  Like `sj_init_host`, it runs only while building the image, outside GC stress, and no collection had fallen there. The
+  pair is now rooted while it interns, and each new symbol goes straight to `make_pair`, which roots what it is given.
+  `set_string` held its string across the intern the same way, safe only as all six names occur in stage 0; it roots the
+  string now, as `sj_init_host` does. Found by a check of each runtime function's syntax for a value from the heap read
+  after a call that may collect, without a root: 44 places flagged, this one real. Most of the rest were the two arms of
+  one `?:`, or values that cannot go: fixnums, procedures in the program space, and symbols that something keeps.
+  - **Rejected: interning both names first and holding the symbols in locals.** A symbol never moves, but one with no
+    value that nothing reaches is freed by a collection, and the next new symbol takes its slot: the list could have
+    come out `[shen/shen-jit shen/shen-jit]`. A review of the first version of this fix found it.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every

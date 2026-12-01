@@ -75,17 +75,20 @@ static V function(VM *vm, const char *name)
     return *cell_function(vm, symbol_cell(intern_cstr(vm, name)));
 }
 
+/* As sj_init_host sets the streams: the value is rooted while interning may collect, and the symbol,
+   which a collection would free while it has no value, is given one before anything else allocates. */
 static bool set_string(VM *vm, const char *global, const char *text)
 {
     V s = make_string(vm, text, strlen(text));
-    V g = s == V_CLEARED ? V_CLEARED : intern_cstr(vm, global);
-    if (g == V_CLEARED)
+    if (s == V_CLEARED)
         return false;
-    vm->args[0] = s; /* keep it rooted while interning */
-    V *slot = global_slot_new(vm, g);
+    vm_root(vm, &s);
+    V g = intern_cstr(vm, global);
+    vm_unroot(vm, 1);
+    V *slot = g == V_CLEARED ? NULL : global_slot_new(vm, g);
     if (!slot)
         return false;
-    *slot = vm->args[0];
+    *slot = s;
     return true;
 }
 
@@ -150,12 +153,23 @@ static int stage1(const char *dir, const char *image)
     if (!call0(vm, "shen.initialise"))
         return 1;
     /* The extensions Shen/Scheme initialises (docs/semantics.md, section 13). A build that
-       loads C libraries advertises shen-jit/ffi too, which modules can require. */
-    V features = ffi_loads_libraries() ? make_pair(vm, intern_cstr(vm, "shen-jit/ffi"), V_NIL) : V_NIL;
-    if (features != V_CLEARED)
-        features = make_pair(vm, intern_cstr(vm, "shen/shen-jit"), features);
-    if (features == V_CLEARED ||
-        jit_call(vm, function(vm, "shen.x.features.initialise"), 1, &features) == V_CLEARED) {
+       loads C libraries advertises shen-jit/ffi too, which modules can require. Interning a new
+       name may collect, which moves the list and frees a new symbol that nothing reaches, so the
+       list is rooted while it interns, and each symbol goes straight to make_pair, which roots
+       what it is given. The function, which has a definition, is looked up first. */
+    V initialise = function(vm, "shen.x.features.initialise");
+    V features = V_NIL;
+    if (ffi_loads_libraries()) {
+        V ffi = intern_cstr(vm, "shen-jit/ffi");
+        features = ffi == V_CLEARED ? V_CLEARED : make_pair(vm, ffi, V_NIL);
+    }
+    if (features != V_CLEARED) {
+        vm_root(vm, &features);
+        V jit = intern_cstr(vm, "shen/shen-jit");
+        vm_unroot(vm, 1);
+        features = jit == V_CLEARED ? V_CLEARED : make_pair(vm, jit, features);
+    }
+    if (features == V_CLEARED || jit_call(vm, initialise, 1, &features) == V_CLEARED) {
         sj_report(vm, "shen.x.features.initialise");
         return 1;
     }
