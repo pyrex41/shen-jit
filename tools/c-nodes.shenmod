@@ -1,0 +1,6 @@
+
+(shen.module
+  (version 1)
+  (name c-nodes)
+  (requires io/file tree-sitter)
+  (sources tc- "c-nodes.shen"))

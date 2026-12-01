@@ -1,0 +1,20 @@
+# What tools/check-roots.py flags in src/runtime that is safe, each with the reason, which the syntax alone
+# cannot see. A flag or a skipped function not listed here fails `make check-roots`, and so does an entry
+# here that no longer shows. Read 2026-11-30.
+
+flag ffi.c define_foreign name: a symbol, from vm->args, rooted by make_pair during the only allocation
+flag ffi.c ffi_primitive b: a fixnum by then, which a type test checked
+flag ffi.c h_foreign desc: in the program space, where shen-jit.foreign copies a foreign procedure and its description; resolve collects only on its error path
+flag isolate.c handle tag: a published symbol, which collections keep
+flag isolate.c release_rounds run: a procedure read from a function cell, in the program space
+flag jit.c jit_call_nested proc: h_push_handler collects only when it fails, and then the caller returns
+flag main.c run entry: read only where it has a global value, which keeps it
+flag program.c program_install name: rooted by make_pair during the only allocation
+flag program.c program_install proc: a promoted procedure, in the program space
+
+skip ffi.c call_double: read by hand; calls C with raw words and doubles, no Shen value
+skip ffi.c call_word: read by hand; calls C with raw words and doubles, no Shen value
+skip ffi.c call_procedure: read by hand; roots each argument in a local array before the call
+skip jit.c emit_prim: read by hand; emits code, holds no Shen value, and calls nothing that may collect
+skip ops.h insn_length: read by hand; arithmetic on bytecode words
+skip win32.c on_console_event: read by hand; calls the interrupt handler and cancels a read

@@ -134,7 +134,7 @@ test-smt: $(BUILD)/shen-jit $(BUILD)/shen-jit-stlib
 test-smt-z3: $(BUILD)/shen-jit
 	sh tests/smt-z3.sh $(BUILD)/shen-jit
 
-.PHONY: tree-sitter test-tree-sitter deps-tree-sitter
+.PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots
 tree-sitter: $(TREE_SITTER_ADAPTER)
 
 $(TREE_SITTER_ADAPTER): lib/tree-sitter.c lib/build-tree-sitter.sh include/shen.h | $(BUILD)
@@ -146,6 +146,12 @@ deps-tree-sitter:
 test-tree-sitter: $(BUILD)/shen-jit
 	sh tests/refused.sh $(SHEN_JIT) tests/tree_sitter_options_refused.shen -m tree-sitter
 	CC="$(CC)" sh tests/tree_sitter.sh $(SHEN_JIT)
+
+# Values from the heap held across a call that may collect, in src/runtime's C (tools/check-roots.py).
+# Advisory, not part of any suite: a new flag fails until it is fixed or listed with its reason in
+# tools/check-roots-known.txt. Needs make deps-tree-sitter once; the fixture runs in test-tree-sitter.
+check-roots: $(BUILD)/shen-jit
+	CC="$(CC)" sh tools/check-roots.sh $(SHEN_JIT) runtime
 
 # The runtime alone, and the image stage 1 writes with it from the stage 0
 # output.

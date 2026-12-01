@@ -708,6 +708,20 @@ So that isolates can call them, the two kinds of definition that stayed in the h
   - **Rejected: interning both names first and holding the symbols in locals.** A symbol never moves, but one with no
     value that nothing reaches is freed by a collection, and the next new symbol takes its slot: the list could have
     come out `[shen/shen-jit shen/shen-jit]`. A review of the first version of this fix found it.
+- **A check for values held across a collection** (2026-11-30, Apple M3 Max). `make check-roots` (`tools/check-roots.py`,
+  over the Tree-sitter syntax `tools/c-nodes.shen` writes) flags, in each function of `src/runtime`, a `V` or a pointer
+  into the heap read after a call that may collect without a root, or read in one operand of a call or an assignment
+  while another may collect. It found the features list above. It checks 758 functions and flags 9, each safe for a
+  reason syntax cannot see and listed with it in `tools/check-roots-known.txt`; the 6 that raw parsing cannot read were
+  read by hand. What cut its false flags from 44: the two arms of `?:` and of `#if` as branches (23 of them), and
+  constants, fixnums and procedures from function cells as values that never move or go. Taking a loop's body twice,
+  for its edge back, added none. It cannot see indirect calls, macros that hide an allocating call, or the code the JIT
+  generates, which the GC stress suites guard.
+  - **Rejected: symbols as values that cannot go.** They never move, but a collection frees one that nothing keeps;
+    the rule hid both hazards of the first features fix.
+  - **Rejected: comparing call graphs between revisions.** On the commits that brought the logged bugs of this kind in
+    `intern_name`, `save-executable`, `sj_init_host` and `table_grow`, it flagged none of those functions: two were new
+    and came with their bug, and the others became unsafe when the collector changed under them.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every
