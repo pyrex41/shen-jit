@@ -1,4 +1,4 @@
-/* Cases for tools/check-roots.py: it must flag exactly the functions named bad_*. Parsed, not compiled. */
+/* Cases for tools/check-roots.shen: it must flag exactly the functions named bad_*. Parsed, not compiled. */
 
 #define SPECIAL(n) ((V)(n))
 #define V_NIL SPECIAL(0)

@@ -147,7 +147,7 @@ test-tree-sitter: $(BUILD)/shen-jit
 	sh tests/refused.sh $(SHEN_JIT) tests/tree_sitter_options_refused.shen -m tree-sitter
 	CC="$(CC)" sh tests/tree_sitter.sh $(SHEN_JIT)
 
-# Values from the heap held across a call that may collect, in src/runtime's C (tools/check-roots.py).
+# Values from the heap held across a call that may collect, in src/runtime's C (tools/check-roots.shen).
 # Advisory, not part of any suite: a new flag fails until it is fixed or listed with its reason in
 # tools/check-roots-known.txt. Needs make deps-tree-sitter once; the fixture runs in test-tree-sitter.
 check-roots: $(BUILD)/shen-jit

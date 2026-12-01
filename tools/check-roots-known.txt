@@ -1,4 +1,4 @@
-# What tools/check-roots.py flags in src/runtime that is safe, each with the reason, which the syntax alone
+# What tools/check-roots.shen flags in src/runtime that is safe, each with the reason, which the syntax alone
 # cannot see. A flag or a skipped function not listed here fails `make check-roots`, and so does an entry
 # here that no longer shows. Read 2026-11-30.
 

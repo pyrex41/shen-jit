@@ -1,9 +1,10 @@
 #!/bin/sh
-# Values held across a collection, checked over C syntax (tools/check-roots.py).
+# Values held across a collection, checked over C syntax (tools/check-roots.shen).
 #   sh tools/check-roots.sh SHEN runtime   src/runtime against tools/check-roots-known.txt (make check-roots)
 #   sh tools/check-roots.sh SHEN fixture [ADAPTER GRAMMAR]   tests/check_roots_fixture.c (test-tree-sitter)
 # It builds the Tree-sitter adapter and C grammar from make deps-tree-sitter's sources, unless given them.
 set -eu
+status=0
 SHEN=$1
 mode=$2
 dir=$(mktemp -d)
@@ -34,16 +35,12 @@ case $mode in
     *) echo "usage: sh tools/check-roots.sh SHEN runtime|fixture [ADAPTER GRAMMAR]" >&2; exit 2 ;;
 esac
 list=$(for f in $files; do printf ' "%s"' "$f"; done)
-if ! "$SHEN" eval -e "(set treesitter.*adapter-files* [\"$adapter\"])" -m tools/c-nodes.shenmod \
-        -e "(c-nodes.dump \"$grammar\" \"$dir/nodes.tsv\" [$list])" > "$dir/dump.out" 2>&1; then
-    cat "$dir/dump.out" >&2
-    exit 1
-fi
-python=python3
-if ! command -v "$python" > /dev/null; then python=python; fi
+"$SHEN" eval -e "(set treesitter.*adapter-files* [\"$adapter\"])" -m tools/check-roots.shenmod \
+    -e "(check-roots.main \"$grammar\" \"$mode\" [$list] \"tools/check-roots-known.txt\")" > "$dir/out" 2>&1 ||
+    status=$?
 if [ "$mode" = fixture ]; then
-    "$python" tools/check-roots.py "$dir/nodes.tsv" --fixture | grep -a '^FAIL\|^[0-9]* passed' |
-        awk '{ print } END { exit !/ 0 failed/ }'
+    grep -a '^FAIL\|^[0-9]* passed' "$dir/out" | awk '{ print } END { exit !/ 0 failed/ }'
 else
-    "$python" tools/check-roots.py "$dir/nodes.tsv" --known tools/check-roots-known.txt
+    cat "$dir/out"
+    exit ${status:-0}
 fi

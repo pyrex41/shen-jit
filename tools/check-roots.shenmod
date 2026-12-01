@@ -1,6 +1,5 @@
-
 (shen.module
   (version 1)
-  (name c-nodes)
+  (name check-roots)
   (requires io/file tree-sitter)
-  (sources tc- "c-nodes.shen"))
+  (sources tc- "check-roots.shen"))
