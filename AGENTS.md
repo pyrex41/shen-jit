@@ -139,8 +139,8 @@ update-generated`; `check-generated` fails until it does. Any other difference i
 
 CI runs the heavier suites on every push, or the same thing natively, so leave them to it, before a release too. Run one here only to debug what it guards, one at a time:
 
-- `make test-kernel-stress test-kl-stress` (GC stress, about 2 minutes): changes to allocation, the collector or the heap pointer.
-  Under `test-kl-stress` every allocation collects, so keep allocation loops in eval cases short, and under `test-kernel-stress` every 1000 words. The old space is overwritten after each collection, so a stale pointer fails at once.
+- `make test-kernel-stress test-kl-stress` (GC stress, about 4 minutes): changes to allocation, the collector, the heap pointer or startup.
+  Under `test-kl-stress` every allocation collects, so keep allocation loops in eval cases short, and under `test-kernel-stress` every 1000 words. The old space is overwritten after each collection, so a stale pointer fails at once. `test-kernel-stress` also runs `test-stage1-stress` (about 2 minutes): stage 1 with a collection before every allocation, as nothing else runs startup under stress.
 - `make test-lib-stress` (about 2 minutes): changes to how a library keeps native state across a saved image or a collection, such as handles, finalizers or adapters. It reloads each library's saved image with a collection at every allocation.
 - `make test-san` (sanitizers): changes to C code that handles memory.
 - `make test-x86` (x86-64 under Rosetta): new kinds of SLJIT instructions or calls in the JIT, and changes to how `src/runtime/ffi.c` calls C.

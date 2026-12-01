@@ -740,6 +740,16 @@ So that isolates can call them, the two kinds of definition that stayed in the h
     and the call graph already knows which of those collect, so the list cannot drift from `ffi.c`.
   - **Rejected: a root of one element rooting a whole array.** It would remove `stream_event`'s flag, and hide an array
     rooted in part; one listed flag is cheaper.
+- **Startup under GC stress** (2026-12-01, Apple M3 Max). `SHEN_JIT_GC_STRESS` was read only in `run`, after
+  `image_load`, `set_module_roots` and the startup datatypes, and stage 1 never read it, so the features hazard above sat
+  where no stress run could reach. Both now set it as soon as the VM exists. `make test-stage1-stress`, which
+  `test-kernel-stress` runs, writes stage 1's image with a collection before every allocation, in 112 s against 0.04 s
+  without; the executable made from it must print what stage 1 sets as the build's does, and pass the kernel's tests.
+  Stage 1 as it was at `79204115`, before that fix, aborts there ("collector found a pointer outside the heap"). The
+  images differ in layout from the build's (1,400,520 bytes against 1,417,088), so they are compared by those values and
+  not byte for byte; without the variable the build's image is the same as before. `test-core` and `test-kernel` with
+  `GC_STRESS=1000`, now stressed from startup, pass.
+  - **Rejected: a collection every 100 or 1000 words for stage 1** (3 s and 0.3 s). Neither found the features hazard.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every

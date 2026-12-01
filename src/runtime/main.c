@@ -15,7 +15,8 @@
          and script do, so that what they defined loads with the kernel.
          A binary saved with an entry point (shen-jit.save-executable) runs
          that instead of the launcher, and takes no options here.
-         SHEN_JIT_GC_STRESS=N collects after every N words allocated;
+         SHEN_JIT_GC_STRESS=N collects after every N words allocated, here
+         and in stage 1;
          SHEN_JIT_STATS prints collection statistics at exit.
          SHEN_JIT_SEMISPACE=SIZE (bytes, or with K, M or G) starts each
          semispace at SIZE instead of 32 MB, or at what the image needs if
@@ -101,10 +102,21 @@ static bool call0(VM *vm, const char *name)
     return true;
 }
 
+/* For testing: collect after every N words allocated, from as soon as the VM exists, so that
+   startup is tested too. */
+static void set_stress(VM *vm)
+{
+    const char *stress = getenv("SHEN_JIT_GC_STRESS");
+    vm->stress = stress ? strtoul(stress, NULL, 10) : 0;
+}
+
 static int stage1(const char *dir, const char *image)
 {
     VM *vm = vm_create(1 << 22, 1 << 16);
-    if (!vm || !jit_init(vm))
+    if (!vm)
+        return 1;
+    set_stress(vm);
+    if (!jit_init(vm))
         return 1;
 
     /* The stage 0 definitions, loaded together so sealed calls can refer
@@ -347,6 +359,7 @@ static int run(int argc, char **argv)
         fprintf(stderr, "shen-jit: cannot load an image from %s\n", image);
         return 1;
     }
+    set_stress(vm);
     jit_attach(vm, jit);
     vm->self = self;
     vm_note_main_stack(vm);
@@ -360,9 +373,6 @@ static int run(int argc, char **argv)
         return 1;
     V datatypes = global_value(vm, intern_cstr(vm, "shen.*datatypes*"));
     *startup = datatypes == V_CLEARED ? V_NIL : datatypes;
-    /* For testing: collect after every N words allocated. */
-    const char *stress = getenv("SHEN_JIT_GC_STRESS");
-    vm->stress = stress ? strtoul(stress, NULL, 10) : 0;
     vm->max_words = size_setting("SHEN_JIT_MAX_HEAP");
     /* A binary with an entry point (shen-jit.save-executable) is a program:
        its arguments are all its own, and it runs instead of the launcher. */

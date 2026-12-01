@@ -62,7 +62,7 @@ SHA256 := $(shell command -v sha256sum 2>/dev/null || echo shasum -a 256)
 # An image loads only into the build that wrote it.
 BUILD_ID := $(shell cat $(RUNTIME_SRC) $(RUNTIME_HDR) | $(SHA256) | cut -c1-16)
 
-.PHONY: test-layout all release install stlib test-stlib test-thorn test-native test-buffer test-json test-io test-net-udp test-net-tcp test-http test-datalog test-datalog-swipl bench-datalog bench-datalog-souffle test-ffi test-differential test-overrides differential-scheme fuzz-native generated update-generated check-generated deps host guide dist test test-san test-x86 test-jit test-ops test-kl test-kl-stress test-kernel test-kernel-stress test-lib-stress test-core test-libs test-ctrlc-windows test-linux bench bench-independent bench-numeric stage0 check-lowerer measure load-kernel clean
+.PHONY: test-layout all release install stlib test-stlib test-thorn test-native test-buffer test-json test-io test-net-udp test-net-tcp test-http test-datalog test-datalog-swipl bench-datalog bench-datalog-souffle test-ffi test-differential test-overrides differential-scheme fuzz-native generated update-generated check-generated deps host guide dist test test-san test-x86 test-jit test-ops test-kl test-kl-stress test-kernel test-kernel-stress test-stage1-stress test-lib-stress test-core test-libs test-ctrlc-windows test-linux bench bench-independent bench-numeric stage0 check-lowerer measure load-kernel clean
 
 all: $(BUILD)/shen-jit
 
@@ -400,8 +400,25 @@ test-kernel: all $(FFI_TEST_LIB)
 	  tail -1 | awk '{ print } END { exit !/ 0 failed/ }'
 	SHEN_JIT_GC_STRESS=$(GC_STRESS) sh tests/cli.sh $(SHEN_JIT)
 
-# The same with a collection after every 1000 words allocated (about 2 minutes).
-test-kernel-stress: test-isolates-stress
+# Stage 1 with a collection before every allocation (about 2 minutes), as nothing else runs startup
+# under stress. The executable made from the image it writes must give what stage 1 sets as the
+# build's does, and pass the kernel's tests.
+STAGE1_VALUES = (print [(shen.x.features.current) (value *language*) (value *implementation*) \
+  (value *release*) (value *port*) (value *porters*) (value *os*)])
+test-stage1-stress: all
+	SHEN_JIT_GC_STRESS=1 $(BUILD)/runtime --stage1 $(BUILD)/stage0 $(BUILD)/stage1-stress.img
+	rm -f $(BUILD)/shen-jit-stage1-stress
+	cat $(BUILD)/runtime $(BUILD)/stage1-stress.img > $(BUILD)/shen-jit-stage1-stress
+	chmod +x $(BUILD)/shen-jit-stage1-stress
+	$(call AS_EXE,$(BUILD)/shen-jit-stage1-stress)
+	$(SHEN_JIT) eval -e '$(STAGE1_VALUES)' > $(BUILD)/stage1-values
+	$(BUILD)/shen-jit-stage1-stress eval -e '$(STAGE1_VALUES)' | diff $(BUILD)/stage1-values -
+	cd $(KERNEL_DIR)/tests && yes y | head -200 | \
+	  $(abspath $(BUILD)/shen-jit-stage1-stress) script runme.shen | $(RESULTS)
+
+# The same as test-kernel with a collection after every 1000 words allocated, and stage 1 under
+# stress (about 4 minutes).
+test-kernel-stress: test-isolates-stress test-stage1-stress
 	$(MAKE) test-kernel GC_STRESS=1000
 	$(MAKE) test-stlib GC_STRESS=1000
 	$(MAKE) test-native GC_STRESS=1000
