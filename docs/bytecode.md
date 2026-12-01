@@ -475,8 +475,9 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     value that is a `let`, as an inlined body is, is computed into the first register free, and what its
     variables took goes back once it is. An `if` computed into a register gives each branch's value to
     it, with none of its own, and what its test and each branch took goes back after each; and in `(let X V (if C Then Else))`
-    computed so, where Else does not read X and X has the last register taken, Else takes that register
-    back, knowing nothing of what it held, so that a chain of alternatives, each tried when the one
+    computed so, where Else does not read X and X has the last register taken, one that binding X took
+    and not one it shares with a variable, as a `let` of a variable or of an inlined call that gives
+    its argument binds it, Else takes that register back, knowing nothing of what it held, so that a chain of alternatives, each tried when the one
     before gave nothing, holds one register and not two for each. Any other `if` gives back what its test
     and its then branch took before its else, and what its else took after it; and the body of a
     `(let G (freeze E) Body)` lowered as a label gives back what it took before E: in tail position
@@ -520,6 +521,11 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     branch's pure prefix (before any branch, write, call or other possibly-raising operation, within the
     word-register budget) are computed once there too, still guarded by the head test so zero iterations
     never raise, and reused at every pre-call occurrence in the branch (such as a view's `end - start`).
+    Computed there, they are checked as `fix+` checks a sum, so the walk takes none that the loop would
+    compute unchecked and raise for later: the sum, difference or product that an access's index of bytes
+    ends with, which the access's own test raises for, and a `+` among the loop call's own arguments
+    (stepping, and a sum over a variable those arguments read bytes at). A loop that these values leave
+    without registers enough for its body is made again computing them in the loop.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to

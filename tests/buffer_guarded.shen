@@ -44,3 +44,40 @@
                           _ (shen-jit.u8! B I 42)
                           D (fx- (buffer-loop.span.hi C) (buffer-loop.span.lo C))
                        (buffer-guarded.span-after-write S B (fx+ I 1) N (fx+ Acc D)))))
+
+\\ Three values computed before the loop would leave too few registers for the sum after them: the loop
+\\ is made again computing them each round, and stays in registers.
+(define buffer-guarded.span-many {buffer-loop.span --> buffer.storage --> fixnum --> fixnum --> fixnum --> fixnum}
+  S B I N Acc
+  -> (if (fx>= I N)
+         Acc
+         (let C (buffer-loop.valid-span S)
+              Hi (buffer-loop.span.hi C)
+              Lo (buffer-loop.span.lo C)
+              X (fx+ (fx- Hi Lo) (fx+ (fx+ Hi Lo) (fx* Hi 3)))
+           (buffer-guarded.span-many S B (fx+ I 1) N
+             (fx+ Acc (fx+ X (fx+ (shen-jit.u8 B I)
+                                  (fx+ (shen-jit.u8 B (fx+ I 1))
+                                       (fx+ (shen-jit.u8 B (fx+ I 2))
+                                            (fx+ (shen-jit.u8 B (fx+ I 3))
+                                                 (fx+ (shen-jit.u8 B (fx+ I 4)) (shen-jit.u8 B (fx+ I 5)))))))))))))
+
+\\ A difference of fields that is a store's index, which the store computes unchecked, its own test
+\\ raising after the value stored is computed: it stays in the loop.
+(define buffer-guarded.span-index {buffer-loop.span --> buffer.storage --> buffer.storage --> fixnum --> fixnum --> fixnum}
+  S B B2 I N -> (if (fx>= I N)
+                    I
+                    (let C (buffer-loop.valid-span S)
+                         _ (shen-jit.u8! B (fx- (buffer-loop.span.hi C) (buffer-loop.span.lo C))
+                                         (let _ (shen-jit.u8! B2 0 42) 1))
+                      (buffer-guarded.span-index S B B2 (fx+ I 1) N))))
+
+\\ A field plus 1 among the loop's own arguments, which read bytes at that field too: the sum is
+\\ unchecked there, the read raising for a field past the end, so it stays in the loop.
+(define buffer-guarded.span-next {buffer-loop.span --> buffer.storage --> buffer.storage --> fixnum --> fixnum --> fixnum --> fixnum}
+  S B B2 I N J -> (if (fx>= I N)
+                      J
+                      (let C (buffer-loop.valid-span S)
+                        (buffer-guarded.span-next S B B2 (fx+ I 1) N
+                          (fx+ J (fx+ (fx+ (buffer-loop.span.hi C) 1)
+                                      (let _ (shen-jit.u8! B2 0 42) (shen-jit.u8 B (buffer-loop.span.hi C)))))))))

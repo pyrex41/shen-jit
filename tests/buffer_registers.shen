@@ -153,6 +153,29 @@
     [(buffer-registers.has? fix- (buffer-registers.in-loop Is))
      (buffer-registers.error (freeze (buffer-guarded.span-after-write Bad B 0 1 0)))
      (shen-jit.u8 B 0)]))
+(let Is (buffer-registers.instructions buffer-guarded.span-many)
+  (buffer-registers.check "values that would leave too few registers stay in the loop, in registers"
+    [true true true 400]
+    [(buffer-registers.loops? Is) (buffer-registers.has? word-load8 Is)
+     (buffer-registers.has? fix- (buffer-registers.in-loop Is)) (buffer-guarded.span-many (buffer-loop.span.make 2 20) (shen-jit.bytes 16) 0 4 0)]))
+(let Is (buffer-registers.instructions buffer-guarded.span-index)
+     B (shen-jit.bytes 4)
+     B2 (shen-jit.bytes 4)
+     Bad (buffer-loop.span.make -1 2305843009213693951)
+  (buffer-registers.check "a store's index stays in the loop, raising after the value stored"
+    [true 2 1 "bytes: 2305843009213693952 is not a valid index" 42]
+    [(buffer-registers.has? word- (buffer-registers.in-loop Is))
+     (buffer-guarded.span-index (buffer-loop.span.make 1 3) B (shen-jit.bytes 4) 0 2) (shen-jit.u8 B 2)
+     (buffer-registers.error (freeze (buffer-guarded.span-index Bad B B2 0 1))) (shen-jit.u8 B2 0)]))
+(let Is (buffer-registers.instructions buffer-guarded.span-next)
+     B (shen-jit.bytes 4)
+     B2 (shen-jit.bytes 4)
+     Bad (buffer-loop.span.make 0 2305843009213693951)
+  (buffer-registers.check "a sum among the loop's arguments stays in the loop, raising at the read"
+    [true 6 "bytes: 2305843009213693951 is not a valid index" 42]
+    [(buffer-registers.loops? Is)
+     (buffer-guarded.span-next (buffer-loop.span.make 0 2) B (shen-jit.bytes 4) 0 2 0)
+     (buffer-registers.error (freeze (buffer-guarded.span-next Bad B B2 0 1 0))) (shen-jit.u8 B2 0)]))
 (buffer-registers.check "a check takes one argument" "shen-jit.guard: buffer-registers.check is no function of one argument"
   (buffer-registers.error (freeze (shen-jit.guard buffer-registers.check))))
 

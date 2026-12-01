@@ -198,3 +198,18 @@
                               (loop-aliased I (fx+ J 2305843009213693951) Q R N)))
                         0))
                   0))
+
+\\ A let of what names a variable in a register, before an if whose else does not read the let's
+\\ variable: that variable shares the register, and the else must not take it back for its own
+\\ values, as the variable it shares is read after the if (src/lowerer/registers.shen, into, took?).
+\\ The first binds it by an inlined call that gives its argument, the second as a loop's argument.
+(define loop-same {fixnum --> fixnum}
+  A -> A)
+
+(define loop-read-after {fixnum --> fixnum --> fixnum}
+  A Y -> (fx+ (let X (loop-same Y) (if (fx> X 3) 7 (fx+ (fx* A A) 100))) Y))
+
+(define loop-renamed {fixnum --> fixnum --> fixnum --> fixnum --> fixnum}
+  I N Acc Last -> (fx+ Acc Last) where (fx>= I N)
+  I N Acc Last -> (let Y (fx+ Acc 1)
+                    (loop-renamed (fx+ I 1) N (let X Y (if (fx> X 3) 7 (fx* I 100))) Y)))

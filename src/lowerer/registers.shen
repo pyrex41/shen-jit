@@ -86,9 +86,14 @@
              (true (shen-jit.lower.code F Params Body Sealed)))))
 
 \\ The code with values in registers, or [] if it calls a function or has a handler, or
-\\ computes nothing in a register, which would only box what it read again.
+\\ computes nothing in a register, which would only box what it read again. What a loop computes
+\\ before it (Invariants, hoisted-branch) keeps registers for the whole loop: a loop left without
+\\ enough for its body is made again computing nothing before it, rather than boxed.
 (define unboxed
-  F Params Body Sealed Kinds
+  F Params Body Sealed Kinds -> (unboxed-ahead F Params Body Sealed Kinds true))
+
+(define unboxed-ahead
+  F Params Body Sealed Kinds Invariants
   -> (let B (builder F (length Params) Sealed)
           Floats (address-> B 12 0)
           Layout (layout B Kinds 2)
@@ -97,8 +102,19 @@
           Env (append (stepped Params Layout Kept [] Calls (binders Body) 1)
                       (layout-env Params Layout))
           Looping (and (cons? Calls) (or (element? F Sealed) (shen-jit.sealed? F) (sealing?)))
-          Hoisted (if Looping (hoisted-check Env F Params Kept Body) [])
-          Ahead (if (cons? Hoisted)
+          Hoisted (if Looping (hoisted-check Env F Params Kept Body Invariants) [])
+       (if (computes-ahead? Hoisted)
+           (trap-error (unboxed-loop B Env F Params Layout Looping Hoisted Body)
+                       (/. E (do (out-of-registers E) (unboxed-ahead F Params Body Sealed Kinds false))))
+           (unboxed-loop B Env F Params Layout Looping Hoisted Body))))
+
+(define computes-ahead?
+  [[_ _ _ _ _ Invs] _] -> (cons? Invs)
+  _ -> false)
+
+(define unboxed-loop
+  B Env F Params Layout Looping Hoisted Body
+  -> (let Ahead (if (cons? Hoisted)
                     (ahead B Env (hd Hoisted) (+ 2 (length Params)))
                     [Env (+ 2 (length Params))])
           Within (hd Ahead)
@@ -120,14 +136,16 @@
 \\ object changes nothing that the check found, nor any field of the parameter: those that branch reads
 \\ before any call, and outside loops inlined in it and closures, are read before the loop too, after
 \\ the check, unless the branch tests the parameter's type again, as a match of one of several structs
-\\ does, where a field of one may be past the end of another. [[P C Truth Check Fields] Body], or []
-\\ where there is none: P is the parameter, C the test and Truth what it is where it goes round, and
+\\ does, where a field of one may be past the end of another. [[P C Truth Check Fields Invs] Body],
+\\ or [] where there is none: P is the parameter, C the test and Truth what it is where it goes round,
 \\ Fields each [X Op I], X the variable the branch reads field I as, by Op, shen-jit.field or
-\\ shen-jit.field-word.
+\\ shen-jit.field-word, and Invs each [Z Op A B], what the branch computes of those and the
+\\ parameters that each round passes on as they are, when Invariants (hoisted-branch).
 (define hoisted-check
-  Env F Params Kept Body -> (hoisted-in Env F (length Params) (kept-names Params Kept) Body)
+  Env F Params Kept Body Invariants
+  -> (hoisted-in Env F (length Params) (kept-names Params Kept) Invariants Body)
       where (not (writes-objects? Body))
-  _ _ _ _ _ -> [])
+  _ _ _ _ _ _ -> [])
 
 \\ Whether X kills a pointer or writes into an object, in place, as a setter, a vector's store, a
 \\ dictionary or Prolog's bindings do: what a check found could change between rounds.
@@ -145,19 +163,19 @@
   _ _ -> [])
 
 (define hoisted-in
-  Env F N Kept [let inlining G Body]
-  -> (let Hoisted (hoisted-in Env F N Kept Body)
+  Env F N Kept Invariants [let inlining G Body]
+  -> (let Hoisted (hoisted-in Env F N Kept Invariants Body)
        (if (cons? Hoisted) [(hd Hoisted) [let inlining G (second Hoisted)]] []))
-  Env F N Kept [if C X Y]
+  Env F N Kept Invariants [if C X Y]
   -> (let Round [(cons? (self-calls F N X)) (cons? (self-calls F N Y))]
        (cond ((not (test-only? Env [] C)) [])
-             ((= Round [true false]) (hoisted-branch F Env Kept C true X (/. X2 [if C X2 Y])))
-             ((= Round [false true]) (hoisted-branch F Env Kept C false Y (/. Y2 [if C X Y2])))
+             ((= Round [true false]) (hoisted-branch F Env Kept Invariants C true X (/. X2 [if C X2 Y])))
+             ((= Round [false true]) (hoisted-branch F Env Kept Invariants C false Y (/. Y2 [if C X Y2])))
              (true [])))
-  _ _ _ _ _ -> [])
+  _ _ _ _ _ _ -> [])
 
 (define hoisted-branch
-  F Env Kept C Truth Branch Rebuild
+  F Env Kept Invariants C Truth Branch Rebuild
   -> (let W (shen-jit.lower.below Env C Truth)
           Check (nth 3 (pure-prefix check F Env W [] [] Branch))
        (if (and (cons? Check) (element? (hd Check) Kept))
@@ -169,7 +187,7 @@
                 Fields (hd Hoisted)
                 Body1 (tl Hoisted)
                 Limit (- 12 (+ (word-regs Env) (length (field-words Fields))))
-                Invs (if (> Limit 0)
+                Invs (if (and Invariants (> Limit 0))
                          (reverse (second (nth 3 (pure-prefix inv F Env W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
                          [])
                 Body2 (if (cons? Invs) (tl (before-call inv P [] Invs Body1)) Body1)
@@ -337,7 +355,14 @@
 \\ bounded by the loop's head test, and steps-headed? arguments of F's own call), returning
 \\ [Status Val State]:
 \\   check: stops at the first guard check, setting State to [P Check] (P the checked parameter).
-\\   inv:   collects loop-invariant fixnum word ops in State = [Inv Invs Limit], up to Limit.
+\\   inv:   collects loop-invariant fixnum word ops in State = [Inv Invs Limit], up to Limit; own is
+\\          inv among the arguments of F's own call.
+\\ An op collected is computed once before the loop, checked as + checks a sum, so it must be one
+\\ the loop checks too where it first meets it, raising there and nowhere later: not the sum or
+\\ difference an index of bytes ends with, which the access computes unchecked (index-of) and its
+\\ own test raises for, after the value a store stores, nor a sum among the own call's arguments,
+\\ which word-op-of may leave unchecked there (indexed, stepping) until the head's test. The walk
+\\ stops at them, and at an access after its index.
 (define pure-prefix
   _ _ _ _ _ State [var _] -> [pure none State]
   _ _ _ _ _ State [const _] -> [pure none State]
@@ -354,7 +379,7 @@
                 Root (if (= Val none) (bound-as As X V) Val)
              (pure-prefix Mode F Env W [[X | Root] | As] (nth 3 RV) Body))
            RV))
-  inv F Env W As [Inv Invs Limit] [prim Op [A B]]
+  Mode F Env W As [Inv Invs Limit] [prim Op [A B]]
   -> (let A1 (inv-operand As A)
           B1 (inv-operand As B)
        (if (inv-operands? Inv A1 B1)
@@ -364,13 +389,14 @@
                     (let Z (shen-jit.lower.fresh inv)
                       [pure Z [[Z | Inv] [[Z Op A1 B1] | Invs] Limit]]))
                    (true [stop none [Inv Invs Limit]])))
-           (pure-prefix-prim inv F Env W As [Inv Invs Limit] Op [A B])))
-      where (inv-op? Op)
+           (pure-prefix-prim Mode F Env W As [Inv Invs Limit] Op [A B])))
+      where (and (element? Mode [inv own]) (inv-op? Op) (not (and (= Mode own) (= Op +))))
   Mode F Env W As State [prim Op Args] -> (pure-prefix-prim Mode F Env W As State Op Args)
   Mode F Env W As State [do X Y]
   -> (let RX (pure-prefix Mode F Env W As State X)
        (if (= (hd RX) pure) (pure-prefix Mode F Env W As (nth 3 RX) Y) RX))
-  Mode F Env W As State [call G Args] -> (pure-prefix-in Mode F Env W As State Args (= G F))
+  Mode F Env W As State [call G Args]
+  -> (pure-prefix-in (if (and (= Mode inv) (= G F)) own Mode) F Env W As State Args (= G F))
   Mode F Env W As State [if C _ _]
   -> (let RC (pure-prefix Mode F Env W As State C)
        [stop none (nth 3 RC)])
@@ -379,7 +405,19 @@
 (define pure-prefix-prim
   _ _ Env W As State + [[var X] [const K]] -> [pure none State]
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
+  Mode F Env W As State Op [M I | _] -> (pure-prefix-in Mode F Env W As State [M (index-tail I)] false)
+      where (and (element? Mode [inv own]) (or (byte-access? Op) (= Op shen-jit.copy-bytes)))
+  Mode F Env W As State shen-jit.word-op [[const wget] M I]
+  -> (pure-prefix-in Mode F Env W As State [M (index-tail I)] false)
+      where (element? Mode [inv own])
   Mode F Env W As State _ Args -> (pure-prefix-in Mode F Env W As State Args false))
+
+\\ An index of bytes with the sum, difference or product it ends with, past the lets that bind what it
+\\ reads, as no op to collect: the access computes it unchecked (index-of).
+(define index-tail
+  [let X V I] -> [let X V (index-tail I)]
+  [prim Op Args] -> [prim index Args] where (element? Op [+ - *])
+  I -> I)
 
 \\ What arguments meet first, left to right, and then what takes them, which may raise or write. An
 \\ argument of the loop's own call (Own) that steps the word register the head test bounds by a
@@ -1345,10 +1383,14 @@
 (define byte-indexed-each
   Env Xs -> (mapcan (/. X (byte-indexed Env X)) Xs))
 
+\\ Whether Op reads or writes bytes, its arguments the bytes, the index and for a store the value.
+(define byte-access?
+  Op -> (element? Op [shen-jit.u8 shen-jit.u16 shen-jit.u32 shen-jit.s32 shen-jit.s64 shen-jit.f64
+                      shen-jit.u8! shen-jit.u16! shen-jit.u32! shen-jit.s32! shen-jit.s64! shen-jit.f64!]))
+
 (define byte-indexed
   Env [prim Op [M [var P] | Rest]] -> (append (word-of Env P) (byte-indexed-each Env [M | Rest]))
-      where (element? Op [shen-jit.u8 shen-jit.u16 shen-jit.u32 shen-jit.s32 shen-jit.s64 shen-jit.f64
-                          shen-jit.u8! shen-jit.u16! shen-jit.u32! shen-jit.s32! shen-jit.s64! shen-jit.f64!])
+      where (byte-access? Op)
   Env [prim _ Args] -> (byte-indexed-each Env Args)
   Env [call _ Args] -> (byte-indexed-each Env Args)
   Env [let X V Body] -> (append (byte-indexed Env V) (byte-indexed [[X | none] | Env] Body))
@@ -1414,9 +1456,13 @@
       where (inline-thaw? G E Body)
   B Env Kind [let G [freeze E] Body] R Top -> (frozen-value B Env G E Body Kind R Top)
       where (> (thaws G Body true) 0)
-  \\ A let whose body is an if whose else does not read X: X is dead there (into-if).
+  \\ A let whose body is an if whose else does not read X: X is dead there (into-if), when the let
+  \\ took X's register. A register X shares, as a let of a variable or of an inlined call that gives
+  \\ its argument binds it, still holds what that variable holds.
   B Env Kind [let X V [if C Then Else]] R Top
-  -> (released B (freeze (into-if B (bound-to B Env X V Top) Kind C Then Else R Top X)))
+  -> (released B (freeze (let Counts [(<-address B 12) (<-address B 14)]
+                              Within (bound-to B Env X V Top)
+                           (into-if B Within Kind C Then Else R Top (if (took? Counts Within X) X none)))))
       where (and (unboxed? B Env V) (not (var-occurs? X Else))
                  (branch-of? Env Kind Then) (branch-of? Env Kind Else))
   B Env Kind [let X V Body] R Top
@@ -1464,6 +1510,13 @@
                         Field (cases (element? Kind [word bits]) 14 (= Kind float) 12 true none)
                      (if (and (number? Field) (= R (- (<-address B Field) 1))) [Field R] []))
                    [])))
+
+\\ Whether X's register was taken after Counts, the counts of float and word registers then.
+(define took?
+  [Floats Words] Env X
+  -> (let Binding (assoc X Env)
+       (and (cons? Binding) (cons? (tl Binding)) (cons? (tl (tl Binding)))
+            (>= (hd (tl (tl Binding))) (if (= float (hd (tl Binding))) Floats Words)))))
 
 \\ Env without what tests found of word register R.
 (define forget

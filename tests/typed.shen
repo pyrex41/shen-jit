@@ -437,6 +437,9 @@
        (loop-found B 0 0)))
 (typed.check "an inner loop tested" [3 2] [(typed.found) (typed.count loop loop-found)])
 (typed.check "an inner loop over a list" [4.0 2] [(loop-means [1 2 3] 2 (float 0)) (typed.count loop loop-means)])
+(typed.check "a register a let shares, kept by the else" [110 12 true 1 108 1]
+  [(loop-read-after 3 1) (loop-read-after 3 5) (typed.has? fix* loop-read-after)
+   (loop-renamed 0 1 0 0) (loop-renamed 0 3 0 0) (typed.count loop loop-renamed)])
 (typed.check "a caller that calls keeps the loop a call" [5 true false]
   [(loop-calls 5) (typed.has? call-sealed loop-calls) (typed.has? loop loop-calls)])
 (typed.check "one more than a fixnum below another" [true true false true]
