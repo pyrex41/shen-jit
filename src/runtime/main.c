@@ -392,6 +392,9 @@ static int run(int argc, char **argv)
     }
     if (getenv("SHEN_JIT_PROFILE") && !profile_start())
         fprintf(stderr, "shen-jit: cannot start the profiler\n");
+    /* Looked up first: interning a new name may collect, and the list of arguments below is held
+       only in a local until the call. */
+    V launcher = program ? V_NIL : function(vm, "shen.x.launcher.main");
 
     /* The launcher takes the executable's name and the arguments as strings.
        Below them on the stack, where they stay rooted, are *hush* and *argv*
@@ -424,7 +427,7 @@ static int run(int argc, char **argv)
         *argv_slot = list;
         result = jit_call(vm, *cell_function(vm, symbol_cell(global_value(vm, entry))), 0, NULL);
     } else {
-        result = jit_call(vm, function(vm, "shen.x.launcher.main"), 1, &list);
+        result = jit_call(vm, launcher, 1, &list);
     }
     fflush(stdout);
     if (result == V_CLEARED) {

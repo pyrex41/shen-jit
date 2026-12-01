@@ -703,6 +703,8 @@ So that isolates can call them, the two kinds of definition that stayed in the h
   string now, as `sj_init_host` does. Found by a check of each runtime function's syntax for a value from the heap read
   after a call that may collect, without a root: 44 places flagged, this one real. Most of the rest were the two arms of
   one `?:`, or values that cannot go: fixnums, procedures in the program space, and symbols that something keeps.
+  `run` looked up `shen.x.launcher.main` while the list of arguments was held only in a local, safe as the name exists;
+  it looks it up first now.
   - **Rejected: interning both names first and holding the symbols in locals.** A symbol never moves, but one with no
     value that nothing reaches is freed by a collection, and the next new symbol takes its slot: the list could have
     come out `[shen/shen-jit shen/shen-jit]`. A review of the first version of this fix found it.
