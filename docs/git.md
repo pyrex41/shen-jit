@@ -43,6 +43,8 @@ typed structs. Repository handles keep object data, packs and their indexes for 
 | `(git.as-tree Repo Id)`, `(git.tree-entries Repo Id)` | Resolve a tree or read its entries, `git.tree-entry` records read with `git.tree-entry.name`, `git.tree-entry.mode` and `git.tree-entry.id` |
 | `(git.commit-parents Repo Id)` | Parent IDs, respecting shallow boundaries |
 | `(git.each-commit Repo Id Count FirstParent Visit)` | Call `Visit` in log order with a `git.log-entry` for up to `Count` commits, read with `git.log-entry.time`, `.id`, `.subject` and `.parents` |
+| `(git.merge-bases Repo A B)` | The best common ancestors of commits `A` and `B`, those no other common ancestor descends from, in ID order: `[A]` when `A` is an ancestor of `B`, several after criss-cross merges, `[]` for unrelated histories |
+| `(git.export-tree! Repo Id Dir)` | Write the files of a tree or commit under `Dir`, as an archive of it unpacks: its directories, files with their executable bit, links as links where `core.symlinks` allows, and a submodule as an empty directory. `Dir` may exist, a file in the way is an error. Gives the number of files and links written |
 | `(git.repack! Repo)` | Pack what refs, HEAD and every worktree's HEAD and index reach, and return the new pack's checksum in a list, or `[]` when there is nothing |
 
 ## Outcomes

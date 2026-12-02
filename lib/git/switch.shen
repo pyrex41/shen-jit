@@ -7,7 +7,7 @@
   (use shen-jit)
   (import struct defstruct)
   (externals [directory file symlink])
-  (export switch! fast-forward! merge! create-branch! delete-branch!)
+  (export switch! fast-forward! merge! merge-bases export-tree! create-branch! delete-branch!)
 
 (defstruct change (path : string) (before : (option.t entry)) (after : (option.t entry)))
 
@@ -290,15 +290,51 @@
             (if (cons? (lookup Ours Id)) (first-commons Repo Rest Seen Ours [Id | Found])
                 (first-commons Repo (append (commit-parents Repo Id) Rest) Seen Ours Found)))))
 
-\\ The best common ancestors of B and the commit whose ancestors Ours holds.
-(define merge-bases
+\\ The best common ancestors of B and the commit whose ancestors Ours holds: those no other common one
+\\ descends from.
+(define best-bases
   Repo Ours B ->
     (let Common (first-commons Repo [B] (dictionary) Ours [])
-         Best (mapcan (/. Id
-                  (if (some? (/. Other (and (not (= Id Other)) (reaches Repo Id [Other] (dictionary)))) Common)
-                      [] [Id])) Common)
-         _ (ensure (cons? Best) "histories have no common merge base")
-      Best))
+      (mapcan (/. Id
+                (if (some? (/. Other (and (not (= Id Other)) (reaches Repo Id [Other] (dictionary)))) Common)
+                    [] [Id])) Common)))
+
+\\ Marks in Seen every commit the given ones reach, themselves included.
+(define mark-ancestors
+  _ [] Seen -> Seen
+  Repo [Id | Todo] Seen ->
+    (if (cons? (lookup Seen Id))
+        (mark-ancestors Repo Todo Seen)
+        (do (remember Seen Id true) (mark-ancestors Repo (append (commit-parents Repo Id) Todo) Seen))))
+
+\\ The best common ancestors of the commits A and B, in ID order: one, A itself where it is an ancestor
+\\ of B, several after criss-cross merges, or none for unrelated histories.
+(define merge-bases
+  Repo A B ->
+    (let Ours (mark-ancestors Repo [(as-commit Repo A)] (dictionary))
+      (order-by (fn bytes<) (best-bases Repo Ours (as-commit Repo B)))))
+
+\\ Writes the files of a tree, or a commit's, under Dir, as an archive of it unpacks: its directories, its
+\\ files with their executable bit, its links as links where core.symlinks allows, else as files of their
+\\ targets, and a submodule as an empty directory. Dir may exist, but not a file in the way. Gives the
+\\ number of files and links written.
+(define export-tree!
+  Repo Id Dir -> (do (folders Dir) (export-entries! Repo (tree-entries Repo (as-tree Repo Id)) Dir 0)))
+
+(define export-entries!
+  _ [] _ N -> N
+  Repo [E | Es] Dir N -> (export-entries! Repo Es Dir (export-entry! Repo E (fs.join Dir (tree-entry.name E)) N)))
+
+(define export-entry!
+  Repo E Path N ->
+    (let Mode (tree-entry.mode E)
+      (cases (= Mode 16384) (do (folders Path) (export-entries! Repo (tree-entries Repo (tree-entry.id E)) Path N))
+             (= Mode 57344) (do (folders Path) N)
+             true (let Body (require-type Repo (tree-entry.id E) "blob")
+                       _ (if (and (= Mode 40960) (config-bool Repo "core.symlinks" true))
+                             (unwrap (fs.symlink (buffer.string Body) Path))
+                             (ensure (write-new Path Body (if (= Mode 33261) 511 438)) (cn "file in the way: " Path)))
+                    (+ N 1)))))
 
 \\ The merged entries at Path, or the path itself when both sides changed it differently.
 (define merge-path
@@ -339,7 +375,8 @@
               (reaches Repo Id Current Ours))
           (fast-forward! Repo Spec)
           (let A (hd Current)
-               Bases (merge-bases Repo Ours Id)
+               Bases (best-bases Repo Ours Id)
+               _ (ensure (cons? Bases) "histories have no common merge base")
             (if (cons? (tl Bases)) (multiple-bases.make Bases)
                 (let Index (merge-index (committed-index Repo (hd Bases)) (committed-index Repo A)
                                         (committed-index Repo Id))
@@ -354,4 +391,6 @@
 (declare switch! [repo --> [string --> [boolean --> switch-outcome]]])
 (declare fast-forward! [repo --> [string --> merge-outcome]])
 (declare merge! [repo --> [string --> [string --> merge-outcome]]])
+(declare merge-bases [repo --> [string --> [string --> [list string]]]])
+(declare export-tree! [repo --> [string --> [string --> number]]])
 )

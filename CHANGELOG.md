@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - `shen-jit.guard` declares a function a check of its argument, which a typed loop that passes that argument on each round runs once, before the loop.
+- `git.merge-bases` gives the best common ancestors of two commits, and `git.export-tree!` writes a tree's or commit's files into a directory, as an archive of it unpacks.
 
 ### Changed
 

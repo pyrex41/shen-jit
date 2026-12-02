@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import stat
 import struct
@@ -492,6 +493,89 @@ def exercise_merge(root):
     print("PASS clean three-way merge and conflict refusal")
 
 
+def exercise_bases_and_export(root):
+    """Merge bases against Git's merge-base --all, and a tree written out against git archive."""
+    repo = root / "bases"
+    git(root, "init", "-q", "-b", "main", repo)
+    write(repo, "a", b"a\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "switch", "-qc", "left")
+    write(repo, "l", b"l\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "left")
+    git(repo, "switch", "-q", "main")
+    write(repo, "m", b"m\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "main")
+    left, main = object_id(repo, "left"), object_id(repo, "main")
+    # Each side merges the other's first commit: two best common ancestors.
+    git(repo, "switch", "-qc", "cross-left", left)
+    git(repo, "merge", "-q", "--no-edit", main)
+    git(repo, "switch", "-qc", "cross-main", main)
+    git(repo, "merge", "-q", "--no-edit", left)
+    git(repo, "switch", "-q", "--orphan", "unrelated")
+    write(repo, "u", b"u\n")
+    git(repo, "add", "u")
+    git(repo, "commit", "-qm", "unrelated")
+    # A tree with a nested file, an executable, a link and a submodule.
+    git(repo, "switch", "-q", "main")
+    write(repo, "dir/inner/file", b"nested\n")
+    os.chmod(write(repo, "run.sh", b"#!/bin/sh\n"), 0o755)
+    os.symlink("dir/inner/file", repo / "link")
+    git(repo, "add", ".")
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{left},sub")
+    git(repo, "commit", "-qm", "tree")
+    pairs = [("left", "main"), ("cross-left", "cross-main"), ("HEAD~1", "HEAD"), ("HEAD", "HEAD~1"),
+             ("main", "unrelated"), ("left", "left")]
+    client = root / "git-bases-client.shen"
+    client.write_text("""
+(shen.x.namespace git-bases-client
+  (use git)
+  (export bases written)
+
+(define bases
+  {string --> string --> (list string)}
+  A B -> (let Repo (git.open-repo ".")
+           (git.merge-bases Repo (git.resolve-revision Repo A) (git.resolve-revision Repo B))))
+
+(define written
+  {string --> string --> number}
+  Rev Dir -> (let Repo (git.open-repo ".") (git.export-tree! Repo (git.resolve-revision Repo Rev) Dir)))
+)
+""")
+    exported = root / "exported"
+    archived = root / "archived"
+    adapters = [f'(set {name}.*adapter-files* ["{APP.parent / file}"])'
+                for name, file in (("fs", "shen-fs.so"), ("git", "shen-git-native.so"))]
+    queries = [arg for a, b in pairs for arg in ("-e", f'(do (output "BASES ~S~%" (git-bases-client.bases "{a}" "{b}")) ok)')]
+    result = run(JIT, repo, "eval", "-e", adapters[0], "-e", adapters[1], "-m", "git", "-e", "(tc +)", "-l", client,
+                 *queries, "-e", f'(do (output "WROTE ~A~%" (git-bases-client.written "HEAD" "{exported}")) ok)').decode()
+    found = [line[len("BASES "):] for line in result.splitlines() if line.startswith("BASES ")]
+    assert len(found) == len(pairs), result[-2000:]
+    for (a, b), line in zip(pairs, found):
+        expected = [] if b == "unrelated" else sorted(git(repo, "merge-base", "--all", a, b).decode().split())
+        assert sorted(re.findall(r"[0-9a-f]{40}", line)) == expected, (a, b, line, expected)
+    assert len(found[1].split()) == 2, found[1]
+    archived.mkdir()
+    subprocess.run(f"git archive HEAD | tar -x -C '{archived}'", shell=True, cwd=repo, env=ENV, check=True)
+    def listing(top):
+        rows = []
+        for path in sorted(top.rglob("*")):
+            info = os.lstat(path)
+            kind = ("link", os.readlink(path)) if stat.S_ISLNK(info.st_mode) else \
+                   ("dir",) if stat.S_ISDIR(info.st_mode) else \
+                   ("file", path.read_bytes(), bool(info.st_mode & stat.S_IXUSR))
+            rows.append((str(path.relative_to(top)), kind))
+        return rows
+    assert listing(exported) == listing(archived), (listing(exported), listing(archived))
+    assert f"WROTE {len([r for r in listing(archived) if r[1][0] != 'dir'])}" in result, result[-2000:]
+    run(JIT, repo, "eval", "-e", adapters[0], "-e", adapters[1], "-m", "git", "-e",
+        f'(let R (git.open-repo ".") (git.export-tree! R (git.resolve-revision R "HEAD") "{exported}"))',
+        error="file in the way")
+    print("PASS merge bases, criss-cross and unrelated, and a tree written out as git archive writes it")
+
+
 def exercise_rollback(root):
     if os.geteuid() == 0:
         print("SKIP permission-based checkout rollback as root")
@@ -803,6 +887,7 @@ with tempfile.TemporaryDirectory(prefix="shen-git-") as directory:
     exercise_deltas(root)
     exercise_packs(root)
     exercise_merge(root)
+    exercise_bases_and_export(root)
     exercise_rollback(root)
     exercise_clones(root)
     exercise_refs(root)
