@@ -134,7 +134,7 @@ test-smt: $(BUILD)/shen-jit $(BUILD)/shen-jit-stlib
 test-smt-z3: $(BUILD)/shen-jit
 	sh tests/smt-z3.sh $(BUILD)/shen-jit
 
-.PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map test-change-map
+.PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map change-history test-change-map
 tree-sitter: $(TREE_SITTER_ADAPTER)
 
 $(TREE_SITTER_ADAPTER): lib/tree-sitter.c lib/build-tree-sitter.sh include/shen.h | $(BUILD)
@@ -167,8 +167,15 @@ SUITES ?=
 change-map: $(BUILD)/shen-jit $(FS_ADAPTER) $(SHEN_GIT_NATIVE) $(PROCESS_ADAPTER)
 	SUITES="$(SUITES)" CC="$(CC)" $(SHEN_JIT) script tools/change-map-gather.shenmod $(SHEN_JIT) $(if $(HTML),--html $(HTML)) $(BASE) $(HEAD)
 
-# The change map over a small repository made for it, against tests/change-map.expected; it also runs
-# in test-tree-sitter. UPDATE_CHANGE_MAP=1 writes the expected report, to read before committing.
+# A local server of this repository's history and its change maps, made on request and kept in
+# build/change-history (tools/change-history.shen), at 127.0.0.1 and PORT, or a free port.
+PORT ?= 0
+change-history: $(BUILD)/shen-jit $(FS_ADAPTER) $(SHEN_GIT_NATIVE) $(PROCESS_ADAPTER)
+	$(SHEN_JIT) script tools/change-history.shenmod $(SHEN_JIT) $(PORT)
+
+# The change map over a small repository made for it, against tests/change-map.expected, and the history
+# server over the same repository; it also runs in test-tree-sitter. UPDATE_CHANGE_MAP=1 writes the
+# expected report, to read before committing.
 test-change-map: $(BUILD)/shen-jit
 	CC="$(CC)" sh tests/change-map.sh $(SHEN_JIT)
 

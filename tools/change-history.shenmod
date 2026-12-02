@@ -1,0 +1,5 @@
+(shen.module
+  (version 1)
+  (name change-history)
+  (requires io/file fs git process http/listener)
+  (sources tc- "change-history.shen"))

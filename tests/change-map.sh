@@ -809,6 +809,61 @@ for field in '"said":["describe now gives what measures gives, which sized and p
     '"message":{"subject":"change","paragraphs":["The rest is what the map should find."]}' "$counted"; do
     if ! grep -qF "$field" "$dir/commit.html"; then echo "change-map: FAIL the commit's page has no $field"; status=1; fi
 done
+# The history server (tools/change-history.shen) over the same repository, asked through Python 3: the
+# list has both commits, the commit's map is made, with the same outcomes, its log has the steps the
+# waiting page shows, a reversed range is refused, and the list then marks the map made.
+if command -v python3 > /dev/null; then
+    fetch() { # PATH FILE: the body into FILE, and the status printed
+        python3 -I -c 'import sys, urllib.error, urllib.request
+try:
+    r = urllib.request.urlopen(sys.argv[1], timeout=60); code, body = r.status, r.read()
+except urllib.error.HTTPError as e:
+    code, body = e.code, e.read()
+open(sys.argv[2], "wb").write(body)
+print(code)' "http://127.0.0.1:$port$1" "$2"
+    }
+    "$SHEN" script "$here/tools/change-history.shenmod" "$SHEN" > /dev/null 2> "$dir/server.err" &
+    server=$!
+    trap 'kill $server 2> /dev/null || true; rm -rf "$dir"' EXIT
+    port=
+    for i in $(seq 1 100); do
+        port=$(sed -n 's|^change-history: serving http://127.0.0.1:\([0-9]*\)/$|\1|p' "$dir/server.err")
+        if [ -n "$port" ] || ! kill -0 $server 2> /dev/null; then break; fi
+        sleep 0.2
+    done
+    if [ -z "$port" ]; then echo 'change-map: FAIL the history server did not start:'; cat "$dir/server.err"; exit 1; fi
+    first=$(git rev-parse HEAD~1)
+    second=$(git rev-parse HEAD)
+    code=$(fetch / "$dir/list.html") || code=none
+    if [ "$code" != 200 ] || ! grep -qF ">change</a>" "$dir/list.html" ||
+       ! grep -qF 'base <span class="dim">(the first commit)</span>' "$dir/list.html"; then
+        echo "change-map: FAIL the history server's list ($code) lacks a commit"; status=1
+    fi
+    for i in $(seq 1 600); do
+        code=$(fetch "/map?from=$first&to=$second" "$dir/served.html") || code=none
+        if [ "$code" != 200 ] || ! grep -qF 'http-equiv="refresh"' "$dir/served.html"; then break; fi
+        sleep 0.2
+    done
+    if [ "$code" != 200 ] || ! grep -qF "$counted" "$dir/served.html"; then
+        echo "change-map: FAIL the history server's map ($code) has no outcomes:"; head -c 2000 "$dir/served.html"; echo; status=1
+    fi
+    for said in 'building the base and the head' 'running the cases tests/counter-checks.shen adds, at the head' \
+        'the analysis, tools/change-map.shen'; do
+        if ! cat build/change-history/"$first-$second"-*.log | grep -qE "^change-map: [0-9]+ s, $said\$"; then
+            echo "change-map: FAIL the map's log, which the waiting page shows, lacks the step $said"; status=1
+        fi
+    done
+    code=$(fetch "/map?from=$second&to=$first" "$dir/reversed.html") || code=none
+    if [ "$code" != 400 ]; then echo "change-map: FAIL the history server gave $code for a reversed range"; status=1; fi
+    fetch / "$dir/list.html" > /dev/null || true
+    if ! grep -qF '<td class="made">made</td>' "$dir/list.html"; then
+        echo "change-map: FAIL the history server's list does not mark the map made"; status=1
+    fi
+    kill $server 2> /dev/null || true
+    wait $server 2> /dev/null || true
+else
+    echo 'change-map: the history server skipped (no python3)'
+fi
 if [ -s "$dir/tree.err" ] || [ -s "$dir/commit.err" ]; then
     echo 'change-map: FAIL it wrote to standard error:'
     cat "$dir/tree.err" "$dir/commit.err"

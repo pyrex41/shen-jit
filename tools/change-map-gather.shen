@@ -22,7 +22,7 @@
 \\ test targets with what each loads and names, from what make -n prints for it and what that reaches.
 \\ CHANGE_MAP_DIR=DIR keeps what it gathered there. CHANGE_MAP_SECONDS=N gives it N seconds in all: what it
 \\ runs, the builds and the tests, waits no longer than what is left of them, and what has none left is not
-\\ run, which the page says.
+\\ run, which the page says. CHANGE_MAP_PROGRESS=1 says each step on standard error as it begins.
 \\
 \\ Git is read through lib/git, files through lib/fs, and make, the C compiler, sh for tools/tree-sitter-c.sh,
 \\ and shen-jit for the analysis, the C reader and the tests run as programs of their own, through
@@ -48,6 +48,13 @@
 
 (define say
   Text -> (pr (cn Text "c#10;") (value *sterror*)))
+
+\\ With CHANGE_MAP_PROGRESS set, each step said on standard error as it begins, with the seconds since the
+\\ map began, which the waiting page of tools/change-history.shen shows.
+(define say-step
+  Text -> (if (value *progress*)
+              (say (make-string "change-map: ~A s, ~A" (shen-jit.truncate (- (get-time unix) (value *started*))) Text))
+              skip))
 
 (define ok!
   _ (:ok X) -> X
@@ -792,6 +799,7 @@
          Repo (slot G 4)
          Out (fs.join Dir "outcome")
          _ (mkdirs Out)
+         _ (say-step "finding the cases the tests add")
          Code (run-to Shen ["eval" "-m" (fs.join Tool "change-map.shenmod")
                                    "-e" (make-string "(change-map.main ~S c#34;casesc#34; [])" Dir)]
                       Here [] (fs.join Out "log") (left))
@@ -806,6 +814,7 @@
                                   skip))
                       Changed)
                _ (link-deps Here RunBase)
+               _ (say-step (if Commit "building the base and the head" "building the base"))
                BaseBuild (start-to "make" ["-C" RunBase "-j4" "build/shen-jit"] RunBase (own-make)
                                    (fs.join Out "base-build.log"))
                HeadBuild (if Commit (start-to "make" ["-C" Here "-j4" "build/shen-jit"] Here (own-make)
@@ -833,9 +842,11 @@
          Run (runner (slot G 3) F)
          _ (write-text (fs.join Out (cn N ".run")) (unlines Run))
          Started (get-time unix)
+         _ (say-step (make-string "running the cases ~A adds, at the head" F))
          _ (outcome-side G "head" (slot G 3) HeadBin N Run 120)
          Took (shen-jit.truncate (- (get-time unix) Started))
          Limit (min 120 (if (< (* Took 4) 30) 30 (* Took 4)))
+         _ (say-step (make-string "running them at the base, for up to ~A s" Limit))
       (outcome-side G "base" RunBase (fs.join RunBase "build/shen-jit") N Run Limit)))
 
 (define outcome-side
@@ -1358,7 +1369,9 @@
     (let Here (slot G 3)
          Dir (slot G 2)
          Makefile (text-or-empty (fs.join Here "Makefile"))
-         Targets (if (or Modules (not (= (getenv "SUITES") ""))) (targets Makefile) [])
+         Targets (if (or Modules (not (= (getenv "SUITES") "")))
+                     (do (say-step "finding the test targets that load it, from make -n") (targets Makefile))
+                     [])
          _ (write-text (fs.join Dir "targets") (unlines Targets))
          _ (write-text (fs.join Dir "aggregates") (if (empty? Targets) "" (unlines (aggregates Makefile))))
          Each (map (/. T (target-loads G T [])) Targets)
@@ -1396,7 +1409,9 @@
     (let Tool (fs.parent (absolute-path (hd (value *argv*))))
          Kept (getenv "CHANGE_MAP_DIR")
          Seconds (getenv "CHANGE_MAP_SECONDS")
-         _ (set *deadline* (+ (get-time unix) (if (= Seconds "") 86400 (hd (read-from-string Seconds)))))
+         _ (set *started* (get-time unix))
+         _ (set *deadline* (+ (value *started*) (if (= Seconds "") 86400 (hd (read-from-string Seconds)))))
+         _ (set *progress* (not (= (getenv "CHANGE_MAP_PROGRESS") "")))
          Dir (if (= Kept "") (temp-directory "change-map") (do (remove-tree Kept) (mkdirs Kept) (absolute-path Kept)))
          G (vector 5)
          _ (vector-> G 1 Shen)
@@ -1428,6 +1443,7 @@
          Top (temp-directory "change-map-tree")
          _ (vector-> Tree 1 Top)
          Here (fs.join Top "tree")
+         _ (say-step "writing out the head")
          _ (git.export-tree! Repo Head Here)
          _ (link-deps (real-path ".") Here)
          _ (vector-> G 4 (real-path Here))
@@ -1456,6 +1472,7 @@
     (let Repo (slot G 4)
          Here (slot G 3)
          Dir (slot G 2)
+         _ (say-step "reading the change from Git")
          HeadId (if (= Head worktree) (revision Repo "HEAD") Head)
          Bases (git.merge-bases Repo Given HeadId)
          _ (if (empty? Bases) (die (make-string "no merge base of ~A and HEAD" From)) skip)
@@ -1470,13 +1487,13 @@
          _ (mkdirs (fs.join Dir "old"))
          _ (map (/. Row (write-old Repo Dir Row)) Changed)
          _ (if (or (some? (/. Row (c-path? (hd (tl Row)))) Changed) (cons? (binds Here Dir Changed)))
-               (read-c G Changed)
+               (do (say-step "reading the C with Tree-sitter") (read-c G Changed))
                skip)
          _ (inventories G Changed)
          _ (if (and (not (= Html "")) (some? (fn new-test?) Changed))
                (outcomes G Changed Base (not (= Head worktree)))
                skip)
-         _ (if (lowerer-touched? Changed) (lowered G Base) skip)
+         _ (if (lowerer-touched? Changed) (do (say-step "making the generated files at both sides") (lowered G Base)) skip)
          _ (test-targets G false)
       (analysis G "revisions" "[]" Html)))
 
@@ -1484,7 +1501,8 @@
 \\ for a page, as JSON put where tools/change-map.html says /*REPORT*/.
 (define analysis
   G Mode Names Html ->
-    (let Dir (slot G 2)
+    (let _ (say-step "the analysis, tools/change-map.shen")
+         Dir (slot G 2)
          Out (fs.join Dir (if (= Html "") "report.txt" "report.json"))
          Code (finish (start (slot G 0) ["eval" "-m" (fs.join (slot G 1) "change-map.shenmod")
                                                      "-e" (make-string "(change-map.main ~S ~S ~A)" Dir

@@ -3454,7 +3454,7 @@ all, from 150 s. With 120 s at each side and the builds one after the other it w
 cases, the builds took 61 s at each side, the head's runs 41 s, none above 4.6 s, and the base's 201 s, 120 of them
 a base that `tests/isolates.shen` left waiting, and 25 and 11 s two that finished, with values the change fixed.
 
-The script in Shen, 2026-12-02, at the owner's word, from a plan of the same day.
+The script in Shen, and a server of the history, 2026-12-02, at the owner's word, from a plan of the same day.
 `tools/change-map.sh` became `tools/change-map-gather.shen`, a module over `lib/git`, `lib/fs` and `lib/process`: Git
 is read through the library, files through `fs`, and make, the C compiler, `sh tools/tree-sitter-c.sh` and shen-jit
 run as programs of their own, with lists of arguments, never through a shell. Two things joined `lib/git` for it:
@@ -3465,6 +3465,33 @@ the temporary paths in error messages, and 2 in the order of the C files, read s
 another. The builds the outcomes run had inherited the map's own heap limit, under which an older lowerer's stage 0
 fails, as 4 of the 111 did: they run without one now, as a build does. A map takes 2 to 4 s, from 2 to 9 s, and 3 to
 4 s with `SUITES=1`, from 8 to 9; the 111, 390 s, from 386 s, as the builds and the tests' runs take most of it.
+
+`tools/change-history.shen`, which `make change-history` runs, serves the history at 127.0.0.1: main's first-parent
+history, 200 commits a page, with its tags, the branch HEAD is on, the other local branches main does not reach,
+folded, as there were 34, and the work not yet committed. A commit's subject opens its map, and ticking two maps the
+run between them. One isolate, the worker, owns the queue and makes one map at a time, each a child shen-jit in a
+process group, with a 4 GB heap limit and 15 minutes, `CHANGE_MAP_SECONDS`, which the gatherer keeps to. A map in an
+isolate was rejected: an isolate's globals start unbound, so the kernel's reader fails there, and a map that crashed
+would end the server. A page waits,
+reloading every 2 s, with its place in the queue or the end of the log, and the map is kept in `build/change-history`
+under the commits and a hash of the tools, and made again only when they change. The list takes 0.6 s, a commit's map
+1 to 2 s, and the run of 2e31ce29 to 360d19c2, its base built and its outcomes run, 14 s. Rejected: a test of its own
+over another fixture: `tests/change-map.sh` asks the server, at its end, for its repository's commit, whose outcomes
+the plan wanted to see, and a reversed range, 5 s from 3.7 s.
+
+The same day, at the owner's word, the waiting page shows the steps a map has begun, as its log held only the
+gatherer's last line: the 3 commits from b8f6831d waited 14 s with nothing to read. The server runs the gatherer with
+`CHANGE_MAP_PROGRESS=1`, and it says each step on standard error as it begins, with the seconds since its start:
+writing out the head, reading Git, the C, finding the tests' cases, the builds, each test file at the head and then
+at the base, the generated files and the analysis. Made again, that range read the C in 3 s, then built both sides,
+ran the cases and made the generated files in about 1 s each.
+Without the variable it says nothing, as the fixture requires, which now checks three steps in the server's log.
+
+Found on the way, and left to a change of its own: a handler of `lib/http/listener.shen` that recurses some 800
+frames deep ends the whole process, on SIGSEGV or SIGBUS, in JIT code that loads through a stale value, where 600 do
+not, and where the same recursion runs 1,000,000 deep in an isolate spawned directly, or under `shen-jit.finally`,
+`shen-jit.on-error`, `shen-jit.call-target` or a global set there, two at once included. The history page, built in
+the handler, did that. The worker builds every page now, and a handler only passes the request on and the answer back.
 
 ### The REPL and small decisions
 
