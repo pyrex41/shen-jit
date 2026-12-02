@@ -1148,12 +1148,29 @@
            (emit B [label End])))
   B Env [let X V Body] Top -> (let Bound (let-bound B Env X V Top) (effect-h B (hd Bound) Body (tl Bound)))
   B Env [do X Y] Top -> (do (shen-jit.lower.effect B Env X Top) (effect-h B Env Y Top))
+  \\ Each branch for its effect too, as an inlined store's gives its value back: its value went to a
+  \\ slot that nothing read, each round in a loop. A branch that raises jumps nowhere after.
+  B Env [if C X Y] Top
+  -> (let Else (new-label B)
+          End (new-label B)
+       (do (released B (freeze (do (test B Env C Else Top)
+                                   (effect-branch B Env C true X Top))))
+           (if (raises? X) skip (emit B [jump End]))
+           (emit B [label Else])
+           (released B (freeze (effect-branch B Env C false Y Top)))
+           (emit B [label End])))
+  _ _ [const _] _ -> skip
+  _ _ [var _] _ -> skip
   B Env [prim Op [M I V]] Top -> (stored B Env Op (operand B Env M Top) I V Top)
       where (register-store? B Env Op I V)
   B Env [prim shen-jit.copy-bytes [M I W [const 0] [const 8]]] Top
   -> (stored B Env shen-jit.s64! (operand B Env M Top) I W Top)
       where (word-stored? B Env I W)
   B Env X Top -> (shen-jit.lower.value B Env X Top (+ Top 1)))
+
+(define effect-branch
+  B Env C Truth X Top -> (do (past-checked B Env C Truth)
+                             (shen-jit.lower.effect B (bounded B Env C Truth) X Top)))
 
 \\ Whether a store into bytes keeps its value in a register: a float, at any index, or a fixnum, at a
 \\ fixnum index, either of them a constant or not.

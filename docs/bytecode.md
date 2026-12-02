@@ -468,7 +468,10 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     as a double. `(shen-jit.f64! M I V)`, V a float, is `float-store`;
     `(shen-jit.u8! M I V)` and the other stores of a fixnum V at a fixnum I are `fix-store8` and the others, and
     `shen-jit.s64!` is `word-store64`, or `word-store-index` at X times 8. A store for its value, the bytes, is the store, then them, so a store of a
-    store stays in registers too.
+    store stays in registers too. What runs only for its effect, as all but the last of a `do`, gives
+    no value: an `if` there runs each branch for its effect, a branch that raises jumping nowhere after,
+    and a variable or a constant there is nothing, so an inlined store that gives back its bytes, as
+    `buffer.u8->` gives its view, moves nothing.
   - A value is boxed, with `float-box` or `word-box`, only where it goes into a slot: returned, passed,
     captured, or an operand of anything else. Registers are counted as a stack: those an expression
     took for its own temporaries go back once it is done, and those a statement took, once it is. A

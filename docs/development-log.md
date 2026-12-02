@@ -1128,6 +1128,21 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   exponential on `share`'s chains of `[let G [freeze Else] ...]`. The helpers that compute a register give back what
   their operands took in the other bank, and an `if` to a register goes through `into-if`: four functions in `net/tcp`
   use fewer word registers, and the kernel's lowered code is the same.
+- **An `if` for its effect** (2026-12-02, Apple M3 Max and the Ryzen VM pinned to a core, against the commit before,
+  with the code shifted by 0 to 6 unrelated definitions, three rounds each). In typed code an `if` run only for its
+  effect, as the first of a `do`, was computed into a slot that nothing read. `buffer.u8->`, inlined, gives back its
+  view, so a loop filling a view moved it each round: a load and a store into the frame, which cost the Ryzen more
+  than a cycle a byte and the M3 little. Each branch now runs for its effect, one that raises jumps nowhere after,
+  and a variable or a constant for its effect is nothing. Filling a view, ns a byte: Ryzen 1.16 → 0.66 at every
+  shift, M3 0.55 → 0.50. The other byte loops did not move, but at one shift of six, where the Ryzen's sum over the
+  storage, whose bytecode is the same, took 0.65 and not 0.51. The typed libraries have 412 functions lowered
+  otherwise, with 535 fewer jumps, mostly after a raise, 74 fewer moves and 18 fewer constants; the kernel's, the
+  port's and the typed programs' code is the same, and the independent workloads were within noise. The same shifts
+  confirmed the commit before, which turned typed loops' exit tests round, at every shift on both machines.
+  **Rejected first:** going through the exit target that an inlined loop's effect uses, which ends every branch
+  with a jump to the end: 568 jumps more over 400 functions, and a guard's `skip` arm jumping to the next
+  instruction on its common path. **Measuring:** while another user's build ran on the Ryzen's four cores, the same
+  build's byte loops took 0.53 to 1.11 ns a byte from run to run; quiet, within 2%. Look at its load before timing.
 
 ### Sealing and inlining
 
