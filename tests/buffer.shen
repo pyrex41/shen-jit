@@ -91,6 +91,12 @@
   (freeze (buffer.equal? (buffer.from-string "abc") (buffer.from-string "ab"))))
 (buffer-test.check "empty equality" true
   (freeze (buffer.equal? (buffer.new 0) (buffer.slice (buffer.from-string "x") 1 0))))
+\\ Long views, unequal only at their last byte.
+(let A (buffer.new 4194304)
+     B (buffer.new 4194304)
+  (do (buffer-test.check "long equality" true (freeze (buffer.equal? A B)))
+      (buffer.u8-> B 4194303 1)
+      (buffer-test.check "long inequality at the last byte" false (freeze (buffer.equal? A B)))))
 
 (let C (cursor.new (buffer.slice (buffer.from-string "!tag=42?") 1 6))
   (do (buffer-test.check "cursor initial position" [0 1 6]

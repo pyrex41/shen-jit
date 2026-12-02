@@ -1175,6 +1175,15 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
     each L is known not to be negative, which the lowerer does not know of a value computed before the loop. A test
     of a constant index, as `buffer-loop.pairs` reads byte 0 each round, stays; and a loop whose step may raise
     before the read, as `(fx- I 1)` may, keeps the view's check in the loop, so it is not narrowed either.
+- **`buffer.equal?` as a loop** (2026-12-02, Apple M3 Max, against the commit before, two equal views of 1 MiB, 100
+  comparisons, three runs). Its `equal-range?` called itself under `and`, which tests that its second argument gives
+  a Boolean, so the call was no tail call: a call for each byte. It is an `if` now, and counts up to the end
+  rather than down to 0, so the head's test bounds the index and the round falls through: 6.0 → 0.62 ns a byte
+  sealed under `(optimise +)`, as a typed program has it, now a loop in registers; 4.0 → 1.49 sealed without it and
+  4.4 → 2.4 open, as tail calls. The `if` alone, still counting down, gave 0.91, 1.75 and 2.7: the test of 0 jumps
+  each round and the steps are checked. Its callers in `lib/` compare 20- or 32-byte digests in `git`.
+  `make test-buffer` runs `tests/buffer_registers.shen` with `SHEN_JIT_PATH=lib`, so that it can read the
+  library's code, which an installed library does not keep.
 
 ### Sealing and inlining
 

@@ -38,19 +38,24 @@
                               (view.owner F) (fx+ FStart FJ) Count)
           To)))
 
-\\ Flat inner loop: do not reload view records for every byte.
+\\ Flat inner loop: do not reload view records for every byte. Its call of itself is the if's
+\\ branch, a tail call, so it goes round; under and, which tests that it gives a Boolean, it would
+\\ nest a call for each byte.
 (define equal-range?
   {storage --> fixnum --> storage --> fixnum --> fixnum --> boolean}
-  _ _ _ _ 0 -> true
-  A I B J N -> (and (= (shen-jit.u8 A I) (shen-jit.u8 B J))
-                    (equal-range? A (fx+ I 1) B (fx+ J 1) (fx- N 1))))
+  A I B J End -> (if (fx>= I End)
+                     true
+                     (if (= (shen-jit.u8 A I) (shen-jit.u8 B J))
+                         (equal-range? A (fx+ I 1) B (fx+ J 1) End)
+                         false)))
 
 (define equal?
   {view --> view --> boolean}
   A B -> (let X (check A) Y (check B)
               I (view.start X) J (view.start Y)
-              N (fx- (view.end X) I)
-           (and (= N (fx- (view.end Y) J))
-                (equal-range? (view.owner X) I (view.owner Y) J N))))
+              End (view.end X)
+           (if (= (fx- End I) (fx- (view.end Y) J))
+               (equal-range? (view.owner X) I (view.owner Y) J End)
+               false)))
 
 )

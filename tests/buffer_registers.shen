@@ -209,6 +209,9 @@
     [(buffer-registers.loops? Is)
      (buffer-guarded.span-next (buffer-loop.span.make 0 2) B (shen-jit.bytes 4) 0 2 0)
      (buffer-registers.error (freeze (buffer-guarded.span-next Bad B B2 0 1 0))) (shen-jit.u8 B2 0)]))
+(let Is (buffer-registers.instructions buffer.equal?)
+  (buffer-registers.check "views compared in a loop, without a call for each byte" [true false]
+    [(buffer-registers.loops? Is) (buffer-registers.calls? buffer.equal-range? Is)]))
 (buffer-registers.check "a check takes one argument" "shen-jit.guard: buffer-registers.check is no function of one argument"
   (buffer-registers.error (freeze (shen-jit.guard buffer-registers.check))))
 
