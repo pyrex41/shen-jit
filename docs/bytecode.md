@@ -535,6 +535,15 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     ends with, which the access's own test raises for, and a `+` among the loop call's own arguments
     (stepping, and a sum over a variable those arguments read bytes at). A loop that these values leave
     without registers enough for its body is made again computing them in the loop.
+  - Where that test finds a parameter I below N, and the branch that goes round tests I below some L as
+    unsigned words, `wu<` of two `wof`s as `buffer.u8`'s index test is, raising where it is not, with N
+    and each L the same each round (a constant, a kept parameter, a field or a value computed before
+    the loop), the loop is narrowed: before it, where the test went round, a word register of its own
+    gets N where N is above 0, then each L below it, as unsigned words, and 0 where it did not. Each round
+    then tests I below that register, as unsigned words, and where it is, I is below N and each L, so the
+    branch runs with those tests taken to hold and their errors left out; where it is not, the body runs
+    as it was, which raises where a test of I fails, after whatever came before it in that round, and goes
+    round or leaves as before. A round then tests its index once, however I steps.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to

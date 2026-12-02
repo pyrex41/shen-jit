@@ -41,6 +41,15 @@
   [[loop _] | Is] -> Is
   [_ | Is] -> (buffer-registers.in-loop Is))
 
+\\ A loop's first round, from its head to its first again.
+(define buffer-registers.first-round
+  Is -> (buffer-registers.until-again (buffer-registers.in-loop Is)))
+
+(define buffer-registers.until-again
+  [] -> []
+  [[again _] | _] -> []
+  [I | Is] -> [I | (buffer-registers.until-again Is)])
+
 (define buffer-registers.inlines?
   _ [] -> false
   F [[inline F | _] | _] -> true
@@ -102,6 +111,30 @@
       (buffer-registers.check "written" [4 7 7] [(buffer-loop.fill V 0 4 7) (buffer.u8 V 0) (buffer.u8 V 3)])
       (buffer-registers.check "past the end, after the writes before it" ["buffer: range 4 + 1 exceeds 4 bytes" 9]
         [(buffer-registers.error (freeze (buffer-loop.fill V 2 5 9))) (buffer.u8 V 3)])))
+
+\\ Where the index is below the view's length and the loop's end, tested once a round against their
+\\ least, computed before the loop, a round reads or writes without its own test of the index, nor
+\\ the code that raises; elsewhere it runs as before.
+(let V (buffer.from-string "abc")
+     Sum (buffer-registers.first-round (buffer-registers.instructions buffer-loop.sum))
+     Fill (buffer-registers.first-round (buffer-registers.instructions buffer-loop.fill))
+  (do (buffer-registers.check "a round without its test of the index"
+        [true false false true false false]
+        [(buffer-registers.has? word-load8 Sum) (buffer-registers.inlines? buffer.below? Sum)
+         (buffer-registers.inlines? buffer.outside Sum)
+         (buffer-registers.has? fix-store8 Fill) (buffer-registers.inlines? buffer.below? Fill)
+         (buffer-registers.inlines? buffer.outside Fill)])
+      (buffer-registers.check "past the end from the start, at a negative start, and no round at a negative end"
+        ["buffer: range 5 + 1 exceeds 3 bytes" "buffer: -1 is not a nonnegative index" 7]
+        [(buffer-registers.error (freeze (buffer-loop.sum V 5 6 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum V -1 2 0))) (buffer-loop.sum V 0 -2 7)])
+      (buffer-registers.check "an end past the greatest length"
+        "buffer: range 3 + 1 exceeds 3 bytes" (buffer-registers.error (freeze (buffer-loop.sum V 0 2305843009213693951 0))))
+      (buffer-registers.check "an index that goes down, past the start" "buffer: -1 is not a nonnegative index"
+        (buffer-registers.error (freeze (buffer-loop.down V 2 3 0))))
+      (let H (buffer.from-string (make-string "~A~A~A" (n->string 1) (n->string 2) (n->string 9)))
+        (buffer-registers.check "an index that steps by what it reads, past the end" [2 1 "buffer: range 3 + 1 exceeds 3 bytes"]
+          [(buffer-loop.hop H 0 3 0) (buffer-loop.hop H 0 1 0) (buffer-registers.error (freeze (buffer-loop.hop H 0 10 0)))]))))
 
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]

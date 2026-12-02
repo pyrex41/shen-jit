@@ -14,6 +14,13 @@
 (define buffer-loop.fill {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Byte -> (if (fx>= I N) I (do (buffer.u8-> V I Byte) (buffer-loop.fill V (fx+ I 1) N Byte))))
 
+\\ Loops whose index goes down, or up by what they read: each round that reads past either end
+\\ raises as it did, as the loop runs unchecked only where the index is within the view.
+(define buffer-loop.down {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V I N Acc -> (if (fx>= I N) Acc (buffer-loop.down V (fx- I 1) N (fx+ Acc (buffer.u8 V I)))))
+(define buffer-loop.hop {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V I N Acc -> (if (fx>= I N) Acc (buffer-loop.hop V (fx+ I (buffer.u8 V I)) N (fx+ Acc 1))))
+
 \\ Two reads of one view a round: both checks go before the loop.
 (define buffer-loop.pairs {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.pairs V (fx+ I 1) N (fx+ Acc (fx+ (buffer.u8 V I) (buffer.u8 V 0))))))

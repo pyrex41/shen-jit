@@ -1158,6 +1158,23 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   - **Found on the way:** `buffer.equal?` takes 5.7 ns a byte, as `equal-range?` is no loop: `(and (= ...)
     (equal-range? ...))` checks that its second argument gives a Boolean, so the call is not a tail call, and
     comparing 1 MiB nests a million calls.
+- **A view loop's index tested once a round** (2026-12-02, Apple M3 Max, against the commit before, with the code
+  shifted by 0 to 6 unrelated definitions, three rounds each). With the view's check and fields out of the loop, a
+  round still tested its index against the view's length, after the head's test of its end, and jumped over the code
+  that raises where it fails. Where the head finds I below N and the round tests I below some L, as unsigned words,
+  raising where it is not, with N and each L the same each round, the lowerer now computes before the loop the least
+  of N and each L, as unsigned words, 0 where N is not above 0, and tests I below that at the head: where it is, the
+  round runs without those tests, and else the body as it was. Summing a view 0.50 → 0.39 ns a byte and filling one
+  0.50 → 0.41, against 0.37 and 0.40 over the storage, at every shift; the other loops did not move. 84 lines of the
+  lowerer. Only six typed test loops are lowered otherwise: no library loop has this shape, as the libraries check
+  a view once and loop over its storage, as `grammar` does, or run native code, so it serves loops users write with
+  `buffer.u8`. The round's ordinary path is in the code twice, without the tests and with them. Not timed on x86-64,
+  where the round also no longer jumps over the raising code: the Ryzen was busy.
+  - **Not taken:** leaving the loop where the narrowed test fails and raising the index's error there, without the
+    body again. An index below 0 passes an unsigned test against an L below 0, so that error is right only where
+    each L is known not to be negative, which the lowerer does not know of a value computed before the loop. A test
+    of a constant index, as `buffer-loop.pairs` reads byte 0 each round, stays; and a loop whose step may raise
+    before the read, as `(fx- I 1)` may, keeps the view's check in the loop, so it is not narrowed either.
 
 ### Sealing and inlining
 

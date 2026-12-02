@@ -109,7 +109,7 @@
            (unboxed-loop B Env F Params Layout Looping Hoisted Body))))
 
 (define computes-ahead?
-  [[_ _ _ _ _ Invs] _] -> (cons? Invs)
+  [[_ _ _ _ _ Invs Narrow] _] -> (or (cons? Invs) (cons? Narrow))
   _ -> false)
 
 (define unboxed-loop
@@ -123,7 +123,7 @@
                    (let L (new-label B)
                      (do (emit B [loop L]) (address-> B 13 [[L Layout Params F (head-tested Within Inner Layout)]])))
                    skip)
-          Done (expr B Within Inner tail (second Ahead))
+          Done (expr B Within (if (cons? Hoisted) (narrowed (hd Hoisted) Inner) Inner) tail (second Ahead))
        (if (and (keeps-nothing-across? (<-address B 3)) (computes? (<-address B 3)))
            (code-form B)
            [])))
@@ -191,8 +191,79 @@
                          (reverse (second (nth 3 (pure-prefix inv F Env W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
                          [])
                 Body2 (if (cons? Invs) (tl (before-call inv P [] Invs Body1)) Body1)
-             [[P C Truth (second Check) Fields Invs] (Rebuild Body2)])
+                Narrow (if Invariants
+                           (narrowing Env C Truth (append (inv-words Env Kept Fields) (map (fn hd) Invs)) Body2)
+                           [])
+             [[P C Truth (second Check) Fields Invs Narrow] (Rebuild Body2)])
            [])))
+
+\\ Where the test at the head finds I below N, and the branch that goes round tests that I is below
+\\ some L, as unsigned words, as an access to bytes does, raising where it is not, with N and each L
+\\ the same each round: [Lim I N Ls], else []. Lim, computed before the loop, is the least of N and
+\\ each L, unsigned, where N is above 0, else 0: where I is below it, none of those tests can fail,
+\\ and the round runs without them (narrowed).
+(define narrowing
+  Env C Truth Inv Branch
+  -> (let Pair (head-pair [] C Truth)
+          Ls (if (and (cons? Pair) (cons? (word-of Env (hd Pair))) (inv-operand? Inv (second Pair)))
+                 (index-checks (hd Pair) Inv [] Branch [])
+                 [])
+       (if (cons? Ls) [(shen-jit.lower.fresh limit) (hd Pair) (second Pair) Ls] [])))
+
+\\ [I E] where C, through the lets of inlining, holds as Truth says where variable I is below E.
+(define head-pair
+  As [let inlining _ C] Truth -> (head-pair As C Truth)
+  As [let X [var Y] C] Truth -> (head-pair [[X | (alias-root Y As)] | As] C Truth)
+  As [prim Op [[var I] E]] Truth -> [(alias-root I As) (inv-operand As E)]
+      where (or (and Truth (= Op <)) (and (not Truth) (= Op >=)))
+  As [prim Op [E [var I]]] Truth -> [(alias-root I As) (inv-operand As E)]
+      where (or (and Truth (= Op >)) (and (not Truth) (= Op <=)))
+  _ _ _ -> [])
+
+\\ Ls with each L among Inv that a test in X finds I below, where its else branch raises: outside
+\\ loops inlined in X and closures, whose variables change.
+(define index-checks
+  I Inv As [if T X Y] Ls
+  -> (let L (index-check I As T)
+          Found (if (and (element? L Inv) (not (element? L Ls)) (raises? Y)) [L | Ls] Ls)
+       (index-checks I Inv As Y (index-checks I Inv As X Found)))
+  _ _ _ [const _] Ls -> Ls
+  _ _ _ [let shen-jit.lower.loop _ _] Ls -> Ls
+  _ _ _ [lambda _ _] Ls -> Ls
+  I Inv As [let X V Body] Ls -> (index-checks I Inv [[X | (bound-as As X V)] | As] Body (index-checks I Inv As V Ls))
+  I Inv As [X | Xs] Ls -> (index-checks I Inv As Xs (index-checks I Inv As X Ls))
+  _ _ _ _ Ls -> Ls)
+
+\\ L where T, through the lets of inlining, tests that I is below L as unsigned words, as
+\\ buffer.below? does, else [].
+(define index-check
+  I As [let inlining _ T] -> (index-check I As T)
+  I As [let X [var Y] T] -> (index-check I [[X | (alias-root Y As)] | As] T)
+  I As [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var A] [const _]]]
+                                           [prim shen-jit.word-op [[const wof] [var L] [const _]]]]]
+  -> (alias-root L As) where (= (alias-root A As) I)
+  _ _ _ -> [])
+
+\\ A loop's body, narrowed where its record says so (narrowing): where I is below Lim, the branch
+\\ that goes round without its tests that I is below one of Ls; else the body as it was.
+(define narrowed
+  [_ _ _ _ _ _ []] Body -> Body
+  Hoisted [let inlining G Body] -> [let inlining G (narrowed Hoisted Body)]
+  [_ _ Truth _ _ _ [Lim I _ Ls]] [if C X Y]
+  -> [if [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var I] [const 0]]]
+                                             [prim shen-jit.word-op [[const wof] [var Lim] [const 0]]]]]
+         (unchecked I Ls [] (if Truth X Y))
+         [if C X Y]])
+
+\\ X with each test that I is below one of Ls taken to hold.
+(define unchecked
+  I Ls As [if T X Y] -> (unchecked I Ls As X) where (element? (index-check I As T) Ls)
+  _ _ _ [const K] -> [const K]
+  _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
+  _ _ _ [lambda X Body] -> [lambda X Body]
+  I Ls As [let X V Body] -> [let X (unchecked I Ls As V) (unchecked I Ls [[X | (bound-as As X V)] | As] Body)]
+  I Ls As [X | Xs] -> [(unchecked I Ls As X) | (unchecked I Ls As Xs)]
+  _ _ _ X -> X)
 
 \\ Whether X tests whether P is a struct of some kind, as a struct's predicate does.
 (define tests-type?
@@ -283,9 +354,10 @@
 \\ loop then keeps and nothing else writes, so that the JIT may keep the memory it holds as it keeps a
 \\ parameter's: the test and the check work above them. The loop's environment and its first free slot.
 (define ahead
-  B Env [P C Truth Check Fields Invs] Top
+  B Env [P C Truth Check Fields Invs Narrow] Top
   -> (let Free (+ Top (length (slot-fields Fields)))
           Reserved (if (> Free Top) (reserve B (- Free 1)) B)
+          Lim (limit-register B Narrow)
           Skip (new-label B)
           Tested (if Truth
                      (test B Env C Skip Free)
@@ -294,8 +366,38 @@
           Checked (shen-jit.lower.effect B Env Check Free)
           Placed (place-fields B Env P Fields Top Free [])
           Computed (place-invs B Placed Invs Free)
+          Limited (place-limit B Computed Narrow Lim Free)
           Joined (emit B [label Skip])
-       [Computed Free]))
+       [Limited Free]))
+
+\\ A narrowed loop's limit (narrowing) in a word register of its own, 0 where the loop goes round no
+\\ time, so that it runs as before.
+(define limit-register
+  _ [] -> none
+  B _ -> (let R (word-register B)
+           (do (emit B [word-move R [const (constant B 0)]]) R)))
+
+\\ Into R, where the test went round: N where N is above 0, then each L below it, as unsigned words,
+\\ so that I below R is below N and each L, and R is not negative.
+(define place-limit
+  _ Env [] _ _ -> Env
+  B Env [Lim _ N Ls] R Top
+  -> (let Done (new-label B)
+          ON (shen-jit.lower.word B Env N Top)
+       (do (emit B [word-unless< [const (constant B 0)] ON Done])
+           (emit B [word-move R ON])
+           (least B Env Ls R Top)
+           (emit B [label Done])
+           [[[natural R] | true] [Lim word R] | Env])))
+
+(define least
+  _ _ [] _ _ -> skip
+  B Env [L | Ls] R Top -> (let Next (new-label B)
+                              OL (shen-jit.lower.word B Env [var L] Top)
+                           (do (emit B [word-unless-u< OL R Next])
+                               (emit B [word-move R OL])
+                               (emit B [label Next])
+                               (least B Env Ls R Top))))
 
 (define place-invs
   _ Env [] _ -> Env
@@ -1776,6 +1878,10 @@
       where (or (and Truth (= Op <)) (and (not Truth) (= Op >=)))
   Env [prim Op [E P]] Truth -> (below-of Env P E)
       where (or (and Truth (= Op >)) (and (not Truth) (= Op <=)))
+  \\ Below as unsigned words, where E is not negative (natural), as a narrowed loop's limit is not.
+  Env [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] P [const _]]]
+                                          [prim shen-jit.word-op [[const wof] E [const _]]]]] true
+  -> (below-of Env P E) where (known? natural Env E)
   _ _ _ -> none)
 
 (define below-of
