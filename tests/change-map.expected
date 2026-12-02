@@ -24,8 +24,8 @@ lib: 2 changed, 1 added
   behaviour: double keeps its calls, data and effects
 legacy: 1 file removed
   gone: file lib/legacy.shen
-tests: 1 added, 6 other forms changed, 2 new files
-  new: entry point checked; file tests/again.shen, entry point again; file tests/up-checks.shen
+tests: 2 added, 6 other forms changed, 2 new files
+  new: entry points checked and plus-two; file tests/again.shen, entry point again; file tests/up-checks.shen
   behaviour: (counter-check ...) changed, (counter-shows ...) added, (counter-raises ...) added and 3 more
 src/runtime/heap.c: 2 changed, 1 added
   new: helper on_grow
@@ -58,12 +58,12 @@ What it changes in what other code may do:
   shapes.guard now may call error, and so may 1 definition this change leaves alone: user.guarded
   shapes.say now may do I/O, and so may 1 definition this change leaves alone: user.said
 
-What the lowerer makes of the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests, with this checkout's host and kernel at both sides:
-  5 of 10 functions lowered otherwise from the same KLambda: kernel 4, typed programs 1
-  in them, instructions 16 -> 14 (move -2), frame slots 22 -> 20
+What the lowerer makes of the kernel, the port, the programs lowered as tests, and the typed code of the libraries, of the typed programs among the tests and of the tests this change touches, with this checkout's host and kernel at both sides:
+  7 of 12 functions lowered otherwise from the same KLambda: kernel 4, typed programs 1, typed tests 2
+  in them, instructions 22 -> 20 (move -2), frame slots 30 -> 28
     2 functions: move -2, slots -2 (f and f2)
     2 functions: as many of each instruction, in another order or with other operands (h and doubled)
-    1 function: the same instructions, with other constants, nested code or inline body (c)
+    3 functions: the same instructions, with other constants, nested code or inline body (c, sums-typed.plus-one and sums-typed.plus-two)
   2 whose KLambda changed: shen-jit.tick and sums.total
   1 added: k
   1 gone: old
@@ -157,7 +157,7 @@ sums
   lib/sums.shen
     changed define total
         clauses: clause 1's body changed
-        called by doubled
+        called by sums-typed.plus-two, sums-typed.plus-one, doubled
 thing
   lib/thing.shen
     changed define-foreign c-count
@@ -210,6 +210,9 @@ tests
         now calls shapes.recall
     added define checked
         reads global *checked* (written by (set ...) in tests/shapes-checks.shen)
+  tests/sums-typed.shen
+    added define plus-two
+        calls sums.total
   tests/up-checks.shen (new): 1 define, 1 (load ...), 1 (up-check ...)
 src/runtime/heap.c
     changed function collect

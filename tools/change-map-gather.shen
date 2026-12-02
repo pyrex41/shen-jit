@@ -19,10 +19,10 @@
 \\ those at each side, in DIR/inventory; for a page, what the cases it adds to the tests compute at each side,
 \\ in DIR/outcome; where it touches the lowerer, the port or a program lowered as a test, what make generated
 \\ makes of those at each side, in DIR/lower-base and DIR/lower-head, and the typed code that each side's own
-\\ build lowers, of lib/'s modules and of the typed programs among the head's tests, which
-\\ tools/change-map-typed.shen writes into DIR/lower-SIDE/build/typed, or why it could not, into
-\\ DIR/typed-failed; and with SUITES=1, or for modules, the test targets with what each loads and names,
-\\ from what make -n prints for it and what that reaches.
+\\ build lowers, of lib/'s modules, of the typed programs among the head's tests and of the tests the change
+\\ touches, as they run, which tools/change-map-typed.shen writes into DIR/lower-SIDE/build/typed, or why it
+\\ could not, into DIR/typed-failed; and with SUITES=1, or for modules, the test targets with what each
+\\ loads and names, from what make -n prints for it and what that reaches.
 \\ CHANGE_MAP_DIR=DIR keeps what it gathered there. CHANGE_MAP_SECONDS=N gives it N seconds in all: what it
 \\ runs, the builds and the tests, waits no longer than what is left of them, and what has none left is not
 \\ run, which the page says. CHANGE_MAP_PROGRESS=1 says each step on standard error as it begins.
@@ -1006,17 +1006,17 @@
                     Changed))
 
 (define lowered
-  G Base Commit -> (let Here (slot G 3)
+  G Base Commit Changed -> (let Here (slot G 3)
                  Dir (slot G 2)
                  Deps (if (= (kind-of (fs.join Here ".deps")) none) "" (real-path (fs.join Here ".deps")))
               (if (or (= Deps "") (not (= (stat-kind (fs.join Deps "shen-jit/shen-jit")) file))
                       (not (= (stat-kind (fs.join Deps "kernel/klambda")) directory)))
                   (write-text (fs.join Dir "lowered-failed") "no host and kernel in .deps: run make deps
 ")
-                  (lower-sides G Base Deps Commit))))
+                  (lower-sides G Base Deps Commit Changed))))
 
 (define lower-sides
-  G Base Deps Commit ->
+  G Base Deps Commit Changed ->
     (let Here (slot G 3)
          Dir (slot G 2)
          _ (git.export-tree! (slot G 4) Base (fs.join Dir "lower-base"))
@@ -1033,7 +1033,7 @@
                         [[(hd Children) "base"] [(hd (tl Children)) "head"]])
       (if (cons? Failed)
           (write-text (fs.join Dir "lowered-failed") (unlines Failed))
-          (let Subs (if (typed-sides G (tl Args) Commit) ["stage0" "bench" "kl" "typed"] ["stage0" "bench" "kl"])
+          (let Subs (if (typed-sides G (tl Args) Commit Changed) ["stage0" "bench" "kl" "typed"] ["stage0" "bench" "kl"])
             (write-text (fs.join Dir "lowered")
                         (unlines (sorted-unique (mapcan (/. Side (lowered-names (fs.join Dir (make-string "lower-~A/build" Side)) Subs))
                                                         ["base" "head"]))))))))
@@ -1051,10 +1051,10 @@
 \\ head's the map's own for the working tree, or built in its checkout for a commit, the two built at once
 \\ and then run at once, each with a 1 GB heap limit, where it needs some 170 MB, and killed after two
 \\ minutes, as an older lowerer may loop or grow: before 8e45c300 one took 13 GB. What each wrote is in DIR/lower-SIDE/build/typed, beside
-\\ the generated files; why a side could not, in DIR/typed-failed, and then neither is compared. Gives
-\\ whether both were written.
+\\ the generated files; why a side could not, in DIR/typed-failed, and then neither is compared. Then the
+\\ tests the change touches whose code is typed (typed-tests). Gives whether both were written.
 (define typed-sides
-  G Make Commit ->
+  G Make Commit Changed ->
     (let Dir (slot G 2)
          Here (slot G 3)
          BaseTree (fs.join Dir "lower-base")
@@ -1076,7 +1076,7 @@
                Ran (mapcan (/. R (typed-ran (finish (hd R) (min 120000 (left))) Dir (hd (tl R)))) Runs)
             (if (cons? Ran)
                 (do (write-text (fs.join Dir "typed-failed") (unlines Ran)) false)
-                true)))))
+                (do (typed-tests G BaseTree Commit Changed) true))))))
 
 (define typed-built
   0 _ _ -> []
@@ -1094,6 +1094,81 @@
   Here -> (map (/. P (fs.join Here P))
                (filter (/. P (and (suffix? ".shenmod" P) (has? "tc+" (text-or-empty (fs.join Here P)))))
                        (append (files-below Here "tests/typed") (files-below Here "tests/bench")))))
+
+\\ The typed code of the tests the change touches, as they run: for each test file it adds or changes, the
+\\ command of the Makefile or a test script that loads it, or else of the test that loads it with load,
+\\ where the file run or that command has (tc +); each run once at each side, at once, as the command runs
+\\ it, the base's in BaseTree with the head's copies of what the change touches under tests/, with
+\\ tools/change-map-typed.shen writing the typed definitions made while the file loads into
+\\ DIR/lower-SIDE/build/typed/test-N, and whether it loaded into test-N.loads, which a run that ends first
+\\ is said in, so that its code is left out at both sides. Each has a 1 GB heap limit and two minutes.
+(define typed-tests
+  G BaseTree Commit Changed ->
+    (let Here (slot G 3)
+         Touched (mapcan (/. Row (let P (hd (tl Row)) (if (and (element? (hd Row) ["M" "A"]) (prefix? "tests/" P)) [P] [])))
+                         Changed)
+         Tests (dedupe (mapcan (/. F (if (suffix? ".shen" F) (typed-test Here F) [])) Touched))
+      (if (empty? Tests)
+          skip
+          (let _ (map (/. F (copy-into Here F BaseTree)) Touched)
+               _ (say-step (make-string "running ~A at both sides, for typed code" (join-with ", " (map (fn hd) Tests))))
+            (do (typed-test-runs G BaseTree (if Commit (fs.join Here "build/shen-jit") (slot G 0)) Tests 1) skip)))))
+
+\\ [[File Run]] for the test file F: F and its runner where it has one, else the test that loads F and its
+\\ runner; [] where neither has (tc +).
+(define typed-test
+  Here F -> (let Run (runner Here F)
+              (if (cons? Run)
+                  (if (typed-test? Here F Run) [[F Run]] [])
+                  (let L (loader Here F (sorted-unique (filter (/. N (suffix? ".shen" N)) (listed Here "tests"))))
+                       R (if (= L "") [] (runner Here L))
+                    (if (and (cons? R) (typed-test? Here L R)) [[L R]] [])))))
+
+(define typed-test?
+  Here F Run -> (or (has? "(tc +)" (text-or-empty (fs.join Here F))) (some? (/. A (has? "(tc +)" A)) (run-args Run))))
+
+\\ The first test of Names that loads F, "" for none.
+(define loader
+  _ _ [] -> ""
+  Here F [N | Ns] -> (let L (fs.join "tests" N)
+                       (if (and (not (= L F)) (has? (make-string "(load ~S)" F) (text-or-empty (fs.join Here L))))
+                           L
+                           (loader Here F Ns))))
+
+(define typed-test-runs
+  _ _ _ [] _ -> skip
+  G BaseTree HeadBin [[F Run] | Tests] N ->
+    (let Name (make-string "test-~A" N)
+         Runs [(typed-test-run G "base" BaseTree (fs.join BaseTree "build/shen-jit") F Run Name)
+               (typed-test-run G "head" (slot G 3) HeadBin F Run Name)]
+         _ (map (/. R (typed-test-ended G (finish (hd R) (min 120000 (left))) (hd (tl R)) F Name)) Runs)
+      (typed-test-runs G BaseTree HeadBin Tests (+ N 1))))
+
+\\ F run as Run runs it, from Tree, or from Tree/build where it loads ../F. Gives [Child Side].
+(define typed-test-run
+  G Side Tree Bin F Run Name ->
+    (let Dir (slot G 2)
+         Out (fs.join Dir (make-string "lower-~A/build/typed" Side))
+         Up (element? "UP" Run)
+         Cwd (if Up (do (mkdirs (fs.join Tree "build")) (fs.join Tree "build")) Tree)
+         Main (make-string "(change-map-typed.test ~S ~S ~S)" (if Up (cn "../" F) F) Out Name)
+      [(start-to Bin (append ["eval" "-l" (fs.join (slot G 1) "change-map-typed.shen")] (run-args Run) ["-e" Main]) Cwd
+                 (env-settings (append (run-env Run) [["SHEN_JIT_PATH" (fs.join Tree "lib")] ["SHEN_JIT_MAX_HEAP" "1G"]]))
+                 (fs.join Dir (make-string "typed-~A-~A.log" Name Side)))
+       Side]))
+
+\\ A run that did not say whether F loaded, as it was stopped or ended first, said in its loads.
+(define typed-test-ended
+  G Code Side F Name ->
+    (let Dir (slot G 2)
+         Loads (fs.join Dir (make-string "lower-~A/build/typed/~A.loads" Side Name))
+      (if (= (text-or-empty Loads) "")
+          (write-text Loads (make-string "~Ac#9;~Ac#9;~%" F
+                                         (if (= Code stopped)
+                                             "stopped after two minutes"
+                                             (make-string "the run ended first: ~A"
+                                                          (last-line (fs.join Dir (make-string "typed-~A-~A.log" Name Side)))))))
+          skip)))
 
 \\ The tools/change-map-typed.shen of this map's tools, run with Bin over the modules of Tree's lib/ and the
 \\ typed programs. Gives [Child Side].
@@ -1565,7 +1640,7 @@
                (outcomes G Changed Base (not (= Head worktree)))
                skip)
          _ (if (lowerer-touched? Changed)
-               (do (say-step "making the generated files at both sides") (lowered G Base (not (= Head worktree))))
+               (do (say-step "making the generated files at both sides") (lowered G Base (not (= Head worktree)) Changed))
                skip)
          _ (test-targets G false)
       (analysis G "revisions" "[]" Html)))

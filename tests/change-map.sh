@@ -19,7 +19,8 @@
 # of each group's functions to draw, their code at each side, a string with a quote among its constants,
 # and their KLambda; and the typed code that a stand-in for each side's build, this Shen/JIT, lowers: a
 # typed module the change alters, and a typed program among the tests that calls it, lowered otherwise as
-# the module's KLambda changed, and a module that does not load at the head. The inventories: a primitive gone from the table, and exports added, gone and with
+# the module's KLambda changed, and a module that does not load at the head; and a typed test file the
+# change touches, which a test a Makefile line runs under (optimise +) loads under (tc +). The inventories: a primitive gone from the table, and exports added, gone and with
 # another arity. The cases a test adds, run at each side over a library the change fixes, with a stand-in
 # for the build and a target that runs the test with an environment and an -e: a list's elements, a case
 # in a let, a definition the change adds, an error now raised, as a value and thawed by a check that
@@ -372,6 +373,7 @@ printf '#!/bin/sh\nexec "%s" "$@"\n' "$SHEN" > run-shen
 printf 'build/shen-jit:\n\tmkdir -p build\n\tcp run-shen build/shen-jit\n\tchmod +x build/shen-jit\n' >> Makefile
 printf 'test-counter: build/shen-jit\n\tSHEN_JIT_GC_STRESS=1 COUNTER=1 build/shen-jit eval -e "(set *counted* 0)" -l tests/counter-checks.shen\n' >> Makefile
 printf 'test-up: build/shen-jit\n\tcd build && ../build/shen-jit eval -l ../tests/up-checks.shen\n' >> Makefile
+printf 'test-sums: build/shen-jit\n\tbuild/shen-jit eval -e "(optimise +)" -m sums -l tests/sums-checks.shen\n' >> Makefile
 put lib/counter.shen << 'EOF'
 (define counter.next
   X -> (+ X 2))
@@ -442,10 +444,30 @@ put tests/typed/doubled.shen << 'EOF'
   {number --> number}
   X -> (sums.twice (sums.total X 1)))
 EOF
+put tests/sums-checks.shen << 'EOF'
+(tc +)
+(load "tests/sums-typed.shen")
+(tc -)
+(output "~A~%" (sums-typed.plus-one 1))
+EOF
+put tests/sums-typed.shen << 'EOF'
+(define sums-typed.plus-one
+  {number --> number}
+  X -> (sums.total X 1))
+EOF
 git add -A
 git commit -q -m base
 
 # The change.
+put tests/sums-typed.shen << 'EOF'
+(define sums-typed.plus-one
+  {number --> number}
+  X -> (sums.total X 1))
+
+(define sums-typed.plus-two
+  {number --> number}
+  X -> (sums.total X 2))
+EOF
 put lib/sums.shen << 'EOF'
 (define sums.total
   {number --> number --> number}
@@ -800,8 +822,9 @@ check 'the working tree' "$dir/tree.out"
 for field in '"binds":[' '"unbound":{' '"bindings":[' '"field vm->count"' '"still":[' '"what":"cond clauses"' \
     '"named":[{' '"used":true' '"moved":[{' '"local":"on_grow","area":"src/runtime/heap.c"}' \
     '"changing":["' '"effects":[{"effect":"collect"' '"kinds":[{"kind":"interface","text":"arity of scale 2 -> 3;' \
-    '"lowered":{"functions":10,"lowered":5,' '"deltas":[["move",-2],["slots",-2]],"specimens":[{"name":"f","corpus":"kernel",' \
-    '"of":"the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests"' \
+    '"lowered":{"functions":12,"lowered":7,' '"deltas":[["move",-2],["slots",-2]],"specimens":[{"name":"f","corpus":"kernel",' \
+    '"of":"the kernel, the port, the programs lowered as tests, and the typed code of the libraries, of the typed programs among the tests and of the tests this change touches"' \
+    '"corpus":"typed tests"' \
     '{"name":"doubled","corpus":"typed programs",' '"source":["shen-jit.tick","sums.total"]' \
     '"unloaded":["did not load at the head, so left out at both sides: colors (undefined function colors.bright?)"]' \
     '"before":"(defun f (code f 1 3 () ((move 2 1) (return 2)) () ()))","after":"(defun f (code f 1 2 () ((return 1)) () ()))","form":"(defun f (X) X)"}' \

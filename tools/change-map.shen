@@ -3189,37 +3189,39 @@
   Dir -> (let Failed (trap-error (lines-of (path-in Dir "lowered-failed")) (/. E []))
               Files (trap-error (lines-of (path-in Dir "lowered")) (/. E none))
               Typed (trap-error (lines-of (path-in Dir "typed-failed")) (/. E []))
-           (cases (cons? Failed) [obj ["failed" (join " " Failed)] ["of" (lowered-scope false)]]
+           (cases (cons? Failed) [obj ["failed" (join " " Failed)] ["of" (lowered-scope false false)]]
                   (= Files none) false
-                  true (let Unloaded (unloaded Dir)
+                  true (let Unloaded (unloaded Dir Files)
                             Left (hd Unloaded)
                             L (compare-lowered (filter (/. F (not (and (starts-with? "typed " (hd F))
                                                                        (dict-get Left (nth 2 F) false))))
-                                                       (mapcan (/. F (lowered-file Dir F)) Files)))
-                         (append L [["of" (lowered-scope (any? (/. F (starts-with? "typed/" F)) Files))]
+                                                       (lowered-functions Dir Files)))
+                         (append L [["of" (lowered-scope (any? (/. F (starts-with? "typed/" F)) Files)
+                                                         (any? (/. F (starts-with? "typed/test-" F)) Files))]
                                     ["typed" (join " " Typed)] ["unloaded" (hd (tl Unloaded))]
                                     ["lines" (lowered-lines L)] ["after" (lowered-after L)]])))))
 
 \\ What did not load at one side of the typed code, from each side's build/typed/loads, a line for each
-\\ module or program it loaded: [Left Lines], a dictionary of the names to leave out at both sides, those
+\\ module or program it loaded, and the test-N.loads of each test run for its typed code: [Left Lines], a dictionary of the names to leave out at both sides, those
 \\ of each that did not load at either, and a line for each side and reason, of those that did not load
 \\ there alone, as where the base's lowerer fails on a module that the change mends. Those that fail at
 \\ both, as tests/typed/unrequired.shenmod does by design, it leaves out unsaid.
 (define unloaded
-  Dir -> (let Base (loads-of Dir "base")
-              Head (loads-of Dir "head")
+  Dir Files -> (let Names ["typed/loads" | (map (/. F (cn F ".loads")) (filter (/. F (starts-with? "typed/test-" F)) Files))]
+              Base (mapcan (loads-of Dir "base") Names)
+              Head (mapcan (loads-of Dir "head") Names)
               Failed (dedupe (map (fn hd) (filter (/. L (not (= (nth 2 L) ""))) (append Base Head))))
               Left (shen.dict 1024)
               _ (map (/. L (if (element? (hd L) Failed) (map (/. N (shen.dict-> Left N true)) (nth 3 L)) [])) (append Base Head))
            [Left (append (alone "base" Base Head) (alone "head" Head Base))]))
 
-\\ [What Reason Names] for each line of a side's loads, split by index, as split-on takes a second for a
-\\ library's thousands of names.
+\\ [What Reason Names] for each line of a side's file of loads, split by index, as split-on takes a second
+\\ for a library's thousands of names.
 (define loads-of
-  Dir Side -> (map (/. L (let Fs (tab-fields L) [(hd Fs) (nth 2 Fs) (byte-split (nth 3 Fs) [32])]))
-                   (byte-split (trap-error (read-file-as-string (path-in Dir (make-string "lower-~A/build/typed/loads" Side)))
-                                           (/. E ""))
-                               [10])))
+  Dir Side Name -> (map (/. L (let Fs (tab-fields L) [(hd Fs) (nth 2 Fs) (byte-split (nth 3 Fs) [32])]))
+                        (byte-split (trap-error (read-file-as-string (path-in Dir (make-string "lower-~A/build/~A" Side Name)))
+                                                (/. E ""))
+                                    [10])))
 
 \\ The pieces of S between tabs, the empty ones kept.
 (define tab-fields
@@ -3240,10 +3242,21 @@
                                                (brief (map (fn hd) (filter (/. L (= (nth 2 L) R)) Only))) R))
                             (dedupe (map (/. L (nth 2 L)) Only)))))
 
-\\ What the comparison covers, with typed code or without.
+\\ What the comparison covers, with typed code or without, and with that of the tests the change touches.
 (define lowered-scope
-  true -> "the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests"
-  false -> "the kernel, the port and the programs lowered as tests, none of them typed")
+  true true -> "the kernel, the port, the programs lowered as tests, and the typed code of the libraries, of the typed programs among the tests and of the tests this change touches"
+  true false -> "the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests"
+  false _ -> "the kernel, the port and the programs lowered as tests, none of them typed")
+
+\\ The functions of the files, each once: one of a test run for its typed code is left out where another
+\\ file has it, as tests/typed.shen loads the typed programs again, or an earlier run did.
+(define lowered-functions
+  Dir Files -> (let Fns (mapcan (/. F (lowered-file Dir F)) Files)
+                    Seen (shen.dict 8192)
+                    _ (map (/. F (if (= (hd F) "typed tests") skip (shen.dict-> Seen (nth 2 F) true))) Fns)
+                 (filter (/. F (or (not (= (hd F) "typed tests"))
+                                   (and (not (dict-get Seen (nth 2 F) false)) (do (shen.dict-> Seen (nth 2 F) true) true))))
+                         Fns)))
 
 \\ For each function of a file, [Corpus Name BaseCode HeadCode BaseForm HeadForm], each the bytes of its
 \\ line, [] where a side has none.
@@ -3264,6 +3277,7 @@
   "kl/ops" -> "instruction tests"
   "typed/libraries" -> "typed libraries"
   "typed/programs" -> "typed programs"
+  F -> "typed tests" where (starts-with? "typed/test-" F)
   _ -> "kernel")
 
 (define line-of

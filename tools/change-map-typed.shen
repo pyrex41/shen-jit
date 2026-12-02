@@ -25,6 +25,19 @@
        (do (change-map-typed.write Out "libraries" Libraries)
            (change-map-typed.write Out "programs" Own))))
 
+\\ The typed code a test defines as it runs, for a change that touches it, run after the arguments the
+\\ Makefile or a test script gives it (tools/change-map-gather.shen):
+\\   shen-jit eval -l tools/change-map-typed.shen ARGS... -e '(change-map-typed.test File Out Name)'
+\\ File loads as -l would load it, and each definition the typechecker annotated while it did is written
+\\ as main writes them, to Out/Name.sbc and .forms, and the load a line of Out/Name.loads.
+(define change-map-typed.test
+  File Out Name -> (let Loads (open (cn Out (cn "/" (cn Name ".loads"))) out)
+                        Before (length (value shen.*userdefs*))
+                        _ (change-map-typed.load (freeze (load File)) (change-map-typed.from-tests File File) Out Loads)
+                        _ (close Loads)
+                        New (change-map-typed.first (- (length (value shen.*userdefs*)) Before) (value shen.*userdefs*))
+                     (change-map-typed.write Out Name (change-map-typed.typed New []))))
+
 \\ Loads what F loads, with what it prints kept in Out/printed, and writes a line of Loads: What, why it did
 \\ not load or nothing, and the names it defined, apart by tabs, so that the map can leave out at both
 \\ sides what did not load at one, as where the base's lowerer fails on a module that the change mends.
@@ -42,8 +55,8 @@
          _ (close S)
          Reason (if (= Why "") "" (change-map-typed.partial (read-file-as-string Printed) Why))
          New (change-map-typed.first (- (length (value shen.*userdefs*)) Before) (value shen.*userdefs*))
-      (do (pr (make-string "~A~A~A~A" What (n->string 9) (change-map-typed.spaced Reason) (n->string 9)) Loads)
-          (map (/. N (pr (make-string "~A " N) Loads)) New)
+      (do (pr (make-string "~A~A~A~A" What (n->string 9) (change-map-typed.trimmed (change-map-typed.spaced Reason)) (n->string 9)) Loads)
+          (map (/. N (pr (make-string "~A " (change-map-typed.shown N)) Loads)) New)
           (pr (n->string 10) Loads)
           (if (= Reason "") skip (pr (make-string "change-map-typed: ~A did not load: ~A~%" What Reason) Was)))))
 
@@ -62,6 +75,14 @@
 (define change-map-typed.spaced
   "" -> ""
   (@s C Rest) -> (cn (if (or (= C (n->string 9)) (= C (n->string 10))) " " C) (change-map-typed.spaced Rest)))
+
+\\ S without the blanks at its end, as an error's message may end in a newline.
+(define change-map-typed.trimmed
+  S -> (change-map-typed.joined (reverse (change-map-typed.past-blanks (reverse (explode S)))) ""))
+
+(define change-map-typed.past-blanks
+  [" " | Cs] -> (change-map-typed.past-blanks Cs)
+  Cs -> Cs)
 
 (define change-map-typed.first
   0 _ -> []

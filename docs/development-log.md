@@ -3534,6 +3534,24 @@ it, lowered otherwise, and a module that does not load at the head. Found on the
 definition the change adds or removes that is called at both sides, as in `d28ea4b6`; it gives no interface
 there now, which its callers take as no change of arity.
 
+The typed code of the tests a change touches, the same day, at the owner's word. Four of those commits still read
+as the same code, as their typed cases are in test files the typed view did not load: `tests/buffer_loop.shen`
+and `buffer_guarded.shen`, which `tests/buffer_registers.shen` loads under `(tc +)` and then checks, and
+`tests/typed.shen`'s replaced definition. For each test file a change adds or changes, the map now takes the
+command of the Makefile or a test script that loads it, as the outcomes do, or else that of the test that loads
+it with `load`, and where that file or command has `(tc +)`, runs it at each side, at once, the base with the
+head's copies of what the change touches under `tests/`, and writes the typed definitions made while the file
+loaded as it writes the libraries'. A test runs in under 0.1 s. Such code is annotated only under `(optimise +)`,
+as `buffer_registers` runs. A definition another file already has is left out, as `tests/typed.shen` loads the
+typed programs again: `66f33e97` showed 28 of them twice. A run that fails at one side is left out at both, as a
+module is; the names it records lose their struct tags' numbers, as the code's do, else `spot.%struct-tag` read
+as added in `63bd4c0c`. Over the 22 commits, 17 now show code lowered otherwise, from 13: `e54e0cf5` 9 test
+functions, five with five fewer constants and `fix+`s; `13257742` 7, with 6 fewer moves; `887ca3b6` 3, each with
+the view's check before the loop; `ff0f2187`'s `typed-replaced-caller`, 6 instructions to 21, now a loop; and
+`2e31ce29` and `79204115` gain 3 and 8. The other five: two refactors, `18f3283a` before modules, and `8e45c300`
+and `63bd4c0c`, which name what their base could not load. A map takes 4 to 13 s, and `8e45c300`'s 30 s, as both
+its base's runs run out of memory. The fixture gains a typed test file that a test a Makefile line runs loads.
+
 ### The REPL and small decisions
 
 - **End of input ends the process, status 0 (2026-11-01).** The kernel's REPL, and so Shen/Scheme, prints "empty stream" at every
