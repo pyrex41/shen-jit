@@ -740,6 +740,10 @@ So that isolates can call them, the two kinds of definition that stayed in the h
     and the call graph already knows which of those collect, so the list cannot drift from `ffi.c`.
   - **Rejected: a root of one element rooting a whole array.** It would remove `stream_event`'s flag, and hide an array
     rooted in part; one listed flag is cheaper.
+- **The adapter and grammar built once** (2026-12-01, Apple M3 Max). `tools/check-roots.sh` compiled the Tree-sitter
+  adapter and the C grammar into a temporary directory on each run, which took most of its time. `tools/tree-sitter-c.sh`
+  now builds them once into `build/tree-sitter-c`, and again only where the sources, the compiler or its flags change,
+  as a checksum of them kept beside says. `make check-roots` takes 0.28 s, from 2.7 to 3.5 s, with the same flags.
 - **Startup under GC stress** (2026-12-01, Apple M3 Max). `SHEN_JIT_GC_STRESS` was read only in `run`, after
   `image_load`, `set_module_roots` and the startup datatypes, and stage 1 never read it, so the features hazard above sat
   where no stress run could reach. Both now set it as soon as the VM exists. `make test-stage1-stress`, which
