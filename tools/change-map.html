@@ -1,0 +1,1553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change map</title>
+<!-- The page tools/change-map-gather.shen --html FILE writes, with the report, as JSON, where the line REPORT
+     marks below. First what the change says of itself and an overview; then what the cases it adds to
+     the tests compute at each side, beside what each expects; where the lowerer makes other code from
+     the same KLambda, each kind of change drawn on one of its functions, its instructions before and
+     after in two lanes, matched by what they do; each inventory it touches, the runtime's parts or a
+     file's exports, as a strip of cells new, gone or changed; then its parts, the definitions
+     that change together, each with the paragraphs of the commit message that name them, what changes
+     in what they do, apart from reshaping that does the same, and what their comments now say, its code
+     folded below; the other changes by file, and the tests'. Folded at the end, the call graph: callers on the left, the
+     definitions the change adds, changes or removes in the middle, what they call and the data they
+     touch on the right; and every definition's facts. -->
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1f22; --muted: #6a6f76; --line: #d9d6cf;
+  --added: #1f8a4c; --added-bg: #e6f4ec; --changed: #a86400; --changed-bg: #fbf0dc;
+  --removed: #c0392b; --removed-bg: #fbe7e4; --same: #9aa0a6; --data: #5b4bb7; --data-bg: #eeebfb;
+  --focus: #1d1f22;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a; --panel: #1d2024; --ink: #e8e6e1; --muted: #9aa0a6; --line: #34383d;
+    --added: #4cc27f; --added-bg: #16301f; --changed: #e0a243; --changed-bg: #342813;
+    --removed: #ee6a5c; --removed-bg: #3a1c19; --same: #5f656c; --data: #a597f0; --data-bg: #252142;
+    --focus: #e8e6e1;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+main { max-width: 1400px; margin: 0 auto; padding: 24px 16px 48px; }
+.page { max-width: 1060px; }
+header h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; }
+.message { white-space: pre-wrap; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 14px; margin: 8px 0 0; max-width: 78ch; }
+.message.folded { max-height: 7.4em; overflow: hidden; position: relative; }
+.message.folded::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.4em;
+  background: linear-gradient(transparent, var(--panel)); }
+.unfold { font-size: 12.5px; color: var(--muted); cursor: pointer; margin: 4px 0 0; display: inline-block; }
+.unfold:hover { color: var(--ink); }
+summary.codes { cursor: pointer; color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+summary.codes:hover { color: var(--ink); }
+.overview { margin: 18px 0 8px; }
+.overview p { margin: 6px 0; max-width: 90ch; }
+.overview .quiet { color: var(--muted); font-size: 13px; }
+.overview ul { margin: 4px 0 8px; padding-left: 20px; }
+.overview li.still, .overview li.arity, .overview li.type { color: var(--removed); }
+.contents { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 2px; }
+.contents a { color: inherit; text-decoration: none; }
+.contents a:hover code { text-decoration: underline; }
+.contents .counts { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+.part { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 16px; margin: 18px 0; }
+.part h2 { margin: 0 0 8px; font-size: 16px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.part h2 .num { color: var(--muted); font-weight: 600; }
+.part h2 .counts { color: var(--muted); font-size: 12.5px; font-weight: normal; }
+.part .says p { margin: 4px 0; max-width: 92ch; }
+.part .callers { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.part .said { border-left: 3px solid var(--line); padding: 1px 0 1px 12px; margin: 4px 0 10px; max-width: 92ch; }
+.part .said p { margin: 4px 0; }
+.part .label { color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin: 12px 0 2px; }
+.part .reshaped p { color: var(--muted); }
+.part .comments p { margin: 4px 0; max-width: 92ch; }
+.part .comments .new { color: var(--added); font-size: 12px; }
+.part details.codebox { margin: 10px 0 0; }
+.lead p { margin: 6px 0; max-width: 78ch; }
+.lgroup { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 16px; margin: 14px 0; }
+.lgroup h3 { margin: 0 0 8px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.delta { font: 600 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 0 7px; border-radius: 10px; }
+.delta.more { color: var(--added); background: var(--added-bg); }
+.delta.fewer { color: var(--removed); background: var(--removed-bg); }
+.delta.even { font: 12.5px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--muted); }
+.specs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 10px; font-size: 12.5px; color: var(--muted); align-items: baseline; }
+.specs button { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 5px; padding: 1px 7px; cursor: pointer; }
+.specs button.on { border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+.specs .others { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.kl { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 0 0 10px; white-space: pre-wrap; word-break: break-word;
+  max-height: 9em; overflow: auto; }
+.codehead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 12px 0 6px; font-size: 12.5px; }
+.codehead b { font-weight: 600; }
+.codehead .count { color: var(--muted); }
+.codehead .count i { font-style: normal; color: var(--ink); font-weight: 600; }
+.minimap { display: flex; height: 8px; border-radius: 3px; overflow: hidden; margin: 0 0 8px; background: var(--bg); border: 1px solid var(--line); }
+.minimap span { flex: 1 1 0; min-width: 0; }
+.minimap .same { background: color-mix(in srgb, var(--same) 35%, transparent); }
+.minimap .del { background: var(--removed); }
+.minimap .add { background: var(--added); }
+.lanes { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+.lanes .lane-title { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 4px; }
+.lanes .cell { display: flex; flex-direction: column; gap: 3px; padding: 5px 6px; border-radius: 6px; margin: 2px 0; }
+.lanes .cell.del { background: var(--removed-bg); }
+.lanes .cell.add { background: var(--added-bg); }
+.lanes .cell.empty { background: transparent; border: 1px dashed var(--line); }
+.lanes .same { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; cursor: pointer; margin: 2px 0; }
+.lanes .same::before, .lanes .same::after { content: ""; flex: 1 1 auto; border-top: 1px solid var(--line); }
+.lanes .same:hover { color: var(--ink); }
+.lanes .same .peek { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.lanes .shown { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px; padding: 4px 0; opacity: .75; }
+.lanes .shown[hidden] { display: none; }
+.ins { display: inline-flex; align-items: baseline; gap: 6px; align-self: flex-start; max-width: 100%;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 0 7px; border-radius: 4px;
+  border-left: 3px solid var(--same); background: var(--panel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins .arg { color: var(--muted); font-size: 11px; }
+.ins.prim { border-left-color: #3b7dd8; }
+.ins.call { border-left-color: var(--data); }
+.ins.ctl { border-left-color: var(--changed); }
+.ins.data { border-left-color: var(--same); }
+.cell.del .ins { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--removed) 60%, transparent); }
+.inside { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; margin: 6px 0 4px; }
+.keys .ins { border-radius: 4px; }
+.ofile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 16px; margin: 14px 0; }
+.ofile h3 { margin: 0 0 10px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.ofile h3 .count { color: var(--muted); font-size: 12.5px; font-weight: normal; }
+.ofile .note { color: var(--removed); font-size: 12.5px; margin: 4px 0; }
+.delta.fixed, .delta.new { color: var(--added); background: var(--added-bg); }
+.delta.fails { color: var(--removed); background: var(--removed-bg); }
+.delta.changed-value { color: var(--changed); background: var(--changed-bg); }
+.orows .olabel { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+.orows .olabel code { font-size: 11.5px; margin-left: 6px; }
+.orows > [hidden] { display: none !important; }
+.orows { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, max-content) minmax(0, max-content) minmax(0, max-content);
+  gap: 3px 10px; align-items: center; margin: 4px 0 0; }
+.orows .head { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.orows .code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oval { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 0 7px; border-radius: 4px; max-width: 34ch;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-self: start; border: 1px solid transparent; }
+.oval.expected { color: var(--muted); border-color: var(--line); }
+.oval.ok { color: var(--added); background: var(--added-bg); }
+.oval.bad { color: var(--removed); background: var(--removed-bg); }
+.oval.other { color: var(--changed); background: var(--changed-bg); }
+.oval.plain { color: var(--muted); }
+.oval.raised { font-style: italic; }
+.oval.none { color: var(--muted); border: 1px dashed var(--line); }
+.sq.fixed, .sq.new { background: var(--added); }
+.sq.fails { background: var(--removed); }
+.sq.changed-value { background: var(--changed); }
+.sq.unrun { background: transparent; border: 1.5px dashed var(--muted); }
+.delta.unrun { color: var(--muted); border: 1px dashed var(--line); }
+.igrid { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px 16px; margin: 14px 0; }
+.igrid h3 { margin: 0 0 10px; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.igrid h3 .where { color: var(--muted); font-size: 12px; font-weight: normal; }
+.igrid h3 .count { color: var(--muted); font-size: 12.5px; font-weight: normal; }
+.delta.added { color: var(--added); background: var(--added-bg); }
+.delta.removed { color: var(--removed); background: var(--removed-bg); }
+.delta.changed { color: var(--changed); background: var(--changed-bg); }
+.cells { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 10px; }
+.sq { width: 10px; height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--same) 35%, transparent); }
+.sq.added { background: var(--added); }
+.sq.removed { background: transparent; border: 1.5px solid var(--removed); }
+.sq.changed { background: var(--changed); }
+.entries { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.entries[hidden] { display: none; }
+.entries.quiet { margin-top: 6px; opacity: .8; }
+.entry { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 0 7px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); }
+.entry b { font-weight: 600; }
+.entry .now, .entry .was { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry .arrow { color: var(--muted); }
+.entry.added { background: var(--added-bg); border-color: transparent; }
+.entry.added b { color: var(--added); }
+.entry.removed { background: var(--removed-bg); border-color: transparent; }
+.entry.removed b { color: var(--removed); text-decoration: line-through; }
+.entry.changed { background: var(--changed-bg); border-color: transparent; }
+.entry.changed b { color: var(--changed); }
+.entry.changed .was { text-decoration: line-through; }
+code.name { font-size: 12.5px; padding: 0 3px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); cursor: pointer; }
+code.name:hover { border-color: var(--muted); }
+.member { margin: 14px 0 0; }
+.mhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; }
+.mhead code { font-size: 13px; font-weight: 600; }
+.mhead .where { color: var(--muted); font-size: 12px; }
+.badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; }
+.badge.added { color: var(--added); background: var(--added-bg); }
+.badge.changed { color: var(--changed); background: var(--changed-bg); }
+.badge.removed { color: var(--removed); background: var(--removed-bg); }
+.diff { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5;
+  border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; background: var(--bg); }
+.diff div { white-space: pre; padding: 0 10px 0 22px; position: relative; min-height: 1.5em; }
+.diff .add { background: var(--added-bg); }
+.diff .del { background: var(--removed-bg); }
+.diff .add::before, .diff .del::before { position: absolute; left: 8px; font-weight: 600; }
+.diff .add::before { content: "+"; color: var(--added); }
+.diff .del::before { content: "−"; color: var(--removed); }
+.diff .cm { color: var(--muted); }
+.diff mark { background: transparent; border-radius: 2px; }
+.diff .add mark { background: color-mix(in srgb, var(--added) 28%, transparent); }
+.diff .del mark { background: color-mix(in srgb, var(--removed) 28%, transparent); }
+.diff .fold { color: var(--muted); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-size: 12px; cursor: pointer; background: var(--panel); padding: 2px 22px; }
+.diff .fold:hover { color: var(--ink); }
+.group-file { margin: 16px 0 4px; font-size: 13px; color: var(--muted); }
+.section-title { font-size: 17px; margin: 30px 0 4px; }
+.section-sub { color: var(--muted); margin: 0 0 8px; font-size: 13px; }
+details.more { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 12px; }
+details.more > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+details.more > summary:hover { color: var(--ink); }
+.flash { outline: 2px solid var(--changed); outline-offset: 4px; border-radius: 6px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 32px 0 10px; }
+.sub { color: var(--muted); margin: 0 0 16px; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12.5px; margin: 8px 0 18px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 22px; height: 0; border-top: 2px solid; display: inline-block; }
+.chip { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.summary { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
+.summary h3, .links h3 { font-size: 13px; margin: 0 0 6px; }
+.summary .area { margin: 2px 0; }
+.summary .area b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+.summary .kind { margin: 1px 0 1px 18px; }
+.summary .kind i { font-style: normal; color: var(--muted); }
+.summary details { display: inline; margin-left: 6px; color: var(--muted); }
+.summary details .names { color: var(--ink); margin: 2px 0 4px; }
+.summary ul { margin: 6px 0 0; padding-left: 18px; }
+.summary li { margin: 2px 0; }
+.summary li.still, .summary li.arity, .summary li.type { color: var(--removed); }
+.summary .go { cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.summary .go:hover { text-decoration-color: currentColor; }
+.summary .calm { color: var(--muted); margin: 6px 0 0; }
+.links { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.links div { margin: 4px 0; }
+.links .new b { color: var(--added); }
+.links .gone b { color: var(--removed); }
+.links .why { color: var(--muted); }
+.graph { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 1.15fr) minmax(0, 1fr);
+  column-gap: 120px; align-items: start; margin-top: 8px; }
+.graph svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.col h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+.group { margin: 0 0 14px; }
+.group .area { font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+.node { position: relative; z-index: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; margin: 0 0 6px; cursor: default; transition: opacity .12s; }
+.node .name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+.node .note { color: var(--muted); font-size: 11.5px; }
+.node.added { border-color: var(--added); background: var(--added-bg); }
+.node.changed { border-color: var(--changed); background: var(--changed-bg); }
+.node.removed { border-color: var(--removed); background: var(--removed-bg); }
+.node.removed .name { text-decoration: line-through; }
+.node.data { border-color: var(--data); background: var(--data-bg); border-radius: 14px; }
+.node .kind { font-size: 11px; color: var(--muted); margin-right: 6px; }
+.node .badge { font-size: 11px; font-weight: 600; margin-left: 6px; }
+.node.added .badge { color: var(--added); }
+.node.changed .badge { color: var(--changed); }
+.node.removed .badge { color: var(--removed); }
+.node .warn { color: var(--removed); font-weight: 600; font-size: 11.5px; }
+.focus .node:not(.hot) { opacity: .22; }
+.focus path:not(.hot) { opacity: .06; }
+.node.pinned { outline: 2px solid var(--focus); }
+path.edge { fill: none; stroke-width: 1.6; }
+path.same { stroke: var(--same); }
+path.new { stroke: var(--added); }
+path.gone { stroke: var(--removed); stroke-dasharray: 5 4; }
+path.dangling { stroke: var(--removed); stroke-width: 2.2; }
+path.data.new { stroke: var(--data); }
+path.data.gone { stroke: var(--removed); }
+.details { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px 10px; }
+.details h4 { margin: 12px 0 4px; font-size: 13px; }
+.details .file { color: var(--muted); margin: 6px 0 2px; }
+.details ul { margin: 2px 0 6px; padding-left: 18px; }
+.details li { margin: 1px 0; }
+.details .facts { color: var(--muted); }
+.empty { color: var(--muted); font-style: italic; }
+.toggle { font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+.toggle:hover { color: var(--ink); }
+.code { margin: 4px 0 2px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+  white-space: pre-wrap; word-break: break-word; }
+.code div { padding: 1px 4px; border-radius: 3px; }
+.code .same { color: var(--muted); }
+.code .added { background: var(--added-bg); color: var(--added); }
+.code .removed { background: var(--removed-bg); color: var(--removed); }
+.code .skip { color: var(--muted); font-style: italic; }
+footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 760px) {
+  .graph { grid-template-columns: 1fr; row-gap: 18px; }
+  .graph svg { display: none; }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="page">
+    <header>
+      <h1 id="title">Change map</h1>
+      <p class="sub" id="label"></p>
+      <div id="message"></div>
+    </header>
+    <section class="overview" id="overview"></section>
+    <section id="outcomes"></section>
+    <section id="lowerer"></section>
+    <section id="inventories"></section>
+    <div id="parts"></div>
+  </div>
+  <details class="more" id="more">
+    <summary>The call graph, the summary by area, and every definition's facts</summary>
+    <div class="legend">
+      <span><i class="chip" style="background:var(--added)"></i>added</span>
+      <span><i class="chip" style="background:var(--changed)"></i>changed</span>
+      <span><i class="chip" style="background:var(--removed)"></i>removed</span>
+      <span><i class="chip" style="background:var(--data)"></i>property, global or field</span>
+      <span><i class="swatch" style="border-color:var(--added)"></i>call the change adds</span>
+      <span><i class="swatch" style="border-color:var(--removed);border-top-style:dashed"></i>call the change removes</span>
+      <span><i class="swatch" style="border-color:var(--same)"></i>existing caller</span>
+      <span><i class="swatch" style="border-color:var(--data)"></i>writes or reads</span>
+      <span><i class="swatch" style="border-color:var(--removed);border-top-width:3px"></i>a caller the change leaves behind</span>
+    </div>
+    <div id="summary"></div>
+    <div id="links"></div>
+    <h2>How the changed definitions connect</h2>
+    <p class="sub">Point at a definition to see only what it is connected to; click to keep it so.</p>
+    <div class="graph" id="graph">
+      <svg id="edges" aria-hidden="true"></svg>
+      <div class="col" id="left"><h3>Called by</h3></div>
+      <div class="col" id="middle"><h3>Changed</h3></div>
+      <div class="col" id="right"><h3>Calls, and the data it touches</h3></div>
+    </div>
+    <h2>Details</h2>
+    <div class="details" id="details"></div>
+  </details>
+  <footer id="footer"></footer>
+</main>
+<script>
+const report =
+/*REPORT*/
+;
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+// A clause or form diff as lines: unchanged runs of more than two cut to a count.
+const codeLines = ops => {
+  const lines = [];
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (op.op === 'same') {
+      let j = i;
+      while (j + 1 < ops.length && ops[j + 1].op === 'same') j++;
+      if (j - i >= 2) { lines.push(el('div', 'same', ops[i].text)); lines.push(el('div', 'skip', '… ' + (j - i - 1) + ' unchanged')); lines.push(el('div', 'same', ops[j].text)); }
+      else for (let k = i; k <= j; k++) lines.push(el('div', 'same', ops[k].text));
+      i = j;
+    } else if (op.op === 'changed') { lines.push(el('div', 'removed', '− ' + op.old), el('div', 'added', '+ ' + op.new)); }
+    else lines.push(el('div', op.op, (op.op === 'added' ? '+ ' : '− ') + op.text));
+  }
+  return lines;
+};
+const braced = t => !t ? 'none' : t.startsWith('[') ? t : '{' + t + '}';
+const changing = new Set(report.changing || []);
+// What a definition may do, as the text report says it: for an added one, its effects; for a changed
+// one, those it gains, each with its way there, and those it loses.
+const effectTexts = d => {
+  const e = d.effects;
+  if (!e) return [];
+  return [...(e.may && e.may.length ? ['may ' + e.may.join(', ')] : []),
+          ...(e.gained || []).map(g => 'now may ' + g.effect + (g.through.length ? ', through ' + g.through.join(' → ') : '')),
+          ...(e.lost || []).map(g => 'no longer may ' + g.effect)];
+};
+const brief = (xs, n = 8) => xs.length <= n ? xs.join(', ') : xs.slice(0, n).join(', ') + ' and ' + (xs.length - n) + ' more';
+
+document.getElementById('label').textContent = report.label || '';
+
+const P = report.parts || { message: { subject: '', paragraphs: [] }, parts: [], others: [], tests: [], moved: [], files: { code: [], tests: [], other: [] } };
+// A value a case computes, as the page counts it: one the head did not compute, its run stopped before
+// it, did not run; one the base did not compute, or could not for want of what the change adds, is new
+// rather than fixed.
+const outcomeStatus = r => r.after.kind === 'none' ? 'unrun'
+  : r.status === 'fixed' && (r.before.kind === 'none' || r.before.kind === 'raises' && /is undefined|not found/.test(r.before.text)) ? 'new'
+  : r.status;
+const outcomeWords = { fixed: 'now as expected, not before', new: 'new, as expected', holds: 'as expected at both',
+                       fails: 'not as expected', 'changed-value': 'otherwise than before', unrun: 'not run at the head', same: 'the same at both' };
+const outcomeKey = r => { const s = outcomeStatus(r); return s === 'changed' ? 'changed-value' : s; };
+const listing = xs => xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+
+// A sentence, names in backquotes as code: a click on one goes to its code.
+const nameEls = new Map();
+const goTo = name => {
+  const t = nameEls.get(name);
+  if (!t) return;
+  for (let d = t.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  t.classList.add('flash');
+  setTimeout(() => t.classList.remove('flash'), 1400);
+};
+const say = (text, cls) => {
+  const p = el('p', cls);
+  text.split('`').forEach((seg, i) => {
+    if (i % 2 === 0) { if (seg) p.append(document.createTextNode(seg)); return; }
+    const c = el('code', 'name', seg);
+    c.addEventListener('click', () => goTo(seg));
+    p.append(c);
+  });
+  return p;
+};
+
+// What the change says of itself: a commit's first line as the title; below it, the paragraphs of the
+// rest that name no part's definitions, as each part quotes those that do; and the whole message,
+// folded, where a part took some.
+{
+  const msg = (report.message || '').replace(/\s+$/, '');
+  const lines = msg ? msg.split('\n') : [];
+  const box = document.getElementById('message');
+  if (lines.length) {
+    const several = lines.every(l => /^[0-9a-f]{7,40} /.test(l)) && lines.length > 1;
+    const title = several ? lines.length + ' commits' : lines[0];
+    document.getElementById('title').textContent = title;
+    document.title = title + ' — change map';
+    const left = (P.message && P.message.paragraphs) || [];
+    if (left.length) {
+      const lead = el('div', 'lead');
+      left.forEach(t => lead.append(el('p', null, t)));
+      box.append(lead);
+    }
+    const body = several ? msg : lines.slice(1).join('\n').replace(/^\s+/, '');
+    if (body && [...P.parts, ...P.others].some(p => (p.said || []).length)) {
+      const m = el('div', 'message', body);
+      m.hidden = true;
+      const more = el('span', 'unfold', '▸ the whole message');
+      more.addEventListener('click', () => { m.hidden = !m.hidden; more.textContent = (m.hidden ? '▸' : '▴') + ' the whole message'; });
+      box.append(more, m);
+    }
+  }
+}
+
+// A part's sentences, the first eight shown and the rest folded.
+const sentencesEl = list => {
+  const says = el('div', 'says');
+  list.slice(0, 8).forEach(t => says.append(say(t)));
+  if (list.length > 8) {
+    const rest = el('div');
+    rest.hidden = true;
+    list.slice(8).forEach(t => rest.append(say(t)));
+    const label = (list.length - 8) + (list.length === 9 ? ' more sentence' : ' more sentences');
+    const more = el('span', 'unfold', '▸ ' + label);
+    more.addEventListener('click', () => { rest.hidden = !rest.hidden; more.textContent = (rest.hidden ? '▸ ' : '▴ ') + label; });
+    says.append(rest, more);
+  }
+  return says;
+};
+
+// Lines before and after as a diff, the longest common subsequence of lines, with what matches at
+// either end taken first; deletions before additions.
+// Each op names its place in a (i) and in b (j).
+const align = (a, b) => {
+  let i0 = 0;
+  while (i0 < a.length && i0 < b.length && a[i0] === b[i0]) i0++;
+  let i1 = 0;
+  while (i1 < a.length - i0 && i1 < b.length - i0 && a[a.length - 1 - i1] === b[b.length - 1 - i1]) i1++;
+  const ops = [];
+  for (let k = 0; k < i0; k++) ops.push({ t: 'same', i: k, j: k });
+  const n = a.length - i0 - i1, m = b.length - i0 - i1;
+  const A = k => a[i0 + k], B = k => b[i0 + k];
+  if (n * m > 4e6) {
+    for (let k = 0; k < n; k++) ops.push({ t: 'del', i: i0 + k });
+    for (let k = 0; k < m; k++) ops.push({ t: 'add', j: i0 + k });
+  } else {
+    const L = [];
+    for (let i = n; i >= 0; i--) {
+      L[i] = new Int32Array(m + 1);
+      if (i < n) for (let j = m - 1; j >= 0; j--) L[i][j] = A(i) === B(j) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && A(i) === B(j)) { ops.push({ t: 'same', i: i0 + i, j: i0 + j }); i++; j++; }
+      else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) { ops.push({ t: 'del', i: i0 + i }); i++; }
+      else { ops.push({ t: 'add', j: i0 + j }); j++; }
+    }
+  }
+  for (let k = 0; k < i1; k++) ops.push({ t: 'same', i: a.length - i1 + k, j: b.length - i1 + k });
+  return ops;
+};
+const lineOps = (a, b) => align(a, b).map(o => ({ t: o.t, s: o.t === 'add' ? b[o.j] : a[o.i] }));
+// Within a run of deleted lines and the added ones after it, the words each pair differs in, where the
+// pair shares most of its words.
+const words = s => s.split(/(\s+|[()\[\]{}])/).filter(t => t !== '');
+const markPair = (x, y) => {
+  const A = words(x.s), B = words(y.s), n = A.length, m = B.length;
+  if (n * m > 60000) return;
+  const L = [];
+  for (let i = n; i >= 0; i--) {
+    L[i] = new Int32Array(m + 1);
+    if (i < n) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  }
+  const common = L[0][0], solid = t => t.trim() !== '';
+  if (common * 2 < Math.max(A.filter(solid).length, B.filter(solid).length)) return;
+  const fa = [], fb = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { fa.push([A[i], false]); fb.push([B[j], false]); i++; j++; }
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) { fa.push([A[i], solid(A[i])]); i++; }
+    else { fb.push([B[j], solid(B[j])]); j++; }
+  }
+  x.frag = fa; y.frag = fb;
+};
+const pairWords = ops => {
+  for (let i = 0; i < ops.length; ) {
+    if (ops[i].t !== 'del') { i++; continue; }
+    let j = i; while (j < ops.length && ops[j].t === 'del') j++;
+    let k = j; while (k < ops.length && ops[k].t === 'add') k++;
+    for (let p = 0; p < Math.min(j - i, k - j); p++) markPair(ops[i + p], ops[j + p]);
+    i = k;
+  }
+};
+const lineEl = o => {
+  const d = el('div', (o.t === 'same' ? '' : o.t) + (/^\s*\\\\/.test(o.s) ? ' cm' : ''));
+  if (o.frag) for (const [t, hot] of o.frag) d.append(hot ? el('mark', null, t) : document.createTextNode(t));
+  else d.textContent = o.s;
+  return d;
+};
+const fold = (lines, text) => {
+  const f = el('div', 'fold', text);
+  f.addEventListener('click', () => f.replaceWith(...lines.map(lineEl)));
+  return f;
+};
+// A diff with three lines around each change, longer runs of unchanged lines folded; code only added or
+// only removed shown from its start, folded past its first lines where it is long, or folded whole.
+const renderDiff = (ops, foldAll) => {
+  const box = el('div', 'diff');
+  if (foldAll) { box.append(fold(ops, '▸ the code, ' + ops.length + ' lines')); return box; }
+  if (ops.every(o => o.t === ops[0].t) && ops.length > 40) {
+    box.append(...ops.slice(0, 24).map(lineEl), fold(ops.slice(24), '⋯ ' + (ops.length - 24) + ' more lines'));
+    return box;
+  }
+  pairWords(ops);
+  const near = ops.map(() => false);
+  ops.forEach((o, i) => { if (o.t !== 'same') for (let k = Math.max(0, i - 3); k <= Math.min(ops.length - 1, i + 3); k++) near[k] = true; });
+  for (let i = 0; i < ops.length; ) {
+    if (near[i]) { box.append(lineEl(ops[i])); i++; continue; }
+    let j = i; while (j < ops.length && !near[j]) j++;
+    const hidden = ops.slice(i, j);
+    if (hidden.length <= 2) box.append(...hidden.map(lineEl));
+    else box.append(fold(hidden, '⋯ ' + hidden.length + ' unchanged lines'));
+    i = j;
+  }
+  return box;
+};
+const textLines = t => t ? t.split('\n') : [];
+
+// A member's code, before and after; a changed member with the new ones made mostly of its old code
+// shows them all against its old code, as one.
+const memberBlock = (m, with_, showCallers) => {
+  const box = el('div', 'member');
+  const head = el('div', 'mhead');
+  const word = { added: 'new', removed: 'gone', changed: 'changed', moved: 'moved' }[m.status] || m.status;
+  head.append(el('span', 'badge ' + m.status, word));
+  const all = [m, ...with_].sort((a, b) => a.line - b.line);
+  const names = el('span');
+  all.forEach((x, k) => {
+    if (k) names.append(document.createTextNode(k === all.length - 1 ? ' and ' : ', '));
+    names.append(el('code', null, x.name));
+    if (x !== m && x.status === 'added') names.append(el('span', 'where', ' (new)'));
+  });
+  head.append(names);
+  head.append(el('span', 'where', m.file + (m.line ? ':' + m.line : '') + (m.was ? ', moved from ' + m.was : '')));
+  box.append(head);
+  if (showCallers && m.callers) box.append(say(m.callers, 'callers'));
+  const after = all.map(x => x.new).filter(t => t).join('\n\n');
+  box.append(renderDiff(lineOps(textLines(m.old), textLines(after)), m.status === 'removed'));
+  for (const x of all) if (!nameEls.has(x.name)) nameEls.set(x.name, box);
+  return box;
+};
+const memberBlocks = (members, showCallers) => {
+  const names = new Set(members.map(m => m.name));
+  const made = new Map();
+  for (const m of members) if (m.from && names.has(m.from)) { if (!made.has(m.from)) made.set(m.from, []); made.get(m.from).push(m); }
+  return members.filter(m => !(m.from && names.has(m.from))).map(m => memberBlock(m, made.get(m.name) || [], showCallers));
+};
+
+// The overview: which files change, what to look at first, what the change does to what other code
+// may do, what the lowerer makes, and the parts.
+{
+  const box = document.getElementById('overview'), f = P.files;
+  const line = el('p');
+  const pieces = [];
+  if (f.code.length) pieces.push(f.code.length <= 4 ? listing(f.code.map(p => '`' + p + '`')) : f.code.length + ' files of code');
+  if (f.tests.length) pieces.push('the tests in ' + (f.tests.length === 1 ? '`' + f.tests[0] + '`' : f.tests.length + ' files'));
+  let text = pieces.length ? 'It changes ' + listing(pieces) + '.' : 'It changes no Shen or C definition.';
+  if (f.other.length) text += ' Besides, ' + listing(f.other.length <= 6 ? f.other : [...f.other.slice(0, 5), (f.other.length - 5) + ' more files']) + '.';
+  box.append(say(text));
+  // What to look at first; the links between areas the change makes or breaks apart, as they say how
+  // it connects rather than what may break.
+  const sum = report.summary;
+  const notable = sum && sum.notable ? sum.notable.filter(i => i.kind !== 'link') : [];
+  const links = sum && sum.notable ? sum.notable.filter(i => i.kind === 'link') : [];
+  if (notable.length) {
+    box.append(el('p', null, 'Look at first:'));
+    const ul = el('ul');
+    for (const i of notable) ul.append(el('li', i.kind, i.text));
+    box.append(ul);
+  } else if (sum) box.append(el('p', 'quiet', 'Nothing to look at first: nothing removed is still called, no caller gives a changed definition another number of arguments, no changed type has a caller the change leaves alone, and no primitive\'s C changed.'));
+  if (links.length) box.append(el('p', 'quiet', 'Links between areas: ' + links.map(i => i.text.replace(/^new link: /, 'new ').replace(/^link gone: /, 'gone ')).join('; ') + '.'));
+  if ((report.effects || []).length) {
+    box.append(el('p', null, 'What it changes in what other code may do:'));
+    const ul = el('ul');
+    for (const g of report.effects) ul.append(el('li', null, g.text));
+    box.append(ul);
+  }
+  const low = report.lowered;
+  if (low) {
+    if (low.failed) box.append(el('p', 'quiet', 'What the lowerer makes was not compared: ' + low.failed));
+    else if (!low.lowered)
+      box.append(el('p', null, 'The lowerer makes the same code as before for all ' + low.functions +
+                    ' functions of the kernel, the port and the programs lowered as tests, none of them typed, whose KLambda is the same.'));
+    else {
+      const p = el('p', null, 'The lowerer makes other code from the same KLambda for ' + low.lowered + ' of the ' + low.functions +
+                   ' functions of the kernel, the port and the programs lowered as tests, none of them typed: ');
+      const a = el('a', null, low.groups.length === 1 ? 'one kind of change' : low.groups.length + ' kinds of change');
+      a.href = '#lowerer';
+      p.append(a, document.createTextNode(', drawn below.'));
+      box.append(p);
+    }
+  }
+  const rows = (report.outcomes || []).flatMap(f => f.cases.flatMap(c => c.rows));
+  if (rows.length) {
+    const count = {};
+    rows.forEach(r => { const k = outcomeKey(r); count[k] = (count[k] || 0) + 1; });
+    const p = el('p', null, 'Run at both sides, ');
+    const a = el('a', null, 'the cases it adds to the tests');
+    a.href = '#outcomes';
+    p.append(a, document.createTextNode(' compute ' + rows.length + (rows.length === 1 ? ' value: ' : ' values: ') +
+      listing(Object.keys(outcomeWords).filter(k => count[k]).map(k => count[k] + ' ' + outcomeWords[k])) + '.'));
+    box.append(p);
+  }
+  const toc = el('ol', 'contents');
+  const entry = (href, title, counts, prefix) => {
+    const li = el('li'), a = el('a');
+    a.href = href;
+    if (prefix) a.append(el('span', 'num', prefix + ' '));
+    a.append(title.startsWith('`') ? el('code', null, title.slice(1, -1)) : document.createTextNode(title));
+    if (counts) a.append(el('span', 'counts', counts));
+    li.append(a); toc.append(li);
+  };
+  P.parts.forEach((p, k) => entry('#part-' + (k + 1), p['new-code'] ? p.title : '`' + p.title + '`', p.counts, (k + 1) + '.'));
+  if (P.others.length) entry('#others', P.parts.length ? 'Other changes' : 'Changes', P.others.length === 1 ? '1 file' : P.others.length + ' files');
+  if (P.tests.length) entry('#tests', 'Tests', P.tests.length === 1 ? '1 file' : P.tests.length + ' files');
+  if (P.parts.length) {
+    box.append(el('p', 'quiet', 'Its parts, the definitions that change together, where one calls another in a new way:'));
+    box.append(toc);
+  } else if (toc.children.length) box.append(toc);
+}
+
+// What the cases the change adds to the tests compute at each side: for each test file, a strip of
+// cells, one for each value, coloured by how it went; then each case, its label and line, and for each
+// value the code that computes it, what the case expects of it, and what the base and the head gave,
+// green where that is what is expected, red where not. Cases whose values were already as expected
+// folded.
+{
+  const box = document.getElementById('outcomes');
+  const files = report.outcomes || [];
+  const flat = t => t.replace(/\s+/g, ' ').trim();
+  const value = (v, expected) => {
+    if (v.kind === 'none') { const e = el('span', 'oval none', 'did not run'); return e; }
+    const text = v.kind === 'raises' ? 'raises: ' + v.text : v.text;
+    const cls = expected === '' ? 'plain' : v.meets ? 'ok' : 'bad';
+    const e = el('span', 'oval ' + cls + (v.kind === 'raises' ? ' raised' : ''), text);
+    e.title = text;
+    return e;
+  };
+  if (files.length) {
+    box.append(el('h2', 'section-title', 'What the tests it adds compute, before and after'));
+    box.append(el('p', 'section-sub', 'Each value a case the change adds computes, run with the head\'s tests over the base\'s build and over the head\'s, beside what the case expects: green where it is what is expected, red where not.'));
+    for (const f of files) {
+      const card = el('div', 'ofile');
+      const h = el('h3');
+      h.append(el('code', null, f.file));
+      const rows = f.cases.flatMap(c => c.rows);
+      const count = {};
+      rows.forEach(r => { const k = outcomeKey(r); count[k] = (count[k] || 0) + 1; });
+      for (const k of ['fixed', 'new', 'fails', 'changed-value', 'unrun'])
+        if (count[k]) h.append(el('span', 'delta ' + k, count[k] + ' ' + outcomeWords[k]));
+      for (const k of ['holds', 'same'])
+        if (count[k]) h.append(el('span', 'count', count[k] + ' ' + outcomeWords[k]));
+      card.append(h);
+      // Why a side did not reach some cases, where it did not.
+      const short = [['base', 'before', f.base], ['head', 'after', f.head]]
+        .filter(([, k]) => rows.some(r => r[k].kind === 'none'))
+        .map(([side, , note]) => [side, note || 'it ended before them, without an error']);
+      if (short.length === 2 && short[0][1] === short[1][1]) card.append(el('p', 'note', 'Neither run reached some of its cases: ' + short[0][1]));
+      else short.forEach(([side, note]) => card.append(el('p', 'note', 'The ' + side + '\'s run did not reach some of its cases: ' + note)));
+      const strip = el('div', 'cells');
+      for (const r of rows) {
+        const sq = el('span', 'sq ' + outcomeKey(r));
+        sq.title = flat(r.code) + ' — ' + outcomeWords[outcomeKey(r)];
+        strip.append(sq);
+      }
+      card.append(strip);
+      // One grid for the file, so that its columns line up from case to case: a case's label across it,
+      // then its values.
+      const grid = el('div', 'orows');
+      const expects = f.cases.some(c => c.rows.some(r => r.expected !== ''));
+      grid.append(el('span'), el('span', 'head', 'computes'), el('span', 'head', expects ? 'expected' : ''), el('span', 'head', 'base'), el('span', 'head', 'head'));
+      const drawCase = (c, hidden) => {
+        const items = [];
+        const l = el('div', 'olabel');
+        l.append(document.createTextNode(c.label || 'a case'), el('code', null, f.file + ':' + c.line));
+        items.push(l);
+        for (const r of c.rows) {
+          const k = outcomeKey(r);
+          const sq = el('span', 'sq ' + k);
+          sq.title = outcomeWords[k];
+          const code = el('span', 'code', flat(r.code));
+          code.title = r.code;
+          const exp = r.expected === '' ? el('span') : el('span', 'oval expected', r.expected);
+          if (r.expected !== '') exp.title = r.expected;
+          const before = value(r.before, r.expected), after = value(r.after, r.expected);
+          if (r.expected === '' && k === 'changed-value') { before.className += ' other'; after.className += ' other'; }
+          items.push(sq, code, exp, before, after);
+        }
+        items.forEach(i => { i.hidden = hidden; grid.append(i); });
+        return items;
+      };
+      const settled = c => c.rows.every(r => ['holds', 'same'].includes(outcomeKey(r)));
+      f.cases.filter(c => !settled(c)).forEach(c => drawCase(c, false));
+      const quiet = f.cases.filter(settled);
+      const folded = quiet.flatMap(c => drawCase(c, true));
+      card.append(grid);
+      if (quiet.length) {
+        const word = n => n === 1 ? 'case' : 'cases';
+        const shown = f.cases.length > quiet.length;
+        const t = el('span', 'unfold', '▸ ' + (shown ? 'the ' + quiet.length + ' ' + word(quiet.length) + ' that gave the same at both' : 'its ' + quiet.length + ' ' + word(quiet.length) + ', which gave the same at both'));
+        t.addEventListener('click', () => {
+          const hide = !folded[0].hidden;
+          folded.forEach(i => { i.hidden = hide; });
+          t.textContent = (hide ? '▸' : '▴') + t.textContent.slice(1);
+        });
+        card.append(t);
+      }
+      box.append(card);
+    }
+  }
+}
+
+// What the lowerer now makes otherwise from the same KLambda: for each group of functions whose code
+// changed alike, what changed in counts, and one of them drawn, its instructions before and after in
+// two lanes, matched by what they do, registers left out, as the lowerer renumbers them; what stayed
+// cut to a line, and where in the function the changes fall shown above it.
+{
+  const box = document.getElementById('lowerer');
+  const low = report.lowered;
+  // A stage 0 line as lists: atoms as text, a string as { str }.
+  const sexp = text => {
+    let i = 0;
+    const form = () => {
+      while (text[i] === ' ') i++;
+      if (text[i] === '(') {
+        i++;
+        const xs = [];
+        for (;;) {
+          while (text[i] === ' ') i++;
+          if (text[i] === ')' || i >= text.length) { i++; return xs; }
+          xs.push(form());
+        }
+      }
+      if (text[i] === '"') {
+        let j = ++i, s = '';
+        while (i < text.length && text[i] !== '"') { if (text[i] === '\\') { s += text.slice(j, i); j = ++i; } i++; }
+        s += text.slice(j, i); i++;
+        return { str: s };
+      }
+      const j = i;
+      while (i < text.length && !' ()'.includes(text[i])) i++;
+      return text.slice(j, i);
+    };
+    return form();
+  };
+  const isReg = x => typeof x === 'string' && /^-?\d+$/.test(x);
+  const shown = (x, n = 22) => {
+    const t = Array.isArray(x) ? (x.length ? '(' + x.map(y => shown(y, 1e9)).join(' ') + ')' : '()')
+            : typeof x === 'object' ? JSON.stringify(x.str) : String(x);
+    return t.length > n ? t.slice(0, n - 1) + '…' : t;
+  };
+  // A code object: (code Name Arity Slots Consts Instrs Codes ...).
+  const codeOf = c => ({ name: c[1], slots: +c[3] || 0, consts: c[4] || [], instrs: c[5] || [], codes: (c[6] || []).filter(Array.isArray) });
+  // An instruction as it is matched, and as it is drawn: a constant as its value, a register not at all.
+  const operand = (k, x) => Array.isArray(x) && x[0] === 'const' ? shown(k.consts[+x[1]]) : isReg(x) ? null : shown(x);
+  const read = (k, ins) => {
+    const op = ins[0], args = ins.slice(1);
+    const vals = args.map(x => operand(k, x)).filter(x => x !== null);
+    const short = n => String(n).replace(/^shen-jit\./, '');
+    let name = op, rest = vals, kind = 'data';
+    if (op === 'prim') { name = short(args[1]); rest = args.slice(2).map(x => operand(k, x)).filter(x => x !== null); kind = 'prim'; }
+    else if (op === 'call' || op === 'call-sealed') { name = 'call ' + args[2]; rest = []; kind = 'call'; }
+    else if (op === 'tail-call' || op === 'tail-call-sealed') { name = 'tail call ' + args[1]; rest = []; kind = 'call'; }
+    else if (op === 'call-value' || op === 'tail-call-value') { name = op.replace(/-/g, ' '); rest = []; kind = 'call'; }
+    else if (op === 'const') { rest = [shown(k.consts[+args[1]])]; }
+    else if (op === 'capture') { rest = [args[1]]; }
+    else if (op === 'closure') { rest = [(args.length - 2) + ' captured']; }
+    else if (op === 'inline') { name = 'inline ' + args[0]; rest = []; kind = 'ctl'; }
+    else if (['label', 'jump', 'jump-if-false', 'return', 'push-handler', 'pop-handler', 'exception', 'entry', 'jump-unless-entry'].includes(op)) {
+      kind = 'ctl'; rest = op === 'return' ? vals : [];
+    }
+    const key = op === 'capture' || op === 'closure' ? op : [op, name, ...rest].join(' ');
+    return { key, name, rest, kind, raw: shown(ins, 1e9) };
+  };
+  const insEl = x => {
+    const e = el('span', 'ins ' + x.kind, x.name);
+    if (x.rest.length) e.append(el('span', 'arg', x.rest.join(' ')));
+    e.title = x.raw;
+    return e;
+  };
+  // The code objects of a function, the nested ones in order, each with where it lies.
+  const codes = (c, where, acc) => {
+    const k = codeOf(c);
+    acc.push({ where, k, ins: k.instrs.filter(Array.isArray).map(i => read(k, i)) });
+    k.codes.forEach((s, n) => codes(s, where.concat([codeOf(s).name + (k.codes.length > 1 ? ' ' + (n + 1) : '')]), acc));
+    return acc;
+  };
+  const lanes = (a, b) => {
+    const ops = align(a.map(x => x.key), b.map(x => x.key));
+    const wrap = el('div');
+    const map = el('div', 'minimap');
+    for (const o of ops) map.append(el('span', o.t));
+    const grid = el('div', 'lanes');
+    grid.append(el('div', 'lane-title', 'before'), el('div', 'lane-title', 'after'));
+    for (let i = 0; i < ops.length;) {
+      let j = i;
+      if (ops[i].t === 'same') {
+        while (j < ops.length && ops[j].t === 'same') j++;
+        const run = ops.slice(i, j).map(o => b[o.j]);
+        if (run.length <= 2) for (const o of ops.slice(i, j)) {
+          const l = el('div', 'cell'), r = el('div', 'cell');
+          l.append(insEl(a[o.i])); r.append(insEl(b[o.j]));
+          grid.append(l, r);
+        } else {
+          const line = el('div', 'same');
+          const names = run.slice(0, 5).map(x => x.name).join(', ') + (run.length > 5 ? ', …' : '');
+          line.append(el('span', null, run.length + ' the same'), el('span', 'peek', names));
+          const all = el('div', 'shown');
+          all.hidden = true;
+          run.forEach(x => all.append(insEl(x)));
+          line.addEventListener('click', () => { all.hidden = !all.hidden; });
+          grid.append(line, all);
+        }
+      } else {
+        while (j < ops.length && ops[j].t !== 'same') j++;
+        const dels = ops.slice(i, j).filter(o => o.t === 'del'), adds = ops.slice(i, j).filter(o => o.t === 'add');
+        const l = el('div', 'cell ' + (dels.length ? 'del' : 'empty')), r = el('div', 'cell ' + (adds.length ? 'add' : 'empty'));
+        dels.forEach(o => l.append(insEl(a[o.i])));
+        adds.forEach(o => r.append(insEl(b[o.j])));
+        grid.append(l, r);
+      }
+      i = j;
+    }
+    if (ops.length > 12) wrap.append(map);
+    wrap.append(grid);
+    return wrap;
+  };
+  const count = (n, one, many) => n === 1 ? '1 ' + one : n + ' ' + many;
+  const drawSpecimen = (holder, s) => {
+    holder.textContent = '';
+    if (s.form) {
+      const kl = el('div', 'kl', s.form), t = el('span', 'unfold', '▸ its KLambda, the same at both sides');
+      kl.hidden = true;
+      t.addEventListener('click', () => { kl.hidden = !kl.hidden; t.textContent = (kl.hidden ? '▸' : '▴') + ' its KLambda, the same at both sides'; });
+      holder.append(t, kl);
+    }
+    const A = codes(sexp(s.before)[2], [], []), B = codes(sexp(s.after)[2], [], []);
+    const same = [];
+    for (let n = 0; n < Math.max(A.length, B.length); n++) {
+      const a = A[n] || { where: B[n].where, k: { slots: 0 }, ins: [] }, b = B[n] || { where: a.where, k: { slots: 0 }, ins: [] };
+      const differ = a.ins.map(x => x.key).join('\n') !== b.ins.map(x => x.key).join('\n') || a.k.slots !== b.k.slots;
+      if (!differ) { same.push(a.where.length ? a.where.join(' › ') : 'its own instructions'); continue; }
+      const head = el('div', 'codehead');
+      head.append(el('b', null, [s.name, ...a.where].join(' › ')));
+      const c = el('span', 'count');
+      c.append(document.createTextNode('instructions '), el('i', null, a.ins.length + ' → ' + b.ins.length),
+               document.createTextNode(' · frame slots '), el('i', null, a.k.slots + ' → ' + b.k.slots));
+      head.append(c);
+      if (!A[n]) head.append(el('span', 'badge added', 'new'));
+      if (!B[n]) head.append(el('span', 'badge removed', 'gone'));
+      holder.append(head, lanes(a.ins, b.ins));
+    }
+    if (same.length)
+      holder.append(el('p', 'inside', 'The same: ' + (same.length <= 3 ? listing(same) : (same[0] === 'its own instructions' ? 'its own instructions and ' + (same.length - 1) : same.length) + ' nested code objects') + '.'));
+  };
+  if (low && !low.failed && (low.groups || []).length) {
+    box.append(el('h2', 'section-title', 'What the lowerer now makes otherwise'));
+    box.append(el('p', 'section-sub', 'The same KLambda, other code: each kind of change, with one of its functions drawn, its instructions before and after side by side, matched by what they do, registers left out. A line stands for instructions that stayed; click it to show them.'));
+    const keys = el('div', 'keys');
+    for (const [kind, text] of [['prim', 'primitive'], ['call', 'call'], ['ctl', 'control'], ['data', 'move, constant, closure']])
+      keys.append(el('span', 'ins ' + kind, text));
+    box.append(keys);
+    low.groups.forEach(g => {
+      const card = el('div', 'lgroup');
+      const h = el('h3');
+      h.append(el('span', null, count(g.count, 'function', 'functions')));
+      if (g.deltas) for (const [op, d] of g.deltas)
+        h.append(el('span', 'delta ' + (d > 0 ? 'more' : 'fewer'), (d > 0 ? '+' : '−') + Math.abs(d) + ' ' + (op === 'slots' ? 'frame slots' : String(op).replace(/^shen-jit\./, ''))));
+      else h.append(el('span', 'delta even', g.what));
+      card.append(h);
+      const specs = g.specimens || [];
+      const holder = el('div');
+      const bar = el('div', 'specs');
+      if (specs.length) {
+        const buttons = specs.map(s => {
+          const b = el('button', null, s.name);
+          b.title = s.corpus;
+          b.addEventListener('click', () => { buttons.forEach(x => x.classList.toggle('on', x === b)); drawSpecimen(holder, s); });
+          bar.append(b);
+          return b;
+        });
+        buttons[0].classList.add('on');
+        drawSpecimen(holder, specs[0]);
+      }
+      const rest = g.names.filter(n => !specs.some(s => s.name === n));
+      if (rest.length) bar.append(el('span', 'others', (specs.length ? 'also ' : '') + brief(rest, 6)));
+      card.append(bar, holder);
+      box.append(card);
+    });
+  }
+}
+
+// What the change adds to the system's parts and surfaces, and takes from them: each inventory it
+// touches (the primitives, the instructions, the object types, the VM's fields, a file's exports) as a
+// strip of cells in order, one for each entry, coloured by what happened to it, then the entries it
+// adds, removes or changes by name with their arity, operand count, layout or type; every name folded.
+{
+  const box = document.getElementById('inventories');
+  const grids = report.inventories || [];
+  const titles = { primitives: 'Primitives', instructions: 'Instructions', types: 'Object types', vm: 'The VM\'s fields', exports: 'Exports' };
+  const details = { primitives: 'arity', instructions: 'operands', types: 'layout', vm: 'type', exports: 'type' };
+  // A type as written: [A --> [B --> C]] as A --> B --> C.
+  const arrows = t => {
+    const s = t.trim();
+    if (!(s.startsWith('[') && s.endsWith(']'))) return s;
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '[') depth++;
+      else if (s[i] === ']' && --depth === 0 && i < s.length - 1) return s;
+    }
+    const inner = s.slice(1, -1), parts = [];
+    let from = 0;
+    depth = 0;
+    for (let i = 0; i < inner.length; i++) {
+      if (inner[i] === '[') depth++;
+      else if (inner[i] === ']') depth--;
+      else if (depth === 0 && inner.startsWith('-->', i)) { parts.push(inner.slice(from, i).trim()); from = i + 3; }
+    }
+    if (!parts.length) return s;
+    parts.push(arrows(inner.slice(from)));
+    return parts.join(' --> ').replace(/^ --> /, '--> ');
+  };
+  const shownDetail = (g, d) => g.kind === 'exports' ? arrows(d || '') : (d || '');
+  if (grids.length) {
+    box.append(el('h2', 'section-title', 'What it adds to the system\'s parts, and takes from them'));
+    box.append(el('p', 'section-sub', 'Each inventory the change touches, a cell for each entry in order: grey as before, green new, red gone, amber changed. Point at a cell for its name.'));
+    for (const g of grids) {
+      const card = el('div', 'igrid');
+      const h = el('h3');
+      h.append(el('span', null, titles[g.kind] || g.kind), el('code', 'where', g.file));
+      const count = { added: 0, removed: 0, changed: 0 };
+      g.cells.forEach(c => { if (c.status in count) count[c.status]++; });
+      h.append(el('span', 'count', g.before + ' → ' + g.after));
+      for (const [s, word] of [['added', 'new'], ['removed', 'gone'], ['changed', 'changed']])
+        if (count[s]) h.append(el('span', 'delta ' + s, count[s] + ' ' + word));
+      card.append(h);
+      const strip = el('div', 'cells');
+      for (const c of g.cells) {
+        const sq = el('span', 'sq ' + c.status);
+        const d = c.status === 'same' ? shownDetail(g, c.detail) : c.status === 'changed' ? shownDetail(g, c.before) + ' → ' + shownDetail(g, c.after)
+                : shownDetail(g, c.before || c.after);
+        sq.title = c.name + (d ? ' — ' + d : '');
+        strip.append(sq);
+      }
+      if (g.cells.some(c => c.status === 'same')) card.append(strip);
+      const list = el('div', 'entries');
+      for (const c of g.cells) {
+        if (c.status === 'same') continue;
+        const e = el('span', 'entry ' + c.status);
+        e.append(el('b', null, c.name));
+        if (c.status === 'changed') e.append(el('span', 'was', shownDetail(g, c.before) || 'none'), el('span', 'arrow', '→'), el('span', 'now', shownDetail(g, c.after) || 'none'));
+        else { const d = shownDetail(g, c.before || c.after); if (d) e.append(el('span', 'now', d)); }
+        list.append(e);
+      }
+      card.append(list);
+      const same = g.cells.filter(c => c.status === 'same');
+      if (same.length) {
+        const t = el('span', 'unfold', '▸ the ' + same.length + ' unchanged');
+        const all = el('div', 'entries quiet');
+        all.hidden = true;
+        same.forEach(c => { const e = el('span', 'entry'); e.append(el('b', null, c.name)); const d = shownDetail(g, c.detail); if (d) e.append(el('span', 'now', d)); all.append(e); });
+        t.addEventListener('click', () => { all.hidden = !all.hidden; t.textContent = (all.hidden ? '▸' : '▴') + ' the ' + same.length + ' unchanged'; });
+        card.append(t, all);
+      }
+      box.append(card);
+    }
+  }
+}
+
+// The parts, then the other changes by file, then the tests'. Each says what it does: the commit
+// message's paragraphs that name its definitions, what changes in what they do, the reshaping apart,
+// what their comments now say and what calls them; its code folded below.
+{
+  const box = document.getElementById('parts');
+  const meaning = (sec, g) => {
+    if ((g.said || []).length) {
+      const q = el('div', 'said');
+      g.said.forEach(t => q.append(el('p', null, t)));
+      sec.append(q);
+    }
+    const facts = g.facts || [], reshaped = g.reshaped || [];
+    if (facts.length) sec.append(sentencesEl(facts));
+    if (reshaped.length) {
+      sec.append(el('div', 'label', facts.length ? 'Reshaping' : 'Only reshaping'));
+      const r = sentencesEl(reshaped);
+      r.classList.add('reshaped');
+      sec.append(r);
+    }
+    if ((g.comments || []).length) {
+      sec.append(el('div', 'label', 'What its comments now say'));
+      const c = el('div', 'comments');
+      for (const x of g.comments) {
+        const p = el('p'), n = el('code', 'name', x.name);
+        n.addEventListener('click', () => goTo(x.name));
+        p.append(n);
+        if (x.status === 'added') p.append(el('span', 'new', ' new'));
+        // A long one up to the end of a sentence near its start, the rest folded.
+        const cut = x.text.length > 360 ? x.text.lastIndexOf('. ', 300) + 1 : 0;
+        if (cut > 0) {
+          const rest = el('span', null, x.text.slice(cut));
+          rest.hidden = true;
+          const more = el('span', 'unfold', ' ▸ more');
+          more.addEventListener('click', () => { rest.hidden = false; more.remove(); });
+          p.append(document.createTextNode(' ' + x.text.slice(0, cut)), rest, more);
+        } else p.append(document.createTextNode(' ' + x.text));
+        c.append(p);
+      }
+      sec.append(c);
+    }
+    if (g.outside) sec.append(say(g.outside, 'callers'));
+  };
+  const codeBox = (sec, blocks, n) => {
+    const d = el('details', 'codebox');
+    d.append(el('summary', 'codes', 'the code' + (n > 1 ? ', ' + n + ' definitions' : '')), ...blocks);
+    sec.append(d);
+  };
+  P.parts.forEach((part, k) => {
+    const sec = el('section', 'part');
+    sec.id = 'part-' + (k + 1);
+    const h = el('h2');
+    h.append(el('span', 'num', String(k + 1)), part['new-code'] ? el('span', null, part.title) : el('code', null, part.title),
+             el('span', 'counts', part.counts));
+    sec.append(h);
+    meaning(sec, part);
+    const blocks = [];
+    if (part['new-code']) {
+      // New code alone: each file's new definitions as one block, in their order.
+      const files = [...new Set(part.members.map(m => m.file))];
+      for (const f of files) {
+        const ms = part.members.filter(m => m.file === f).sort((a, b) => a.line - b.line);
+        const whole = { name: f, status: 'added', file: ms.length + (ms.length === 1 ? ' definition or form' : ' definitions and forms'), line: 0, old: '', new: ms.map(m => m.new).join('\n\n') };
+        const block = memberBlock(whole, [], false);
+        blocks.push(block);
+        for (const m of ms) if (!nameEls.has(m.name)) nameEls.set(m.name, block);
+      }
+    } else blocks.push(...memberBlocks(part.members, false));
+    codeBox(sec, blocks, part.members.length);
+    box.append(sec);
+  });
+  const byFile = (id, title, sub, groups) => {
+    if (!groups.length) return;
+    const head = el('h2', 'section-title', title);
+    head.id = id;
+    box.append(head);
+    if (sub) box.append(el('p', 'section-sub', sub));
+    for (const g of groups) {
+      const sec = el('section', 'part');
+      sec.append(el('h2', null, g.file));
+      meaning(sec, g);
+      codeBox(sec, memberBlocks(g.members, true), g.members.length);
+      box.append(sec);
+    }
+  };
+  byFile('others', P.parts.length ? 'Other changes' : 'Changes', P.parts.length ? 'Definitions that change on their own.' : '', P.others);
+  byFile('tests', 'Tests', '', P.tests);
+  if (P.moved.length) {
+    box.append(el('h2', 'section-title', 'Moved without change'));
+    for (const m of P.moved) box.append(say('`' + m.name + '`, from ' + m.from + ' to ' + m.to + '.'));
+  }
+}
+
+// Links between areas.
+const links = document.getElementById('links');
+const newLinks = report.links ? report.links.new : [], goneLinks = report.links ? report.links.gone : [];
+if (newLinks.length || goneLinks.length) {
+  const box = el('div', 'links');
+  box.append(el('h3', null, 'Links between areas'));
+  for (const [list, cls, word] of [[newLinks, 'new', 'new'], [goneLinks, 'gone', 'gone']])
+    for (const l of list) {
+      const d = el('div', cls);
+      d.append(el('b', null, word + ': '), el('span', 'mono', l.from + ' → ' + l.to + (l.through ? ' through ' + l.through : '')),
+               el('span', 'why', ' — ' + l.reason));
+      box.append(d);
+    }
+  links.append(box);
+}
+
+// The graph: nodes in three columns, edges between them.
+const middle = [], byName = new Map(), left = new Map(), right = new Map(), edges = [];
+const defs = [];
+for (const area of report.areas || [])
+  for (const file of area.files)
+    if (file.defs) for (const d of file.defs) defs.push({ area: area.name, file: file.path, d });
+    else defs.push({ area: area.name, file: file.path, whole: file });
+// A declare beside a define of the same name adds nothing to the picture.
+const defined = new Set(defs.filter(x => x.d && x.d.kind === 'define').map(x => x.d.name));
+for (const x of defs) {
+  if (x.d && x.d.kind === 'declare' && defined.has(x.d.name)) continue;
+  const id = x.d ? (x.d.kind ? 'm:' + x.d.name : 'm:' + x.file + '#' + x.d.key) : 'm:' + x.file;
+  const n = { id, col: 'middle', area: x.area, x };
+  middle.push(n);
+  if (x.d && x.d.kind) byName.set(x.d.name, n);
+}
+const shenNote = d => (d.shen && d.shen.length ? 'called by ' + brief(d.shen.map(c => c.name), 4) : 'which nothing here calls');
+const fromShen = d => 'from Shen through ' + brief(d.bindings.map(b => b.name), 4) + ', ' + shenNote(d);
+// Callers by area, the most first and tests last.
+const byGroup = callers => {
+  const groups = {};
+  for (const c of callers) groups[c.group] = (groups[c.group] || 0) + 1;
+  const list = Object.entries(groups).sort((a, b) => (a[0] === 'tests') - (b[0] === 'tests') || b[1] - a[1]);
+  return brief(list.map(([g, k]) => g + ' (' + k + ')'), 5);
+};
+const leftNode = (o, extra) => {
+  const id = 'l:' + o.name;
+  if (!left.has(id)) left.set(id, { id, col: 'left', area: o.area, label: o.local, title: o.name });
+  if (extra) Object.assign(left.get(id), extra);
+  return id;
+};
+const rightNode = (id, area, label, title, extra) => {
+  if (!right.has(id)) right.set(id, Object.assign({ id, col: 'right', area, label, title }, extra));
+  return id;
+};
+for (const n of middle) {
+  const d = n.x.d;
+  if (!d) continue;
+  const callers = d.callers || [];
+  // A caller a changed type leaves alone, which the map cannot check against it, is marked, as one that
+  // gives a changed arity another number of arguments is.
+  const alone = d.signature ? callers.filter(c => !changing.has(c.name)) : [];
+  if (callers.length > 8) {
+    const id = 'l:*' + n.id;
+    left.set(id, { id, col: 'left', area: 'many callers', label: callers.length + ' callers of ' + d.local,
+                   note: byGroup(callers), title: callers.map(c => c.name).join('\n') });
+    edges.push({ from: id, to: n.id, cls: 'same' });
+  } else
+    for (const c of callers)
+      edges.push(alone.includes(c)
+        ? { from: leftNode(c, { warn: 'calls ' + d.local + ', whose type changed' }), to: n.id, cls: 'dangling' }
+        : { from: byName.has(c.name) ? byName.get(c.name).id : leftNode(c), to: n.id, cls: 'same' });
+  for (const c of d.still || []) edges.push({ from: leftNode(c, { warn: 'still calls a removed definition' }), to: n.id, cls: 'dangling' });
+  // Shen code that calls a primitive whose C this changes, or names it as data, as the lowerer does;
+  // where the primitive is removed and gone, each of those is left dangling. A few such definitions
+  // show one by one, with every primitive each calls or names; more, for one primitive, as one node
+  // with their count and areas; more, for several, as one node naming the primitives, most used first.
+  const prims = d.primitives || [];
+  for (const [key, calls, area] of [['callers', true, 'Shen code calling primitives'], ['named', false, 'Shen code naming primitives']]) {
+    const these = prims.filter(p => (p[key] || []).length);
+    if (!these.length) continue;
+    const count = p => calls ? p.count : p['named-count'];
+    const text = p => (calls ? p['callers-text'] : p['named-text']).replace(/^\d+ definitions(, all in | in \d+ areas: )/, '');
+    const who = new Map();
+    for (const p of these)
+      for (const c of p[key]) {
+        if (!who.has(c.name)) who.set(c.name, { c, prims: [] });
+        who.get(c.name).prims.push(p);
+      }
+    const cls = these.some(p => p.used) ? 'dangling' : 'same';
+    if (who.size <= 8)
+      for (const { c, prims: ps } of who.values()) {
+        const names = (ps.length > 1 ? 'primitives ' : 'primitive ') + brief(ps.map(p => p.name), 3);
+        const note = (calls ? 'calls ' + names : 'names ' + names + ' as data') + (ps.some(p => p.used) ? ', which is gone' : '');
+        edges.push({ from: leftNode(c, ps.some(p => p.used) ? { warn: note } : { note }), to: n.id,
+                     cls: ps.some(p => p.used) ? 'dangling' : 'same' });
+      }
+    else if (these.length === 1) {
+      const p = these[0], id = 'l:*prim:' + key + ':' + p.name;
+      left.set(id, { id, col: 'left', area, label: count(p) + (calls ? ' callers of ' : ' namers of ') + p.name,
+                     note: text(p), title: p[key].map(c => c.name).join('\n') });
+      edges.push({ from: id, to: n.id, cls });
+    } else {
+      const id = 'l:*prim:' + key + ':' + n.id, most = these.slice().sort((a, b) => count(b) - count(a));
+      left.set(id, { id, col: 'left', area, label: (calls ? 'Shen calling ' : 'Shen naming ') + these.length + ' of its primitives',
+                     note: brief(most.map(p => p.name + ' (' + count(p) + ')'), 4),
+                     title: most.map(p => p.name + ': ' + count(p) + (calls ? ' callers' : ' namers')).join('\n') });
+      edges.push({ from: id, to: n.id, cls });
+    }
+  }
+  // Shen bindings that reach a C function, naming it or a function of its file that calls it.
+  const direct = new Set(callers.map(c => c.name));
+  const bindings = (d.bindings || []).filter(b => !direct.has(b.name));
+  if (bindings.length > 8) {
+    const id = 'l:*bind:' + n.id;
+    left.set(id, { id, col: 'left', area: 'Shen bindings to C', label: bindings.length + ' bindings reaching ' + d.local,
+                   note: shenNote(d), title: bindings.map(b => b.name).join('\n') });
+    edges.push({ from: id, to: n.id, cls: 'same' });
+  } else
+    for (const b of bindings) edges.push({ from: leftNode(b, { note: 'reaches it from Shen' }), to: n.id, cls: 'same' });
+  for (const m of d.mismatched || [])
+    for (const c of m.callers)
+      edges.push({ from: byName.has(c.name) ? byName.get(c.name).id
+                                            : leftNode(c, { warn: 'calls ' + d.local + ' with ' + m.count + ' arguments, not ' + d.arity.after }),
+                   to: n.id, cls: 'dangling' });
+  for (const [list, cls] of [[d.calls || [], 'new'], [d.uncalls || [], 'gone']])
+    for (const c of list) {
+      const to = byName.has(c.name) ? byName.get(c.name).id : rightNode('r:' + c.name, c.area || '', c.local, c.name);
+      edges.push({ from: n.id, to, cls });
+    }
+  const dataNode = (f, partners, side) => rightNode('d:' + f, 'properties, globals and fields', f.replace(/^(property|global|field) /, ''),
+    f + (partners && partners.length ? '\n' + side + ' ' + partners.map(p => p.name).join(', ') : ''),
+    { data: true, kind: f.slice(0, f.indexOf(' ')),
+      note: partners && partners.length ? side + ' ' + brief(partners.map(p => p.name), 3) : '' });
+  for (const w of d.writes || []) edges.push({ from: n.id, to: dataNode(w.fact, w.partners, 'read by'), cls: 'data new', write: true });
+  for (const f of d.unwrites || []) edges.push({ from: n.id, to: dataNode(f), cls: 'data gone', write: true });
+  for (const r of d.reads || []) edges.push({ from: n.id, to: dataNode(r.fact, r.partners, 'written by'), cls: 'data new' });
+  for (const f of d.unreads || []) edges.push({ from: n.id, to: dataNode(f), cls: 'data gone' });
+}
+
+// A definition the change leaves alone whose effects change through it, shown as a caller, says so.
+for (const g of report.effects || [])
+  for (const name of g.names || [])
+    if (left.has('l:' + name))
+      left.get('l:' + name).effect = (g.change === 'now' ? 'now may ' : 'no longer may ') + g.effect + ', through ' + g.cause;
+
+// A file added whole shows as one node: its new links to other areas are its edges, each from the file
+// whose definition makes it.
+for (const l of newLinks) {
+  const whole = n => n.x.whole && n.x.whole.status === 'new';
+  const file = middle.find(n => whole(n) && n.x.whole.path === l.file) || middle.find(n => whole(n) && n.area === l.from);
+  if (!file) continue;
+  const to = rightNode('a:' + l.to + (l.through || ''), 'areas it reaches', l.to, l.reason,
+                       { kind: l.through ? 'through ' + l.through : 'area', note: l.reason });
+  edges.push({ from: file.id, to, cls: l.through ? 'data new' : 'new', write: false });
+}
+
+// One edge between two nodes: a call the change adds or removes says more than an existing caller,
+// which both ends' entries report when both definitions changed.
+{
+  const rank = e => e.cls === 'dangling' ? 3 : e.cls === 'same' ? 1 : 2;
+  const best = new Map();
+  for (const e of edges) {
+    const k = e.from + '\u0000' + e.to + '\u0000' + (e.cls.startsWith('data') ? 'data' : 'call');
+    if (!best.has(k) || rank(e) > rank(best.get(k))) best.set(k, e);
+  }
+  edges.splice(0, edges.length, ...best.values());
+}
+
+// Order the side columns by where their edges land in the middle, grouped by area.
+const midIndex = new Map(middle.map((n, i) => [n.id, i]));
+const centre = id => {
+  const ix = edges.filter(e => e.from === id || e.to === id).map(e => midIndex.get(e.from === id ? e.to : e.from)).filter(i => i !== undefined);
+  return ix.length ? ix.reduce((a, b) => a + b, 0) / ix.length : 1e9;
+};
+const grouped = nodes => {
+  const groups = new Map();
+  for (const n of nodes) { if (!groups.has(n.area)) groups.set(n.area, []); groups.get(n.area).push(n); }
+  const list = [...groups.entries()].map(([area, ns]) => {
+    ns.sort((a, b) => centre(a.id) - centre(b.id));
+    return { area, ns, c: ns.reduce((s, n) => s + Math.min(centre(n.id), 1e6), 0) / ns.length };
+  });
+  return list.sort((a, b) => a.c - b.c);
+};
+
+const nodeEls = new Map();
+const draw = (colId, groups, render) => {
+  const col = document.getElementById(colId);
+  if (!groups.length) col.append(el('div', 'empty', colId === 'left' ? 'no callers' : 'nothing'));
+  for (const g of groups) {
+    const box = el('div', 'group');
+    if (g.area) box.append(el('div', 'area', g.area));
+    for (const n of g.ns) { const e = render(n); e.dataset.id = n.id; nodeEls.set(n.id, e); box.append(e); }
+    col.append(box);
+  }
+};
+const middleGroups = [];
+for (const n of middle) {
+  const last = middleGroups[middleGroups.length - 1];
+  if (last && last.area === n.area) last.ns.push(n); else middleGroups.push({ area: n.area, ns: [n] });
+}
+draw('middle', middleGroups, n => {
+  if (n.x.whole) {
+    const f = n.x.whole, e = el('div', 'node ' + (f.status === 'new' ? 'added' : f.status === 'removed' ? 'removed' : ''));
+    e.append(el('div', 'name', f.path), el('div', 'note', (f.status ? f.status + ' file: ' : '') + (f.counts || f.status)));
+    if (f.entry && f.entry.length) e.append(el('div', 'note', 'entry points: ' + brief(f.entry, 10)));
+    for (const s of f.still || []) e.append(el('div', 'warn', 'still called: ' + s.name));
+    e.title = f.path;
+    return e;
+  }
+  const d = n.x.d, e = el('div', 'node ' + d.status);
+  const name = el('div', 'name');
+  if (d.kind) name.append(el('span', 'kind', d.kind));
+  name.append(document.createTextNode(d.kind ? d.local : d.key));
+  name.append(el('span', 'badge', d.status));
+  e.append(name);
+  if (d.gained && d.gained.length) e.append(el('div', 'note', 'gained ' + brief(d.gained)));
+  if (d.lost && d.lost.length) e.append(el('div', 'note', 'lost ' + brief(d.lost)));
+  if (d.arity) e.append(el('div', d.mismatched && d.mismatched.length ? 'warn' : 'note', 'arity ' + d.arity.before + ' → ' + d.arity.after));
+  for (const m of d.mismatched || []) e.append(el('div', 'warn', 'called with ' + m.count + ' arguments by ' + brief(m.callers.map(c => c.local), 4)));
+  if (d.signature) {
+    const alone = (d.callers || []).filter(c => !changing.has(c.name));
+    e.append(el('div', alone.length ? 'warn' : 'note', 'type was ' + braced(d.signature.before) + ', now ' + braced(d.signature.after)));
+    if (alone.length) e.append(el('div', 'warn', 'called by ' + brief(alone.map(c => c.local), 3) + ', which this change leaves alone'));
+  }
+  if (d.still && d.still.length) e.append(el('div', 'warn', 'still called by ' + brief(d.still.map(s => s.local))));
+  if (d.clauses) {
+    e.append(el('div', 'note', d.clauses.summary));
+    const toggle = el('div', 'toggle', '▸ show ' + d.clauses.what + ' before and after');
+    const code = el('div', 'code');
+    code.hidden = true;
+    for (const line of codeLines(d.clauses.ops)) code.append(line);
+    toggle.addEventListener('click', ev => {
+      ev.stopPropagation();
+      code.hidden = !code.hidden;
+      toggle.textContent = (code.hidden ? '▸ show ' : '▾ hide ') + d.clauses.what + ' before and after';
+    });
+    e.append(toggle, code);
+  }
+  const shownPrims = (d.primitives || []).slice().sort((a, b) => b.used - a.used || b.count - a.count);
+  for (const p of shownPrims.slice(0, 6))
+    e.append(el('div', p.change === 'removed' ? 'warn' : 'note', 'primitive ' + p.name + ' ' + p.change +
+                (p.used ? ', still used' : '') + (p.count ? ', ' + p.count + (p.count === 1 ? ' Shen caller' : ' Shen callers') : '') +
+                (p['named-count'] ? ', named as data by ' + p['named-count'] : '')));
+  if (shownPrims.length > 6) e.append(el('div', 'note', 'and ' + (shownPrims.length - 6) + ' more primitives, in the details'));
+  for (const m of d.moved || []) e.append(el('div', 'note', 'now through ' + m.via.local + ': ' + brief(m.calls.map(c => c.local), 3)));
+  for (const t of effectTexts(d)) e.append(el('div', 'note', t));
+  if (d.through && d.through.length) e.append(el('div', 'note', 'used in the arms of ' + brief(d.through, 6)));
+  if (d.nocaller) e.append(el('div', 'note', 'no caller found'));
+  if (d.bindings && d.bindings.length) e.append(el('div', 'note', fromShen(d)));
+  for (const b of d.binds || []) e.append(el('div', 'warn', 'binds ' + b.name + ' with ' + b.given + ' arguments; it takes ' + b.takes));
+  if (d.unbound) e.append(el('div', 'warn', 'now binds ' + d.unbound.name + ', which no C read here defines; it bound ' + d.unbound.was));
+  e.title = (d.name || d.key) + '\n' + n.x.file;
+  return e;
+});
+const sideRender = n => {
+  const e = el('div', 'node' + (n.data ? ' data' : ''));
+  const name = el('div', 'name');
+  if (n.kind) name.append(el('span', 'kind', n.kind));
+  name.append(document.createTextNode(n.label));
+  e.append(name);
+  if (n.note) e.append(el('div', 'note', n.note));
+  if (n.warn) e.append(el('div', 'warn', n.warn));
+  if (n.effect) e.append(el('div', 'note', n.effect));
+  e.title = n.title || n.label;
+  return e;
+};
+draw('left', grouped([...left.values()]), sideRender);
+draw('right', grouped([...right.values()]), sideRender);
+
+// Edges, drawn from the nodes' places, again whenever the page reflows.
+const svg = document.getElementById('edges'), graph = document.getElementById('graph');
+const ns = 'http://www.w3.org/2000/svg';
+const defsEl = document.createElementNS(ns, 'defs');
+for (const [id, colour] of [['arrow-data', 'var(--data)'], ['arrow-gone', 'var(--removed)']]) {
+  const m = document.createElementNS(ns, 'marker');
+  m.setAttribute('id', id); m.setAttribute('viewBox', '0 0 8 8'); m.setAttribute('refX', '7'); m.setAttribute('refY', '4');
+  m.setAttribute('markerWidth', '7'); m.setAttribute('markerHeight', '7'); m.setAttribute('orient', 'auto-start-reverse');
+  const p = document.createElementNS(ns, 'path'); p.setAttribute('d', 'M0,0 L8,4 L0,8 z'); p.style.fill = colour;
+  m.append(p); defsEl.append(m);
+}
+const paths = [];
+const layout = () => {
+  svg.replaceChildren(defsEl);
+  paths.length = 0;
+  const g = graph.getBoundingClientRect();
+  for (const e of edges) {
+    const a = nodeEls.get(e.from), b = nodeEls.get(e.to);
+    if (!a || !b) continue;
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    const ay = ra.top + ra.height / 2 - g.top, by = rb.top + rb.height / 2 - g.top;
+    let d;
+    if (a.closest('#middle') && b.closest('#middle')) {
+      const x = Math.max(ra.right, rb.right) - g.left, bulge = 30 + Math.min(80, Math.abs(by - ay) / 4);
+      d = `M${ra.right - g.left},${ay} C${x + bulge},${ay} ${x + bulge},${by} ${rb.right - g.left},${by}`;
+    } else {
+      const x1 = ra.right - g.left, x2 = rb.left - g.left, mid = (x1 + x2) / 2;
+      d = `M${x1},${ay} C${mid},${ay} ${mid},${by} ${x2},${by}`;
+    }
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('class', 'edge ' + e.cls);
+    if (e.cls.startsWith('data')) {
+      const marker = e.cls.includes('gone') ? 'url(#arrow-gone)' : 'url(#arrow-data)';
+      p.setAttribute(e.write ? 'marker-end' : 'marker-start', marker);
+    }
+    p.dataset.from = e.from; p.dataset.to = e.to;
+    svg.append(p); paths.push(p);
+  }
+};
+layout();
+new ResizeObserver(layout).observe(graph);
+
+// Hover and click: what a node is connected to, and nothing else.
+let pinned = null;
+const focus = id => {
+  graph.classList.toggle('focus', !!id);
+  const hot = new Set(id ? [id] : []);
+  for (const p of paths) {
+    const on = id && (p.dataset.from === id || p.dataset.to === id);
+    p.classList.toggle('hot', !!on);
+    if (on) { hot.add(p.dataset.from); hot.add(p.dataset.to); }
+  }
+  for (const [nid, e] of nodeEls) e.classList.toggle('hot', hot.has(nid));
+};
+for (const [id, e] of nodeEls) {
+  e.addEventListener('mouseenter', () => { if (!pinned) focus(id); });
+  e.addEventListener('mouseleave', () => { if (!pinned) focus(null); });
+  e.addEventListener('click', () => {
+    if (pinned) nodeEls.get(pinned).classList.remove('pinned');
+    pinned = pinned === id ? null : id;
+    if (pinned) e.classList.add('pinned');
+    focus(pinned || id);
+  });
+}
+
+// The summary, first on the page: each item that names a definition shown here goes to it.
+{
+  const box = document.getElementById('summary'), sum = report.summary;
+  if (sum && sum.areas && sum.areas.length) {
+    const panel = el('div', 'summary');
+    panel.append(el('h3', null, 'Summary'));
+    for (const a of sum.areas) {
+      const d = el('div', 'area');
+      d.append(el('b', null, a.name), document.createTextNode(': ' + a.text));
+      panel.append(d);
+      // What kind of change it is there, a line for each kind.
+      for (const k of a.kinds || []) {
+        const line = el('div', 'kind');
+        line.append(el('i', null, k.kind + ': '), document.createTextNode(k.text));
+        panel.append(line);
+      }
+    }
+    // An item that names a definition shown here goes to it.
+    const items = list => {
+      const ul = el('ul');
+      for (const i of list) {
+        const li = el('li', i.kind), id = 'm:' + i.name;
+        const text = el('span', nodeEls.has(id) ? 'go' : null, i.text);
+        if (nodeEls.has(id))
+          text.addEventListener('click', () => {
+            if (pinned && nodeEls.get(pinned)) nodeEls.get(pinned).classList.remove('pinned');
+            pinned = id;
+            nodeEls.get(id).classList.add('pinned');
+            focus(id);
+            nodeEls.get(id).scrollIntoView({ block: 'center', behavior: 'smooth' });
+          });
+        li.append(text);
+        ul.append(li);
+      }
+      return ul;
+    };
+    if (sum.notable.length) {
+      panel.append(el('h3', null, 'Look at first'));
+      panel.append(items(sum.notable));
+    } else
+      panel.append(el('p', 'calm', 'Nothing to look at first: no definition left called after its removal, no caller giving a changed arity another number of arguments, no changed type with a caller this change leaves alone, no link between areas made or broken, no primitive\'s C changed.'));
+    if ((report.effects || []).length) {
+      panel.append(el('h3', null, 'What it changes in what other code may do'));
+      panel.append(items(report.effects.map(g => ({ kind: 'effect', text: g.text, name: g.name }))));
+    }
+    // What the lowerer makes, where the change touches it: each group of functions lowered otherwise
+    // lists them all where its line names only some.
+    const low = report.lowered;
+    if (low) {
+      panel.append(el('h3', null, 'What the lowerer makes of the kernel, the port and the programs lowered as tests, none of them typed'));
+      if (low.failed) panel.append(el('p', 'calm', 'Not compared: ' + low.failed));
+      else {
+        for (const l of low.lines) panel.append(el('div', 'area', l));
+        if (low.groups.length) {
+          const ul = el('ul');
+          for (const g of low.groups) {
+            const li = el('li', null, g.text);
+            if (g.names.length > 4) {
+              const all = el('details');
+              all.append(el('summary', null, 'all ' + g.names.length), el('div', 'names', g.names.join(', ')));
+              li.append(all);
+            }
+            ul.append(li);
+          }
+          panel.append(ul);
+        }
+        for (const l of low.after) panel.append(el('div', 'area', l));
+      }
+    }
+    box.append(panel);
+  }
+}
+
+// Details, as the text report has them.
+const details = document.getElementById('details');
+if (!(report.areas || []).length) details.append(el('p', 'empty', 'No Shen definition changed.'));
+for (const area of report.areas || []) {
+  details.append(el('h4', null, area.name));
+  for (const f of area.files) {
+    const head = el('div', 'file mono', f.path + (f.status && f.status !== '' ? ' (' + f.status + ')' : ''));
+    details.append(head);
+    const ul = el('ul');
+    if (!f.defs) {
+      if (f.counts) ul.append(el('li', null, f.counts));
+      if (f.entry && f.entry.length) ul.append(el('li', null, 'entry points, which nothing here calls: ' + brief(f.entry, 20)));
+      for (const s of f.still || []) ul.append(el('li', 'warn', 'still called: ' + s.name + ', by ' + brief(s.callers.map(c => c.name))));
+    } else if (!f.defs.length) ul.append(el('li', 'empty', 'no definition changed'));
+    for (const d of f.defs || []) {
+      const li = el('li');
+      li.append(el('b', null, d.status + ' '), el('span', 'mono', d.shown));
+      const facts = [];
+      const added = d.status === 'added';
+      const names = xs => brief((xs || []).map(x => x.local));
+      const data = (xs, side) => brief((xs || []).map(x => x.fact + (x.partners && x.partners.length ? ' (' + side + ' ' + brief(x.partners.map(p => p.local), 3) + ')' : '')));
+      if (d.arity) facts.push('arity changed: ' + d.arity.before + ' → ' + d.arity.after);
+      for (const m of d.mismatched || []) facts.push('called with ' + m.count + ' arguments, not ' + d.arity.after + ', by ' + names(m.callers));
+      if (d.signature) facts.push('type was ' + braced(d.signature.before) + ', now ' + braced(d.signature.after));
+      if (d.clauses) facts.push(d.clauses.summary);
+      for (const p of d.primitives || []) facts.push('primitive ' + p.name + ' ' + p.change + ' (' + p.label + '); ' + p.summary);
+      if (d.through && d.through.length) facts.push('used in the arms of primitives ' + brief(d.through));
+      if (d.gained && d.gained.length) facts.push('gained ' + brief(d.gained));
+      if (d.lost && d.lost.length) facts.push('lost ' + brief(d.lost));
+      if (d.calls && d.calls.length) facts.push((added ? 'calls ' : 'now calls ') + names(d.calls));
+      for (const m of d.moved || []) facts.push('now through ' + m.via.local + ': ' + names(m.calls));
+      if (d.uncalls && d.uncalls.length) facts.push('no longer calls ' + names(d.uncalls));
+      if (d.writes && d.writes.length) facts.push((added ? 'writes ' : 'now writes ') + data(d.writes, 'read by'));
+      if (d.unwrites && d.unwrites.length) facts.push('no longer writes ' + brief(d.unwrites));
+      if (d.reads && d.reads.length) facts.push((added ? 'reads ' : 'now reads ') + data(d.reads, 'written by'));
+      if (d.unreads && d.unreads.length) facts.push('no longer reads ' + brief(d.unreads));
+      facts.push(...effectTexts(d));
+      if (d.still && d.still.length) facts.push('STILL CALLED BY ' + names(d.still));
+      else if (d.callers && d.callers.length) facts.push('called by ' + (d.callers.length > 8 ? d.callers.length + ' definitions' : names(d.callers)));
+      else if (d.nocaller) facts.push('no caller found');
+      if (d.bindings && d.bindings.length) facts.push(fromShen(d));
+      for (const b of d.binds || []) facts.push('binds ' + b.name + ' with ' + b.given + ' arguments; it takes ' + b.takes);
+      if (d.unbound) facts.push('NOW BINDS ' + d.unbound.name + ', WHICH NO C READ HERE DEFINES; it bound ' + d.unbound.was);
+      if (facts.length) li.append(el('div', 'facts', facts.join('; ')));
+      ul.append(li);
+    }
+    details.append(ul);
+  }
+}
+
+// What the map does not read, and the suites.
+const footer = document.getElementById('footer');
+if (report.c && report.c.length) footer.append(el('p', null, 'C, which this does not read: ' + brief(report.c)));
+if (report.suites) {
+  footer.append(el('p', null, 'Test targets that load what changed or name its files: ' + (report.suites.targets.join(' ') || 'none')));
+  footer.append(el('p', null, report.suites.aggregates.map(a => a.name + ' runs ' + a.runs + ' of them').join('; ')));
+}
+</script>
+</body>
+</html>

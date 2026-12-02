@@ -1,8 +1,8 @@
 #!/bin/sh
 # The Tree-sitter adapter, with the runtime from make deps-tree-sitter built in, and the C grammar, for
-# tools/check-roots.sh: built into DIR unless what is there came from the same sources, compiler and
-# flags. Prints the adapter's path, then the grammar's.
-#   sh tools/tree-sitter-c.sh DIR
+# tools/check-roots.sh and tools/change-map-gather.shen: built into DIR unless what is there came from the
+# same sources, compiler and flags. Prints the adapter's path, then the grammar's. sh tools/tree-sitter-c.sh
+# DIR
 set -eu
 dir=${1:?usage: sh tools/tree-sitter-c.sh DIR}
 root=$(cd "$(dirname "$0")/.." && pwd)

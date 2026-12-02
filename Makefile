@@ -134,7 +134,7 @@ test-smt: $(BUILD)/shen-jit $(BUILD)/shen-jit-stlib
 test-smt-z3: $(BUILD)/shen-jit
 	sh tests/smt-z3.sh $(BUILD)/shen-jit
 
-.PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots
+.PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map test-change-map
 tree-sitter: $(TREE_SITTER_ADAPTER)
 
 $(TREE_SITTER_ADAPTER): lib/tree-sitter.c lib/build-tree-sitter.sh include/shen.h | $(BUILD)
@@ -146,6 +146,7 @@ deps-tree-sitter:
 test-tree-sitter: $(BUILD)/shen-jit
 	sh tests/refused.sh $(SHEN_JIT) tests/tree_sitter_options_refused.shen -m tree-sitter
 	CC="$(CC)" sh tests/tree_sitter.sh $(SHEN_JIT)
+	CC="$(CC)" sh tests/change-map.sh $(SHEN_JIT)
 
 # Values from the heap held across a call that may collect, in src/runtime's C and in the C over
 # include/shen.h: lib/'s adapters and the tests' libraries (tools/check-roots.shen).
@@ -153,6 +154,23 @@ test-tree-sitter: $(BUILD)/shen-jit
 # tools/check-roots-known.txt. Needs make deps-tree-sitter once; the fixture runs in test-tree-sitter.
 check-roots: $(BUILD)/shen-jit
 	CC="$(CC)" sh tools/check-roots.sh $(SHEN_JIT) sources
+
+# What a change did to the Shen code, from main or BASE to the working tree or the commit HEAD: each
+# definition it adds, removes or changes, what that calls, the data it touches and what calls it, and the
+# links between areas it makes or breaks (tools/change-map.shen).
+# HTML=FILE writes it as a page instead, which tools/change-map.html draws. SUITES=1 adds the test
+# targets that load what changed or name its files, which takes some seconds more.
+BASE ?= main
+HEAD ?=
+HTML ?=
+SUITES ?=
+change-map: $(BUILD)/shen-jit $(FS_ADAPTER) $(SHEN_GIT_NATIVE) $(PROCESS_ADAPTER)
+	SUITES="$(SUITES)" CC="$(CC)" $(SHEN_JIT) script tools/change-map-gather.shenmod $(SHEN_JIT) $(if $(HTML),--html $(HTML)) $(BASE) $(HEAD)
+
+# The change map over a small repository made for it, against tests/change-map.expected; it also runs
+# in test-tree-sitter. UPDATE_CHANGE_MAP=1 writes the expected report, to read before committing.
+test-change-map: $(BUILD)/shen-jit
+	CC="$(CC)" sh tests/change-map.sh $(SHEN_JIT)
 
 # The runtime alone, and the image stage 1 writes with it from the stage 0
 # output.

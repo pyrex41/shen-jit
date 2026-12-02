@@ -1,0 +1,245 @@
+
+colors: 1 new file
+  new: file lib/colors.shen, entry point hue
+front: 2 changed, 1 other form changed
+  behaviour: stay and go call or touch something else; (use ...) removed
+shapes: 13 changed, 5 added, 2 removed, 2 other forms changed
+  interface: arity of scale 2 -> 3; type of measure; exports recall; no longer exports old-helper; datatype tag changed; old-helper removed but still called
+  new: entry point recall; defstruct dot; helpers sized and twice
+  gone: spare
+  effects: describe no longer may write state; say now may do I/O; guard now may call error
+  behaviour: describe and perimeter call or touch something else; push, show-box, trim and area keep their calls, data and effects; (use ...) added
+  refactor: describe's calls moved into measures; arity of nudge 1 -> 2, with its callers changed too; type of gauge, with its callers changed too
+thing: 2 changed
+  interface: bindings of c-count and c-open
+  behaviour: c-open calls or touches something else
+src/port: 2 changed
+  interface: arity of tock 2 -> 3
+  behaviour: tick keeps its calls, data and effects
+lib: 2 changed, 1 added
+  new: entry point reset
+  effects: next now may call error
+  behaviour: double keeps its calls, data and effects
+legacy: 1 file removed
+  gone: file lib/legacy.shen
+tests: 1 added, 6 other forms changed, 2 new files
+  new: entry point checked; file tests/again.shen, entry point again; file tests/up-checks.shen
+  behaviour: (counter-check ...) changed, (counter-shows ...) added, (counter-raises ...) added and 3 more
+src/runtime/heap.c: 2 changed, 1 added
+  new: helper on_grow
+  effects: heap_grow now may collect
+  behaviour: collect and heap_grow call or touch something else
+src/runtime/prims.c: 2 changed
+  behaviour: sj_primitive and arith keep their calls, data and effects
+lib/thing.c: 1 changed
+  behaviour: helper keeps its calls, data and effects
+src/runtime/ops.h: no definition changed
+Look at first:
+  removed but still called: old-helper, by (shapes-check ...) in tests/shapes-checks.shen
+  primitive shen-jit.old-prim removed, gone from the primitive table, but still called by user.aged
+  arity 2 -> 3: scale; called with another number of arguments by user.scaled
+  arity 2 -> 3: tock; called with another number of arguments by user.ticked
+  c-count binds shen_thing_count with 1 arguments; it takes 2
+  c-open now binds shen_thing_opened, which no C read here defines; it bound shen_thing_open
+  type changed: measure; called by user.measured, which this change leaves alone
+  new link: shapes -> src/port
+  new link: shapes -> colors
+  new link: src/runtime/heap.c -> src/runtime/vm.h
+  link gone: front -> back
+  link gone: front -> legacy
+  primitive + changed: 6 Shen callers
+  primitive shen-jit.wobble changed: called by user.wobbled
+  primitive shen-jit.emit changed: no Shen caller found; named as data by emits
+
+What it changes in what other code may do:
+  heap_grow now may collect, through vm_collect, and so may 1 definition this change leaves alone: limits_tighten
+  shapes.guard now may call error, and so may 1 definition this change leaves alone: user.guarded
+  shapes.say now may do I/O, and so may 1 definition this change leaves alone: user.said
+
+What the lowerer makes of the kernel, the port and the programs lowered as tests, none of them typed, with this checkout's host and kernel at both sides:
+  4 of 7 functions lowered otherwise from the same KLambda: kernel 4
+  in them, instructions 11 -> 9 (move -2), frame slots 17 -> 15
+    2 functions: move -2, slots -2 (f and f2)
+    1 function: as many of each instruction, in another order or with other operands (h)
+    1 function: the same instructions, with other constants, nested code or inline body (c)
+  1 whose KLambda changed: shen-jit.tick
+  1 added: k
+  1 gone: old
+
+colors
+  lib/colors.shen (new): 3 define, 1 declare, 1 datatype
+        entry points, which nothing here calls: hue
+front
+  lib/front.shen
+    changed define stay
+        clauses: clause 1's body changed
+        no longer calls legacy.keep
+        no caller found
+    changed define go
+        clauses: clause 1's body changed
+        no longer calls back.relay
+        no caller found
+    removed (use ...)
+shapes
+  lib/shapes.shen
+    changed datatype tag
+    changed define push
+        clauses: clause 1's body changed
+        no caller found
+    changed define nudge
+        arity changed: 1 -> 2
+        clauses: clause 1's patterns and body changed
+        called by push
+    changed define show-box
+        clauses: clause 1's body changed
+        called by box
+    changed define describe
+        clauses: clause 1's body changed
+        no longer may write state
+        now calls measures
+        now through measures: perimeter, area
+        no longer calls remember
+        no caller found
+    changed define measure
+        type was {number --> number}, now {string --> string}
+        called by user.measured
+    changed define trim
+        clauses: clause 1's body changed
+        no caller found
+    changed define gauge
+        type was {number --> number}, now {string --> string}
+        called by trim
+    changed define say
+        clauses: clause 1's body changed
+        now may do I/O
+        called by user.said
+    changed define guard
+        clauses: clause 1's body changed
+        now may call error
+        called by user.guarded
+    changed define scale
+        arity changed: 2 -> 3
+        called with 2 arguments, not 3, by user.scaled
+        clauses: clause 1's patterns and body changed
+        called by user.scaled
+    changed define perimeter
+        clauses: clause 1's body changed
+        now calls twice
+        called by measures
+    changed define area
+        clauses 2 -> 3: 1 added; clause 2's body changed
+        called by (shapes-check ...) in tests/shapes-checks.shen, user.double-area, sized
+    changed (export ...)
+        forms: form 1 changed
+        gained recall
+        lost old-helper
+    added defstruct dot
+    added define sized
+        calls area
+        called by measures
+    added define measures
+        calls perimeter, sized
+        called by describe
+    added define recall
+        reads property shapes.seen (written by remember)
+        called by (shapes-check ...) in tests/shapes-checks.shen
+    added define twice
+        calls shen-jit.tack, colors.paint
+        called by perimeter
+    added (use ...)
+    removed define spare
+    removed define old-helper
+        STILL CALLED BY (shapes-check ...) in tests/shapes-checks.shen
+thing
+  lib/thing.shen
+    changed define-foreign c-count
+        binds shen_thing_count with 1 arguments; it takes 2
+        called by count
+    changed define-foreign c-open
+        NOW BINDS shen_thing_opened, WHICH NO C READ HERE DEFINES; it bound shen_thing_open
+        no longer calls shen_thing_open
+src/port
+  src/port/shen-jit.kl
+    changed defun tock
+        arity changed: 2 -> 3
+        called with 2 arguments, not 3, by user.ticked
+        body changed
+        called by user.ticked
+    changed defun tick
+        cond clauses: clause 1 changed
+lib
+  lib/counter.shen
+    changed define next
+        clauses 1 -> 2: 1 added; clause 1's body changed, guard added
+        now may call error
+        called by (up-check ...) in tests/up-checks.shen, (counter-shows ...) in tests/counter-checks.shen, (counter-raises ...) in tests/counter-checks.shen, (counter-alike ...) in tests/counter-checks.shen, (let ...) in tests/counter-checks.shen, (counter-check ...) in tests/counter-checks.shen
+    added define reset
+        called by (counter-check ...) in tests/counter-checks.shen
+  lib/plain.shen
+    changed define double
+        clauses: clause 1's body changed
+        called by (shapes-check ...) in tests/shapes-checks.shen
+legacy
+  lib/legacy.shen (removed): 1 define
+tests
+  tests/again.shen (new): 2 define
+        entry points, which nothing here calls: again
+  tests/counter-checks.shen
+    changed (counter-check ...)
+        forms 1 -> 6: 5 added
+        now calls counter.reset
+    added (counter-shows ...)
+        calls counter.next, counter-shows
+    added (counter-raises ...)
+        calls counter.next, counter-raises
+    added (counter-alike ...)
+        calls counter.next, counter-alike
+    added (let ...)
+        calls counter.next, counter-check
+  tests/shapes-checks.shen
+    changed (shapes-check ...)
+        forms 2 -> 4: 2 added
+        now calls shapes.recall
+    added define checked
+        reads global *checked* (written by (set ...) in tests/shapes-checks.shen)
+  tests/up-checks.shen (new): 1 define, 1 (load ...), 1 (up-check ...)
+src/runtime/heap.c
+    changed function collect
+        lines: line 3 changed
+        now writes field vm->limit (read by vm_collect, heap_size)
+        no longer writes field vm->count
+        now reads field vm->count (written by heap_grow)
+        no caller found
+    changed function heap_grow
+        lines 5 -> 8: 3 added; line 3 changed
+        now may collect, through vm_collect
+        now calls count_of, vm_collect, on_grow
+        now writes field vm->count (read by count_of, collect)
+        called by limits_tighten
+    added function on_grow
+        called by heap_grow
+src/runtime/prims.c
+    changed function sj_primitive
+        lines 14 -> 12: 2 removed; line 7 changed; line 9 changed
+        primitive shen-jit.wobble changed (P_WOBBLE); called by user.wobbled
+        primitive shen-jit.emit changed (P_EMIT); no Shen caller found; named as data by emits
+        primitive shen-jit.old-prim removed (P_OLD); gone from the primitive table, but still called by user.aged
+        no caller found
+    changed function arith
+        lines: line 9 changed
+        primitive + changed (P_ADD); called by (counter-check ...) in tests/counter-checks.shen, plain.double, counter.next, shen-jit.tock, shapes.nudge, shapes.area
+        no caller found
+lib/thing.c
+    changed function helper
+        lines: line 3 changed
+        called by shen_thing_count
+        from Shen through thing.c-count, called by thing.count
+src/runtime/ops.h
+    no definition changed
+
+Links between areas
+  new: shapes -> src/port: shapes.twice calls shen-jit.tack
+  new: shapes -> colors: shapes.twice calls colors.paint
+  new: src/runtime/heap.c -> src/runtime/vm.h: heap_grow calls count_of
+  gone: front -> back: front.go calls back.relay
+  gone: front -> legacy: front.stay calls legacy.keep

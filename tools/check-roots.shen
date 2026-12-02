@@ -36,6 +36,26 @@
 \\
 \\ A state is [Vars Roots]: Vars holds [Name Kind DefinedAt Pending], Pending [] or [Callee Line];
 \\ Roots is a stack of names. A statement gives [State Breaks], State none where control leaves.
+\\
+\\ (check-roots.facts Grammar Files Out) writes, for tools/change-map-gather.shen, a line for each function
+\\ the files define, read the same way: (Path Name Static Arity Signature Calls Tokens Text Arms Refs Data),
+\\ where Files holds [Physical Path Full] for each file, read at Physical and named Path; Static is true for a
+\\ static function; Arity counts its parameters; Signature is its type and declarator; Calls is ((Callee
+\\ Count) ...) for each call it makes, a callee a .c file defines static written Path#Name, one the C API's
+\\ table gives, static in src/runtime/ffi.c, written src/runtime/ffi.c#Name, and a macro that the file defines
+\\ as a function's name, as #define library_open win_library_open, giving that function too; and, where Full
+\\ is true, Tokens are its body's tokens past comments and Text its source, else both "", and where it is
+\\ names, the file writes nothing, read only for the functions and variables it declares, which the others may
+\\ call, refer to or read; Arms is ((Labels Tokens Calls) ...) for each run of case labels P_... sharing
+\\ statements; Refs is (Name ...), the functions it names other than as a call's function, as a callback given
+\\ to qsort or a handler in a cast, past the names it declares itself; Data is ((Access Fact) ...), Access "w"
+\\ or "r", for each field of the VM it reaches as vm->FIELD or X->vm->FIELD, "field vm->FIELD", and each
+\\ variable declared outside functions it names, "global NAME", one a .c file declares static written
+\\ Path#NAME: a write is an assignment to it, or to a field or element of it, ++ or --, or taking its address,
+\\ and anything else a read. A header's static functions are written as any other's, as each file that
+\\ includes it has them. A line (includes Path (File ...)) names the files read here that Path includes with
+\\ quotes, and a last line, (primitives ((Label Name) ...)), pairs enum Prim's labels with primitive_table's
+\\ names. Strings have their quotes written c#34;, which Shen's reader reads back.
 
 (shen.x.namespace check-roots
   (import result ok err)
@@ -43,8 +63,8 @@
   (use io)
   (use treesitter)
   (use shen-jit)
-  (externals [input-limit node-limit timeout])
-  (export main)
+  (externals [input-limit node-limit timeout out names])
+  (export main facts)
 
 \\ Strings
 
@@ -862,6 +882,346 @@
          _ (if (empty? New) true
                (output "A new flag is a value from the heap read after a call that may collect, without a root, as the rules above see it: root it, or list it with the reason it is safe. A new skip is a function the check cannot parse: read it by hand.~%"))
       (if (and (empty? New) (empty? Gone)) 0 1)))
+
+\\ Facts of functions, for tools/change-map-gather.shen
+
+(define facts
+  Grammar Files Out ->
+    (let Language (language-of Grammar (treesitter.load-language "C" [Grammar] "tree_sitter_c"))
+         Trees (map (/. F (let T (read-tree Language (hd F)) [(hd (tl F)) | (tl T)])) Files)
+         _ (find-api Trees)
+         _ (set *fact-functions* (fact-functions Trees))
+         _ (set *fact-globals* (fact-globals Trees))
+         Paths (map (fn hd) Trees)
+         Stream (open Out out)
+         _ (map (/. Pair (if (= (hd (tl Pair)) names) skip (tree-facts (hd Pair) (hd (tl Pair)) Paths Stream)))
+                (zip Trees (map (/. F (hd (tl (tl F)))) Files)))
+         _ (write-primitives (primitive-names Trees) Stream)
+       (close Stream)))
+
+\\ Primitives: the labels of enum Prim, in order, each with the name primitive_table gives in the same
+\\ place, as prims.c says the two agree; written last, as (primitives ((Label Name) ...)).
+(define primitive-names
+  Trees -> (zip-short (mapcan (/. T (do (in-tree T) (enum-labels "Prim"))) Trees)
+                      (mapcan (/. T (do (in-tree T) (table-names "primitive_table"))) Trees)))
+
+(define zip-short
+  [X | Xs] [Y | Ys] -> [[X Y] | (zip-short Xs Ys)]
+  _ _ -> [])
+
+(define enum-labels
+  Name -> (mapcan (/. E (let N (node-field E "name")
+                          (if (and (not (= N 0)) (= (node-text N) Name))
+                              (map (/. X (node-text (node-field X "name")))
+                                   (filter-kind "enumerator" (named-children (node-field E "body"))))
+                              [])))
+                  (nodes-of-kind "enum_specifier")))
+
+(define table-names
+  Name -> (mapcan (/. D (let Decl (node-field D "declarator")
+                          (if (and (= (node-kind Decl) "init_declarator")
+                                   (= (hd (declarator-name (node-field Decl "declarator"))) Name))
+                              (mapcan (fn first-string) (filter-kind "initializer_list" (named-children (node-field Decl "value"))))
+                              [])))
+                  (nodes-of-kind "declaration")))
+
+(define first-string
+  L -> (let S (filter-kind "string_literal" (named-children L))
+         (if (empty? S) [] [(fold-cn (reverse (tl (reverse (tl (explode (node-text (hd S))))))))])))
+
+(define write-primitives
+  Pairs Stream -> (do (pr "(primitives (" Stream)
+                      (map (/. P (do (pr "(" Stream) (write-quoted (explode (hd P)) Stream) (pr " " Stream)
+                                     (write-quoted (explode (hd (tl P))) Stream) (pr ") " Stream)))
+                           Pairs)
+                      (pr "))c#10;" Stream)))
+
+\\ The arms of a switch on primitives: [Labels Statements] for each run of case labels P_... that share
+\\ their statements, in order.
+(define primitive-arms
+  Body -> (arms (mapcan (/. D (if (and (= (node-kind D) "case_statement") (primitive-label? (node-field D "value"))) [D] []))
+                        (descendants Body))
+                []))
+
+(define primitive-label?
+  0 -> false
+  V -> (and (= (node-kind V) "identifier") (starts-with? "P_" (node-text V))))
+
+(define arms
+  [] _ -> []
+  [C | Cs] Pending -> (let Label (node-text (node-field C "value"))
+                           Statements (remove (node-field C "value") (named-children C))
+                        (if (empty? Statements) (arms Cs [Label | Pending])
+                            [[(reverse [Label | Pending]) Statements] | (arms Cs [])])))
+
+\\ ((Labels Tokens Calls) ...) for a function's arms; Tokens "" where it is not Full.
+(define write-arms
+  Body Path Statics Full Stream ->
+    (do (pr " (" Stream)
+        (map (/. A (do (pr "((" Stream)
+                       (map (/. L (do (write-quoted (explode L) Stream) (pr " " Stream))) (hd A))
+                       (pr ") " Stream)
+                       (write-quoted (if Full (spaced (mapcan (fn leaves) (hd (tl A)))) []) Stream)
+                       (pr " (" Stream)
+                       (map (/. C (do (pr "(" Stream) (write-quoted (explode (hd C)) Stream) (pr (make-string " ~A) " (hd (tl C))) Stream)))
+                            (mapcan (/. S (mapcan (/. D (call-fact D Path Statics)) (descendants S))) (hd (tl A))))
+                       (pr ")) " Stream)))
+             (if (= Body 0) [] (primitive-arms Body)))
+        (pr ")" Stream)))
+
+(define zip
+  [] _ -> []
+  [X | Xs] [Y | Ys] -> [[X Y] | (zip Xs Ys)])
+
+(define tree-facts
+  [Path T Fns] Full Paths Stream ->
+    (do (in-tree [Path T Fns])
+        (set *aliases* (aliases))
+        (set *file-statics* (if (header? Path) [] (file-variables true)))
+        (write-includes Path (includes-of Path Paths) Stream)
+        (let Statics (if (header? Path) [] (mapcan (/. F (if (static? (hd (tl F))) [(hd F)] [])) Fns))
+          (map (/. F (write-fact Path F Statics Full Stream)) Fns))))
+
+(define header?
+  Path -> (let Cs (reverse (explode Path)) (and (cons? (tl Cs)) (= (hd Cs) "h") (= (hd (tl Cs)) "."))))
+
+\\ Every function the files define, as a dict.
+(define fact-functions
+  Trees -> (let D (shen.dict 4096)
+                _ (map (/. T (map (/. F (shen.dict-> D (hd F) true)) (nth 3 T))) Trees)
+             D))
+
+(define function-name?
+  Name -> (not (= (dict-get (value *fact-functions*) Name absent) absent)))
+
+\\ [A | B] for each #define A B of the current file where B names a function.
+(define aliases
+  -> (mapcan (/. D (let N (node-field D "name") V (node-field D "value")
+                     (if (or (= N 0) (= V 0)) []
+                         (let B (trim-both (node-text V))
+                           (if (function-name? B) [[(node-text N) | B]] [])))))
+             (nodes-of-kind "preproc_def")))
+
+\\ The files of Paths that the current file, Path, includes with quotes, beside it.
+(define includes-of
+  Path Paths -> (mapcan (/. N (let P (node-field N "path")
+                                (if (and (not (= P 0)) (= (node-kind P) "string_literal"))
+                                    (let F (beside Path (fold-cn (reverse (tl (reverse (tl (explode (node-text P))))))))
+                                      (if (element? F Paths) [F] []))
+                                    [])))
+                        (nodes-of-kind "preproc_include")))
+
+(define beside
+  Path File -> (let Parts (normal (append (reverse (tl (reverse (split-on "/" Path)))) (split-on "/" File)) [])
+                 (fold-cn (tl (mapcan (/. P ["/" P]) Parts)))))
+
+\\ A path's parts with . and each .. and what it follows taken out, as #include "../x.h" names.
+(define normal
+  [] Done -> (reverse Done)
+  [".." | Ps] [D | Done] -> (normal Ps Done) where (not (= D ".."))
+  ["." | Ps] Done -> (normal Ps Done)
+  [P | Ps] Done -> (normal Ps [P | Done]))
+
+(define write-includes
+  _ [] _ -> skip
+  Path Files Stream -> (do (pr "(includes " Stream) (write-quoted (explode Path) Stream)
+                           (write-names Files Stream) (pr ")c#10;" Stream)))
+
+(define write-names
+  Names Stream -> (do (pr " (" Stream)
+                      (map (/. N (do (write-quoted (explode N) Stream) (pr " " Stream))) Names)
+                      (pr ")" Stream)))
+
+\\ The functions a body names other than as a call's function, past the names its function declares,
+\\ as parameters or locals, and its own name.
+(define refs-in
+  Body Def Path Statics Self ->
+    (let Declared [Self | (declared-names Def)]
+      (unique (mapcan (/. N (if (and (= (node-kind N) "identifier") (not (= (treesitter.field (current-tree) N) "function")))
+                                (let T (node-text N)
+                                  (if (and (function-name? T) (not (element? T Declared)))
+                                      [(fact-name T Path Statics)]
+                                      []))
+                                []))
+                      (descendants Body)))))
+
+(define declared-names
+  Def -> (mapcan (/. N (cases (= (node-kind N) "parameter_declaration") (declared (node-field N "declarator"))
+                              (= (node-kind N) "declaration")
+                                (mapcan (fn declared) (filter-field "declarator" (treesitter.children (current-tree) N)))
+                              true []))
+                 (descendants Def)))
+
+(define declared
+  0 -> []
+  D -> (let N (hd (declarator-name D)) (if (= N none) [] [N])))
+
+\\ Xs without repeats, in order, each keyed by a string.
+(define unique
+  Xs -> (let Seen (shen.dict 256) (unique-in Xs Seen)))
+
+(define unique-in
+  [] _ -> []
+  [X | Xs] Seen -> (let K (if (string? X) X (make-string "~A ~A" (hd X) (hd (tl X))))
+                     (if (= (dict-get Seen K absent) absent)
+                         (do (shen.dict-> Seen K true) [X | (unique-in Xs Seen)])
+                         (unique-in Xs Seen))))
+
+\\ Variables the current file declares outside functions, past prototypes: those it declares static,
+\\ with Static true, or the others, with false.
+(define file-variables
+  Static -> (mapcan (/. D (if (and (not (within-function? D)) (= (static? D) Static))
+                              (mapcan (/. X (let N (declarator-name X)
+                                              (if (or (= (hd N) none) (not (= (nth 3 N) 0))) [] [(hd N)])))
+                                      (filter-field "declarator" (treesitter.children (current-tree) D)))
+                              []))
+                    (nodes-of-kind "declaration")))
+
+(define within-function?
+  N -> (let P (treesitter.parent (current-tree) N)
+         (cases (= P 0) false
+                (element? (node-kind P) ["function_definition" "compound_statement" "parameter_list"]) true
+                true (within-function? P))))
+
+\\ Every variable the files declare outside functions and not static, or static in a header, as a dict.
+(define fact-globals
+  Trees -> (let D (shen.dict 1024)
+                _ (map (/. T (do (in-tree T)
+                                 (map (/. N (shen.dict-> D N true))
+                                      (append (file-variables false) (if (header? (hd T)) (file-variables true) [])))))
+                       Trees)
+             D))
+
+\\ What a body reads and writes: fields of the VM, through vm, and variables declared outside functions
+\\ that its function does not declare again, as ((Access Fact) ...).
+(define data-in
+  Body Def Path ->
+    (let Declared (declared-names Def)
+      (unique (mapcan (/. N (data-at N Path Declared)) (descendants Body)))))
+
+(define data-at
+  N Path Declared ->
+    (let Kind (node-kind N)
+      (cases (and (= Kind "field_expression") (vm-field? N))
+               [[(access-of N) (cn "field vm->" (node-text (node-field N "field")))]]
+             (and (= Kind "identifier") (not (= (treesitter.field (current-tree) N) "function")))
+               (let T (node-text N)
+                 (cases (element? T Declared) []
+                        (element? T (value *file-statics*)) [[(access-of N) (make-string "global ~A#~A" Path T)]]
+                        (not (= (dict-get (value *fact-globals*) T absent) absent)) [[(access-of N) (cn "global " T)]]
+                        true []))
+             true [])))
+
+(define vm-field?
+  N -> (let Op (node-field N "operator")
+         (and (not (= Op 0)) (= (node-text Op) "->") (vm-pointer? (node-field N "argument")))))
+
+\\ The VM: the runtime's name for it, vm, or a field so named, as e->vm and c->vm.
+(define vm-pointer?
+  A -> (or (and (= (node-kind A) "identifier") (= (node-text A) "vm"))
+           (and (= (node-kind A) "field_expression")
+                (let F (node-field A "field") (and (not (= F 0)) (= (node-text F) "vm"))))))
+
+\\ "w" where the expression at N is assigned, as a whole or through a field or element of it, counted
+\\ up or down, or has its address taken; "r" otherwise.
+(define access-of
+  N -> (let Top (place-of N)
+            P (treesitter.parent (current-tree) Top)
+            Kind (node-kind P)
+         (cases (and (= Kind "assignment_expression") (= (treesitter.field (current-tree) Top) "left")) "w"
+                (= Kind "update_expression") "w"
+                (and (= Kind "pointer_expression") (= (node-text (node-field P "operator")) "&")) "w"
+                true "r")))
+
+(define place-of
+  N -> (let P (treesitter.parent (current-tree) N)
+         (cases (= P 0) N
+                (and (element? (node-kind P) ["field_expression" "subscript_expression"])
+                     (= (treesitter.field (current-tree) N) "argument"))
+                  (place-of P)
+                (= (node-kind P) "parenthesized_expression") (place-of P)
+                true N)))
+
+(define static?
+  Def -> (any? (/. C (and (= (node-kind C) "storage_class_specifier") (= (node-text C) "static")))
+               (treesitter.children (current-tree) Def)))
+
+\\ Written a piece at a time, as a function's source can be long.
+(define write-fact
+  Path [Name Def Decl] Statics Full Stream ->
+    (let Body (node-field Def "body")
+         Params (filter-kind "parameter_declaration" (named-children (node-field Decl "parameters")))
+         Arity (if (and (= (length Params) 1) (= (node-text (hd Params)) "void")) 0 (length Params))
+         Type (node-field Def "type")
+         Sig (trim-both (squeeze (explode (make-string "~A ~A" (if (= Type 0) "" (node-text Type))
+                                                       (node-text (node-field Def "declarator")))) false))
+         Calls (mapcan (/. D (call-fact D Path Statics)) (if (= Body 0) [] (descendants Body)))
+         _ (pr "(" Stream)
+         _ (write-quoted (explode Path) Stream)
+         _ (pr " " Stream)
+         _ (write-quoted (explode Name) Stream)
+         _ (pr (make-string " ~A ~A " (element? Name Statics) Arity) Stream)
+         _ (write-quoted (explode Sig) Stream)
+         _ (pr " (" Stream)
+         _ (map (/. C (do (pr "(" Stream) (write-quoted (explode (hd C)) Stream) (pr (make-string " ~A) " (hd (tl C))) Stream)))
+                Calls)
+         _ (pr ") " Stream)
+         _ (write-quoted (if (and Full (not (= Body 0))) (spaced (leaves Body)) []) Stream)
+         _ (pr " " Stream)
+         _ (write-quoted (if Full (explode (node-text Def)) []) Stream)
+         _ (write-arms Body Path Statics Full Stream)
+         _ (write-names (if (= Body 0) [] (refs-in Body Def Path Statics Name)) Stream)
+         _ (write-data (if (= Body 0) [] (data-in Body Def Path)) Stream)
+      (pr ")c#10;" Stream)))
+
+(define write-data
+  Data Stream -> (do (pr " (" Stream)
+                     (map (/. D (do (pr "(" Stream) (write-quoted (explode (hd D)) Stream) (pr " " Stream)
+                                    (write-quoted (explode (hd (tl D))) Stream) (pr ") " Stream)))
+                          Data)
+                     (pr ")" Stream)))
+
+\\ The characters of words with a space between each two.
+(define spaced
+  [] -> []
+  [W] -> (explode W)
+  [W | Ws] -> (append (explode W) [" " | (spaced Ws)]))
+
+\\ A string's characters between quotes, each quote within written c#34;.
+(define write-quoted
+  Chars Stream -> (do (pr "c#34;" Stream) (write-chars Chars Stream) (pr "c#34;" Stream)))
+
+\\ A quote written c#34;, and the # of a c# written c#35;, so that what the source holds as c#N; is not
+\\ read back as the character N.
+(define write-chars
+  [] _ -> true
+  ["c#34;" | Cs] Stream -> (do (pr "c" Stream) (pr "#34;" Stream) (write-chars Cs Stream))
+  ["c" "#" | Cs] Stream -> (do (pr "cc" Stream) (pr "#35;" Stream) (write-chars Cs Stream))
+  [C | Cs] Stream -> (do (pr C Stream) (write-chars Cs Stream)))
+
+(define call-fact
+  D Path Statics -> (let C (if (= (node-kind D) "call_expression") (callee D) none)
+                      (if (= C none) []
+                          (let N (length (named-children (node-field D "arguments")))
+                               A (assoc C (value *aliases*))
+                            (map (/. Name [(fact-name Name Path Statics) N]) (if (empty? A) [C] [C (tl A)]))))))
+
+(define fact-name
+  C Path Statics -> (cases (element? C Statics) (make-string "~A#~A" Path C)
+                           (element? C (value *api-functions*)) (make-string "src/runtime/ffi.c#~A" C)
+                           true C))
+
+(define leaves
+  N -> (mapcan (/. D (if (and (empty? (treesitter.children (current-tree) D)) (not (= (node-kind D) "comment")))
+                         [(node-text D)] []))
+               (descendants N)))
+
+\\ Runs of white space as one space.
+(define squeeze
+  [] _ -> ""
+  [C | Cs] Space -> (squeeze Cs true) where (element? C [" " "c#9;" "c#10;" "c#13;"])
+  [C | Cs] true -> (cn " " (cn C (squeeze Cs false)))
+  [C | Cs] false -> (cn C (squeeze Cs false)))
 
 (define join-words
   [W] -> W
