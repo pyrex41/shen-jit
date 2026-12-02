@@ -538,7 +538,10 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to
-    registers of their kinds, or slots, of their own where its calls of itself change them; then come
+    registers of their kinds, or slots, of their own where its calls of itself change them; one that
+    it passes on as it is and reads or writes bytes in, where it goes round, goes to a slot that
+    nothing has written, unless it is a parameter of the definition, so that the JIT keeps the memory
+    it holds as it keeps a parameter's, where the code before, as a view's check, used its slot; then come
     the head and the body, whose tail calls of the loop's function go back to that head with `again`, as
     above. Its other tail positions are the caller's tail positions when the loop is in one, and
     otherwise exits: the value goes into a register, a slot, or nowhere, for its effect, and the code

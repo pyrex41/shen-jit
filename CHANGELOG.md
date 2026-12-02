@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file. The format is b
 - Typed loops keep their values and the memory they read in registers even where an error's message is made by calls.
 - A typed loop that leaves when a comparison of two fixnums or words holds, as `(if (fx>= I N) Acc (Loop ...))` does, jumps only to leave, where each round jumped twice: summing a view's bytes takes a fifth to a third less time.
 - Typed code computes no value for an `if` run only for its effect, so a loop that writes a view's bytes with `buffer.u8->` or the other stores no longer copies the view each round: filling a view takes 43% less time on x86-64 and 9% less on arm64.
+- A typed loop inlined into its caller keeps the memory of bytes it passes on in registers, as a loop of its own does: checking a view once and then looping over its storage takes half the time it took, as fast as `buffer.u8` or faster.
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 
 ### Fixed

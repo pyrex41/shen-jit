@@ -1217,7 +1217,7 @@
 (define inlined-loop
   B Env [F Kinds _ Params Kept] Body Target Top
   -> (mark B F
-       (freeze (let Placed (place B Env Params Kinds Kept Top [])
+       (freeze (let Placed (place B Env Params Kinds Kept (goes-round-in? F (length Params) Body) Body Top [])
                     Layout (hd Placed)
                     L (new-label B)
                     Head (emit B [loop L])
@@ -1239,21 +1239,51 @@
                   On (address-> B 13 Loops)
                Done))
 
-\\ Where an inlined loop keeps each parameter, moved there if need be, and the first slot above.
+\\ Where an inlined loop keeps each parameter, moved there if need be, and the first slot above. One
+\\ that a loop going round passes on as it is and reads or writes bytes in goes to a slot that
+\\ nothing has written, unless it is a parameter of the code: then the move is its only write before
+\\ the loop, and the JIT may keep the memory it holds as it keeps a parameter's. Where its value was
+\\ computed, the code before may have kept temporaries, as a view's check does.
 (define place
-  _ _ [] _ _ Top Layout -> [(reverse Layout) Top]
-  B Env [P | Ps] [K | Ks] [Kept | More] Top Layout
+  _ _ [] _ _ _ _ Top Layout -> [(reverse Layout) Top]
+  B Env [P | Ps] [K | Ks] [Kept | More] Round Body Top Layout
   -> (let Now (tl (assoc P Env))
           Kind (if (and (registers? B) (element? K [float word bits])) K slot)
-       (cond ((and Kept (if (= Kind slot) (number? Now) (and (cons? Now) (= (hd Now) Kind))))
-              (place B Env Ps Ks More Top [Now | Layout]))
+       (cond ((and Kept Round (= Kind slot) (number? Now) (>= Now (+ (<-address B 1) 2)) (registers? B)
+                   (bytes-of? P Body))
+              (let S (if (> Top (<-address B 7)) Top (<-address B 7))
+                (do (reserve B S)
+                    (emit B [move S Now])
+                    (place B Env Ps Ks More Round Body (+ S 1) [S | Layout]))))
+             ((and Kept (if (= Kind slot) (number? Now) (and (cons? Now) (= (hd Now) Kind))))
+              (place B Env Ps Ks More Round Body Top [Now | Layout]))
              ((= Kind slot)
               (do (reserve B Top)
                   (emit-to-slot B Top Now)
-                  (place B Env Ps Ks More (+ Top 1) [Top | Layout])))
+                  (place B Env Ps Ks More Round Body (+ Top 1) [Top | Layout])))
              (true (let R (new-register B Kind)
                      (do (emit-to-register B Kind R Now)
-                         (place B Env Ps Ks More Top [[Kind R] | Layout])))))))
+                         (place B Env Ps Ks More Round Body Top [[Kind R] | Layout])))))))
+
+\\ Whether X, the body of an inlined loop of F with N parameters, calls F in tail position, so that
+\\ it goes round. A call under and or or is tested, not gone round with.
+(define goes-round-in?
+  F N [if _ X Y] -> (or (goes-round-in? F N X) (goes-round-in? F N Y))
+  _ _ [let shen-jit.lower.loop _ _] -> false
+  F N [let _ [freeze E] Body] -> (or (goes-round-in? F N E) (goes-round-in? F N Body))
+  F N [let _ _ Body] -> (goes-round-in? F N Body)
+  F N [do _ Y] -> (goes-round-in? F N Y)
+  F N [call F Args] -> (= (length Args) N)
+  _ _ _ -> false)
+
+\\ Whether X reads or writes bytes in P, or in a variable bound to it, anywhere in it.
+(define bytes-of?
+  P [prim Op [[var P] | _]] -> true where (byte-access? Op)
+  _ [const _] -> false
+  P [let X [var P] Body] -> (or (bytes-of? X Body) (bytes-of? P Body))
+  P [let P V _] -> (bytes-of? P V)
+  P [X | Xs] -> (or (bytes-of? P X) (bytes-of? P Xs))
+  _ _ -> false)
 
 \\ A raise's message is computed by calls, after which no register holds what it held: each register
 \\ the message reads is boxed into a slot first, from Top up, and the message, made as boxed code,

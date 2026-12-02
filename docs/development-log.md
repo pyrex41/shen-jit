@@ -1143,6 +1143,21 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   with a jump to the end: 568 jumps more over 400 functions, and a guard's `skip` arm jumping to the next
   instruction on its common path. **Measuring:** while another user's build ran on the Ryzen's four cores, the same
   build's byte loops took 0.53 to 1.11 ns a byte from run to run; quiet, within 2%. Look at its load before timing.
+- **Memory kept for an inlined loop** (2026-12-02, Apple M3 Max, against the commit before, with the code shifted by 0
+  to 6 unrelated definitions, three rounds each). Checking a view once, then looping over its storage, ran slower
+  than `buffer.u8` each round: 0.73 ns a byte against 0.50. The loop was inlined, and its storage stayed in the slot
+  its argument was computed into, which the inlined check had used for temporaries; the JIT keeps a slot's memory
+  in registers only where one move or primitive writes it before the loop, so each round loaded the storage and
+  tested its type. A parameter that an inlined loop going round passes on as it is and reads or writes bytes in now
+  moves to a slot nothing has written: 0.73 → 0.38, as fast as the loop over the storage, at every shift; the other
+  byte loops did not move. The typed libraries have 29 functions lowered otherwise, a move and a slot more each, as
+  `hyperloglog.promote` and `fs.join`: building a HyperLogLog sketch through its promotion 34.8 → 34.1 ns an item,
+  merging a sparse one into a dense one 7.35 → 7.45 ns a cell, within noise. The kernel's code is the same and the
+  independent workloads were within noise. Not for a loop that does not go round: `buffer.equal?` inlines
+  `equal-range?`, whose call of itself under `and` is tested, not gone round with, so it runs one round and calls.
+  - **Found on the way:** `buffer.equal?` takes 5.7 ns a byte, as `equal-range?` is no loop: `(and (= ...)
+    (equal-range? ...))` checks that its second argument gives a Boolean, so the call is not a tail call, and
+    comparing 1 MiB nests a million calls.
 
 ### Sealing and inlining
 
