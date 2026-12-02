@@ -415,11 +415,13 @@ summary { cursor: pointer; margin: 1rem 0 0.4rem; font-weight: 600; }
                           _ (git.each-commit Repo Main Count true (/. E (vector-> Found 1 [E | (<-vector Found 1)])))
                        (reverse (<-vector Found 1))))
 
-\\ The tags' names by the commits they name, as [[Id Name ...] ...].
+\\ The tags' names by the commits they name, as [[Id Name ...] ...]. A tag whose object is gone or does
+\\ not read names none, rather than stopping the list.
 (define tags
   Repo -> (mapcan (/. R (let Name (fst R)
                           (if (git.prefix? "refs/tags/" Name)
-                              (map (/. Id [Id (git.after "refs/tags/" Name)]) (peeled Repo (snd R)))
+                              (map (/. Id [Id (git.after "refs/tags/" Name)])
+                                   (trap-error (peeled Repo (snd R)) (/. E [])))
                               [])))
                   (git.refs Repo)))
 

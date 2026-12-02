@@ -3552,6 +3552,21 @@ the view's check before the loop; `ff0f2187`'s `typed-replaced-caller`, 6 instru
 and `63bd4c0c`, which name what their base could not load. A map takes 4 to 13 s, and `8e45c300`'s 30 s, as both
 its base's runs run out of memory. The fixture gains a typed test file that a test a Makefile line runs loads.
 
+What an outside review of the tools found, 2026-12-02, against `bdb70d07`. A step that failed with two children
+started, two builds or two runs, left the other running: with an error planted after the base's and the head's
+builds start, `make` and four `clang`s ran on after the map ended, and its cleanup stopped on "Directory not
+empty", leaving the temporary directories and losing the error. Each child is now kept until it is waited for,
+and cleanup stops what is left before it removes them. Two runs started at once were waited for in turn, each
+up to two minutes, so the second could run four; they now share one end. A test that several of the files a
+change touches lead to ran once for each unless they came together, as `dedupe` expects a sorted list; `firsts`
+now. Calling error started at `sj_raise_value` alone, but `sj_raise_text_value`, through which `jit.c`, `ffi.c`
+and `loader.c` raise, makes its exception itself, so what raised only through it did not show; it starts there
+too. The history's list peeled every tag, and one whose object is gone or is not a tag stopped it with a 500; such
+a tag now names nothing. Not taken: keeping the list, which takes 0.63 s for 200 commits; building the base once
+for the outcomes and the typed code, as a build takes 1.6 s, beside the head's; and renaming only the variables
+the reader made rather than each capitalised symbol that ends in a digit, as in Shen such a symbol is a variable,
+and a constant would be renamed alike at both sides.
+
 ### The REPL and small decisions
 
 - **End of input ends the process, status 0 (2026-11-01).** The kernel's REPL, and so Shen/Scheme, prints "empty stream" at every
@@ -8983,6 +8998,13 @@ relation of one tuple a key or rule that makes a string, as interned values must
   The code points that HFS+ ignores in names, which Git's `core.protectHFS` checks so that a name such as
   `.g` followed by a zero-width joiner and `it` cannot reach `.git` on macOS: the library refuses `.git` in any
   ASCII case and `git~1`, but not those spellings.
+- **`export-tree!` through links** (2026-12-02, Apple M3 Max, from an outside review). It made a tree's
+  directories with `fs.mkdirs`, which follows a link, so a link the tree itself makes took what goes below it
+  out of `Dir`: a link `A` before a directory `a`, which Git's `fsck` accepts, on a disk that ignores case, as
+  macOS's does, or a link and a directory of one name, which `fsck` refuses but reading a tree does not; and a
+  link already in `Dir` did the same. On macOS such a tree wrote its file into the directory the link named. A
+  directory is now made only where nothing is, and anything else there is an error, as a switch refuses a parent
+  that is a link; trees are limited to 256 levels and a link's target is checked, as a switch does.
 
 ## Benchmark results
 

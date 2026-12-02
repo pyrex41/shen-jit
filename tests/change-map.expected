@@ -29,7 +29,7 @@ tests: 2 added, 6 other forms changed, 2 new files
   behaviour: (counter-check ...) changed, (counter-shows ...) added, (counter-raises ...) added and 3 more
 src/runtime/heap.c: 2 changed, 1 added
   new: helper on_grow
-  effects: heap_grow now may collect
+  effects: heap_grow now may collect and call error
   behaviour: collect and heap_grow call or touch something else
 src/runtime/prims.c: 2 changed
   behaviour: sj_primitive and arith keep their calls, data and effects
@@ -47,6 +47,7 @@ Look at first:
   new link: shapes -> src/port
   new link: shapes -> colors
   new link: src/runtime/heap.c -> src/runtime/vm.h
+  new link: src/runtime/heap.c -> src/runtime/raise.c
   link gone: front -> back
   link gone: front -> legacy
   primitive + changed: 7 Shen callers
@@ -56,6 +57,7 @@ Look at first:
 What it changes in what other code may do:
   heap_grow now may collect, through vm_collect, and so may 1 definition this change leaves alone: limits_tighten
   shapes.guard now may call error, and so may 1 definition this change leaves alone: user.guarded
+  heap_grow now may call error, through sj_raise_text -> sj_raise_text_value, and so may 1 definition this change leaves alone: limits_tighten
   shapes.say now may do I/O, and so may 1 definition this change leaves alone: user.said
 
 What the lowerer makes of the kernel, the port, the programs lowered as tests, and the typed code of the libraries, of the typed programs among the tests and of the tests this change touches, with this checkout's host and kernel at both sides:
@@ -222,9 +224,10 @@ src/runtime/heap.c
         now reads field vm->count (written by heap_grow)
         no caller found
     changed function heap_grow
-        lines 5 -> 8: 3 added; line 3 changed
+        lines 5 -> 10: 5 added; line 3 changed
         now may collect, through vm_collect
-        now calls count_of, vm_collect, on_grow
+        now may call error, through sj_raise_text -> sj_raise_text_value
+        now calls count_of, sj_raise_text, vm_collect, on_grow
         now writes field vm->count (read by count_of, collect)
         called by limits_tighten
     added function on_grow
@@ -252,5 +255,6 @@ Links between areas
   new: shapes -> src/port: shapes.twice calls shen-jit.tack
   new: shapes -> colors: shapes.twice calls colors.paint
   new: src/runtime/heap.c -> src/runtime/vm.h: heap_grow calls count_of
+  new: src/runtime/heap.c -> src/runtime/raise.c: heap_grow calls sj_raise_text
   gone: front -> back: front.go calls back.relay
   gone: front -> legacy: front.stay calls legacy.keep

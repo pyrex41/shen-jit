@@ -573,7 +573,24 @@ def exercise_bases_and_export(root):
     run(JIT, repo, "eval", "-e", adapters[0], "-e", adapters[1], "-m", "git", "-e",
         f'(let R (git.open-repo ".") (git.export-tree! R (git.resolve-revision R "HEAD") "{exported}"))',
         error="file in the way")
-    print("PASS merge bases, criss-cross and unrelated, and a tree written out as git archive writes it")
+    # A link the tree makes, a link and a directory of one name, or a link already in Dir, is not
+    # written through.
+    outside = root / "export-outside"
+    outside.mkdir()
+    target = git(repo, "hash-object", "-w", "--stdin", data=str(outside).encode()).strip().decode()
+    inner = git(repo, "hash-object", "-t", "tree", "-w", "--stdin", "--literally",
+                data=tree_bytes("100644", "x", object_id(repo, "HEAD:run.sh"))).strip().decode()
+    hostile = git(repo, "hash-object", "-t", "tree", "-w", "--stdin", "--literally",
+                  data=tree_bytes("120000", "a", target) + tree_bytes("40000", "a", inner)).strip().decode()
+    planted = root / "export-planted"
+    planted.mkdir()
+    (planted / "dir").symlink_to(outside)
+    for tree, into in ((hostile, root / "export-hostile"), ("HEAD", planted)):
+        run(JIT, repo, "eval", "-e", adapters[0], "-e", adapters[1], "-m", "git", "-e",
+            f'(let R (git.open-repo ".") (git.export-tree! R (git.resolve-revision R "{tree}") "{into}"))',
+            error="file in the way")
+    assert list(outside.iterdir()) == [], list(outside.iterdir())
+    print("PASS merge bases, criss-cross and unrelated, and a tree written out as git archive writes it, not through links")
 
 
 def exercise_rollback(root):

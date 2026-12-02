@@ -12,7 +12,8 @@
 # of the VM, also reached through a struct's field, a header's static function, a callback, a primitive's
 # arm and the second of two a function has for one primitive, one that only the lowerer names, as data,
 # and one removed that Shen still calls; a global and a callback declared in a file the change leaves
-# alone, one of which comes to collect through a function the change does touch; and an adapter whose
+# alone, one of which comes to collect, and to call error through C that makes the exception itself,
+# through a function the change does touch; and an adapter whose
 # bindings go wrong. The lowerer's output, from a stand-in for make generated: functions lowered
 # otherwise from the same KLambda, by more or fewer of an instruction and frame slots, in another order,
 # or with other constants, and one whose KLambda changed, one added and one gone, the page carrying some
@@ -271,6 +272,19 @@ void limits_reset(void)
 void limits_tighten(VM *vm)
 {
     heap_grow(vm);
+}
+EOF
+put src/runtime/raise.c << 'EOF'
+#include "vm.h"
+
+int sj_raise_text_value(VM *vm, const char *text, int value)
+{
+    return value;
+}
+
+int sj_raise_text(VM *vm, const char *text)
+{
+    return sj_raise_text_value(vm, text, 0);
 }
 EOF
 put src/runtime/heap.c << 'EOF'
@@ -668,6 +682,8 @@ static void on_grow(void)
 void heap_grow(VM *vm)
 {
     vm->limit = count_of(vm) * 2 + heap_floor;
+    if (vm->limit > 4096)
+        sj_raise_text(vm, "heap full");
     vm_collect(vm, 1);
     vm->count = 0;
     at_exit(limits_reset);
@@ -869,8 +885,9 @@ for field in '"said":["describe now gives what measures gives, which sized and p
     if ! grep -qF "$field" "$dir/commit.html"; then echo "change-map: FAIL the commit's page has no $field"; status=1; fi
 done
 # The history server (tools/change-history.shen) over the same repository, asked through Python 3: the
-# list has both commits, the commit's map is made, with the same outcomes, its log has the steps the
-# waiting page shows, a reversed range is refused, and the list then marks the map made.
+# list has both commits and the tag of the first, past a tag that does not read, the commit's map is
+# made, with the same outcomes, its log has the steps the waiting page shows, a reversed range is
+# refused, and the list then marks the map made.
 if command -v python3 > /dev/null; then
     fetch() { # PATH FILE: the body into FILE, and the status printed
         python3 -I -c 'import sys, urllib.error, urllib.request
@@ -881,6 +898,8 @@ except urllib.error.HTTPError as e:
 open(sys.argv[2], "wb").write(body)
 print(code)' "http://127.0.0.1:$port$1" "$2"
     }
+    git tag -a -m first first-tag HEAD~1
+    printf 'object\n' | git hash-object -t tag -w --stdin --literally > .git/refs/tags/broken
     "$SHEN" script "$here/tools/change-history.shenmod" "$SHEN" > /dev/null 2> "$dir/server.err" &
     server=$!
     trap 'kill $server 2> /dev/null || true; rm -rf "$dir"' EXIT
@@ -895,7 +914,8 @@ print(code)' "http://127.0.0.1:$port$1" "$2"
     second=$(git rev-parse HEAD)
     code=$(fetch / "$dir/list.html") || code=none
     if [ "$code" != 200 ] || ! grep -qF ">change</a>" "$dir/list.html" ||
-       ! grep -qF 'base <span class="dim">(the first commit)</span>' "$dir/list.html"; then
+       ! grep -qF 'base <span class="dim">(the first commit)</span>' "$dir/list.html" ||
+       ! grep -qF '<tr class="tag"><td colspan="6">first-tag</td></tr>' "$dir/list.html"; then
         echo "change-map: FAIL the history server's list ($code) lacks a commit"; status=1
     fi
     for i in $(seq 1 600); do

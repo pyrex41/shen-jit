@@ -65,10 +65,12 @@
          _ (ensure (not (= Mode 57344)) (cn "switch would change a submodule: " (entry.path E)))
          Body (require-type Repo (entry.id E) "blob")
       (if (and (= Mode 40960) (config-bool Repo "core.symlinks" true))
-          (ensure (and (> (buffer.length Body) 0) (<= (buffer.length Body) 4095)
-                       (= (find-byte Body 0 0 (buffer.length Body)) (buffer.length Body)))
-                  (cn "invalid symlink target in " (entry.path E)))
+          (ensure (link-target? Body) (cn "invalid symlink target in " (entry.path E)))
           true)))
+
+\\ Whether a link's blob can be its target: not empty, at most 4095 bytes and without a NUL.
+(define link-target?
+  Body -> (let N (buffer.length Body) (and (> N 0) (<= N 4095) (= (find-byte Body 0 0 N) N))))
 
 \\ The paths a switch would lose local changes at, and those where an untracked file is in
 \\ the way, as (@p Overwritten Untracked).
@@ -316,25 +318,37 @@
 
 \\ Writes the files of a tree, or a commit's, under Dir, as an archive of it unpacks: its directories, its
 \\ files with their executable bit, its links as links where core.symlinks allows, else as files of their
-\\ targets, and a submodule as an empty directory. Dir may exist, but not a file in the way. Gives the
-\\ number of files and links written.
+\\ targets, and a submodule as an empty directory. Dir may exist, but not a file or link in the way. Gives
+\\ the number of files and links written.
 (define export-tree!
-  Repo Id Dir -> (do (folders Dir) (export-entries! Repo (tree-entries Repo (as-tree Repo Id)) Dir 0)))
+  Repo Id Dir -> (do (folders Dir) (export-entries! Repo (tree-entries Repo (as-tree Repo Id)) Dir 0 0)))
 
 (define export-entries!
-  _ [] _ N -> N
-  Repo [E | Es] Dir N -> (export-entries! Repo Es Dir (export-entry! Repo E (fs.join Dir (tree-entry.name E)) N)))
+  _ [] _ _ N -> N
+  Repo [E | Es] Dir Depth N ->
+    (export-entries! Repo Es Dir Depth (export-entry! Repo E (fs.join Dir (tree-entry.name E)) Depth N)))
 
 (define export-entry!
-  Repo E Path N ->
+  Repo E Path Depth N ->
     (let Mode (tree-entry.mode E)
-      (cases (= Mode 16384) (do (folders Path) (export-entries! Repo (tree-entries Repo (tree-entry.id E)) Path N))
-             (= Mode 57344) (do (folders Path) N)
+      (cases (= Mode 16384) (do (ensure (< Depth 256) "too many tree levels")
+                                (export-folder! Path)
+                                (export-entries! Repo (tree-entries Repo (tree-entry.id E)) Path (+ Depth 1) N))
+             (= Mode 57344) (do (export-folder! Path) N)
              true (let Body (require-type Repo (tree-entry.id E) "blob")
                        _ (if (and (= Mode 40960) (config-bool Repo "core.symlinks" true))
-                             (unwrap (fs.symlink (buffer.string Body) Path))
+                             (do (ensure (link-target? Body) (cn "invalid symlink target in " Path))
+                                 (unwrap (fs.symlink (buffer.string Body) Path)))
                              (ensure (write-new Path Body (if (= Mode 33261) 511 438)) (cn "file in the way: " Path)))
                     (+ N 1)))))
+
+\\ A directory of the tree, made where nothing is: a link there would take what the tree puts below it
+\\ out of Dir, and the tree can make one itself, as a link A before a directory a on a disk that ignores
+\\ case, or a link and a directory of one name.
+(define export-folder!
+  Path -> (let Kind (node Path)
+            (do (ensure (element? Kind [directory absent]) (cn "file in the way: " Path))
+                (if (= Kind absent) (folders Path) true))))
 
 \\ The merged entries at Path, or the path itself when both sides changed it differently.
 (define merge-path

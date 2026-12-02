@@ -332,18 +332,35 @@
 \\ How long the map may still take, in ms: what CHANGE_MAP_SECONDS gives it from its start, else a day.
 \\ Every wait here keeps to it, so that a map given a time leaves nothing running once it is over.
 (define left
-  -> (let Ms (shen-jit.truncate (* 1000 (- (value *deadline*) (get-time unix))))
-       (if (> Ms 0) Ms 0)))
+  -> (ms-until (value *deadline*)))
 
+(define ms-until
+  Time -> (let Ms (shen-jit.truncate (* 1000 (- Time (get-time unix))))
+            (if (> Ms 0) Ms 0)))
+
+\\ When two runs started at once must end: two minutes on, or the map's end where that comes first, as
+\\ waiting two minutes for each in turn would give the second four.
+(define two-minutes
+  -> (min (+ (get-time unix) 120) (value *deadline*)))
+
+\\ Each child is in *running* until it is waited for, so that where a step fails with two started, or a
+\\ wait fails, cleanup stops what still runs before it removes the directory those write into.
 (define start
-  Program Args Options -> (ok! Program (process.spawn Program Args Options)))
+  Program Args Options -> (let Child (ok! Program (process.spawn Program Args Options))
+                               _ (set *running* [Child | (value *running*)])
+                            Child))
 
 \\ The exit code of Child, once it ends, or stopped where it runs past Ms and its group is killed.
 (define finish
   Child Ms -> (let Status (ok! "wait" (process.wait Child Ms))
                    Code (if (empty? Status) (stop Child) (code-of (hd Status)))
                    _ (process.close Child)
+                   _ (set *running* (remove Child (value *running*)))
                 Code))
+
+\\ A child a failed step left running, stopped, as far as it can be.
+(define stop-left
+  Child -> (trap-error (do (stop Child) (process.close Child)) (/. E skip)))
 
 (define stop
   Child -> (do (process.kill Child) (ok! "wait" (process.wait Child 60000)) stopped))
@@ -1073,7 +1090,8 @@
                Programs (typed-programs Here)
                Runs [(typed-run G "base" BaseTree (fs.join BaseTree "build/shen-jit") Programs)
                      (typed-run G "head" Here (if Commit (fs.join Here "build/shen-jit") (slot G 0)) Programs)]
-               Ran (mapcan (/. R (typed-ran (finish (hd R) (min 120000 (left))) Dir (hd (tl R)))) Runs)
+               Until (two-minutes)
+               Ran (mapcan (/. R (typed-ran (finish (hd R) (ms-until Until)) Dir (hd (tl R)))) Runs)
             (if (cons? Ran)
                 (do (write-text (fs.join Dir "typed-failed") (unlines Ran)) false)
                 (do (typed-tests G BaseTree Commit Changed) true))))))
@@ -1107,7 +1125,7 @@
     (let Here (slot G 3)
          Touched (mapcan (/. Row (let P (hd (tl Row)) (if (and (element? (hd Row) ["M" "A"]) (prefix? "tests/" P)) [P] [])))
                          Changed)
-         Tests (dedupe (mapcan (/. F (if (suffix? ".shen" F) (typed-test Here F) [])) Touched))
+         Tests (firsts (mapcan (/. F (if (suffix? ".shen" F) (typed-test Here F) [])) Touched))
       (if (empty? Tests)
           skip
           (let _ (map (/. F (copy-into Here F BaseTree)) Touched)
@@ -1141,7 +1159,8 @@
     (let Name (make-string "test-~A" N)
          Runs [(typed-test-run G "base" BaseTree (fs.join BaseTree "build/shen-jit") F Run Name)
                (typed-test-run G "head" (slot G 3) HeadBin F Run Name)]
-         _ (map (/. R (typed-test-ended G (finish (hd R) (min 120000 (left))) (hd (tl R)) F Name)) Runs)
+         Until (two-minutes)
+         _ (map (/. R (typed-test-ended G (finish (hd R) (ms-until Until)) (hd (tl R)) F Name)) Runs)
       (typed-test-runs G BaseTree HeadBin Tests (+ N 1))))
 
 \\ F run as Run runs it, from Tree, or from Tree/build where it loads ../F. Gives [Child Side].
@@ -1558,6 +1577,7 @@
          _ (set *started* (get-time unix))
          _ (set *deadline* (+ (value *started*) (if (= Seconds "") 86400 (hd (read-from-string Seconds)))))
          _ (set *progress* (not (= (getenv "CHANGE_MAP_PROGRESS") "")))
+         _ (set *running* [])
          Dir (if (= Kept "") (temp-directory "change-map") (do (remove-tree Kept) (mkdirs Kept) (absolute-path Kept)))
          G (vector 5)
          _ (vector-> G 1 Shen)
@@ -1574,7 +1594,8 @@
   G I -> (<-vector G (+ I 1)))
 
 (define cleanup
-  Tree Dir Kept -> (do (if (= (<-vector Tree 1) "") skip (remove-tree (<-vector Tree 1)))
+  Tree Dir Kept -> (do (map (fn stop-left) (value *running*))
+                       (if (= (<-vector Tree 1) "") skip (remove-tree (<-vector Tree 1)))
                        (if (= Kept "") (remove-tree Dir) skip)))
 
 (define gather-mode

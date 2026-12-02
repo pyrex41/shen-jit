@@ -947,10 +947,10 @@
 \\ themselves and spreads to their callers: a C function's by its calls, not the callbacks it names, and
 \\ a Shen definition's by its calls and the functions it passes. They are: collect, where a C function
 \\ reaches vm_collect, as check-roots finds it; call error, Shen's error or simple-error, or the C that
-\\ raises, sj_raise_value, though not what a primitive raises in C, which near every definition may; do
-\\ I/O, through the kernel's streams and files; write state, a global or a property; and call C, through
-\\ a binding. For each side, [Effect Dict] for each, the dict from what may do it to the
-\\ next on its way, "" for what does it itself.
+\\ raises, sj_raise_value and sj_raise_text_value, which each make the exception, though not what a
+\\ primitive raises in C, which near every definition may; do I/O, through the kernel's streams and
+\\ files; write state, a global or a property; and call C, through a binding. For each side, [Effect
+\\ Dict] for each, the dict from what may do it to the next on its way, "" for what does it itself.
 (define effects
   Ix Records -> (map (/. E [(hd E) (spread-effect Ix (hd (tl E)))]) (effect-starts Ix Records)))
 
@@ -958,7 +958,7 @@
   Ix Records -> (let Shen (filter (/. R (and (not (= (rec-kind R) "")) (not (c-file? (rec-file R))))) Records)
                      Calling (/. Names (map (fn rec-name) (filter (/. R (any? (/. N (element? N Names)) (rec-calls R))) Shen)))
                   [["collect" (c-named Ix "vm_collect")]
-                   ["call error" (append (c-named Ix "sj_raise_value") (Calling ["error" "simple-error"]))]
+                   ["call error" (append (c-named Ix "sj_raise_value") (c-named Ix "sj_raise_text_value") (Calling ["error" "simple-error"]))]
                    ["do I/O" (Calling ["open" "close" "read-byte" "write-byte" "pr" "print" "output" "nl" "read-file"
                                        "read-file-as-string" "read-file-as-bytelist" "read-file-as-charlist"
                                        "write-to-file" "read" "lineread" "input" "input+" "y-or-n?"
