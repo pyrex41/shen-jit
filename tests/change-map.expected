@@ -10,6 +10,8 @@ shapes: 13 changed, 5 added, 2 removed, 2 other forms changed
   effects: describe no longer may write state; say now may do I/O; guard now may call error
   behaviour: describe and perimeter call or touch something else; push, show-box, trim and area keep their calls, data and effects; (use ...) added
   refactor: describe's calls moved into measures; arity of nudge 1 -> 2, with its callers changed too; type of gauge, with its callers changed too
+sums: 1 changed
+  behaviour: total keeps its calls, data and effects
 thing: 2 changed
   interface: bindings of c-count and c-open
   behaviour: c-open calls or touches something else
@@ -47,7 +49,7 @@ Look at first:
   new link: src/runtime/heap.c -> src/runtime/vm.h
   link gone: front -> back
   link gone: front -> legacy
-  primitive + changed: 6 Shen callers
+  primitive + changed: 7 Shen callers
   primitive shen-jit.wobble changed: called by user.wobbled
   primitive shen-jit.emit changed: no Shen caller found; named as data by emits
 
@@ -56,15 +58,16 @@ What it changes in what other code may do:
   shapes.guard now may call error, and so may 1 definition this change leaves alone: user.guarded
   shapes.say now may do I/O, and so may 1 definition this change leaves alone: user.said
 
-What the lowerer makes of the kernel, the port and the programs lowered as tests, none of them typed, with this checkout's host and kernel at both sides:
-  4 of 7 functions lowered otherwise from the same KLambda: kernel 4
-  in them, instructions 11 -> 9 (move -2), frame slots 17 -> 15
+What the lowerer makes of the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests, with this checkout's host and kernel at both sides:
+  5 of 10 functions lowered otherwise from the same KLambda: kernel 4, typed programs 1
+  in them, instructions 16 -> 14 (move -2), frame slots 22 -> 20
     2 functions: move -2, slots -2 (f and f2)
-    1 function: as many of each instruction, in another order or with other operands (h)
+    2 functions: as many of each instruction, in another order or with other operands (h and doubled)
     1 function: the same instructions, with other constants, nested code or inline body (c)
-  1 whose KLambda changed: shen-jit.tick
+  2 whose KLambda changed: shen-jit.tick and sums.total
   1 added: k
   1 gone: old
+  typed code did not load at the head, so left out at both sides: colors (undefined function colors.bright?)
 
 colors
   lib/colors.shen (new): 3 define, 1 declare, 1 datatype
@@ -150,6 +153,11 @@ shapes
     removed define spare
     removed define old-helper
         STILL CALLED BY (shapes-check ...) in tests/shapes-checks.shen
+sums
+  lib/sums.shen
+    changed define total
+        clauses: clause 1's body changed
+        called by doubled
 thing
   lib/thing.shen
     changed define-foreign c-count
@@ -227,7 +235,7 @@ src/runtime/prims.c
         no caller found
     changed function arith
         lines: line 9 changed
-        primitive + changed (P_ADD); called by (counter-check ...) in tests/counter-checks.shen, plain.double, counter.next, shen-jit.tock, shapes.nudge, shapes.area
+        primitive + changed (P_ADD); called by (counter-check ...) in tests/counter-checks.shen, plain.double, counter.next, shen-jit.tock, sums.total, shapes.nudge, shapes.area
         no caller found
 lib/thing.c
     changed function helper

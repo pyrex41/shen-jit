@@ -110,6 +110,7 @@ summary.codes:hover { color: var(--ink); }
 .ins.prim { border-left-color: #3b7dd8; }
 .ins.call { border-left-color: var(--data); }
 .ins.ctl { border-left-color: var(--changed); }
+.ins.reg { border-left-color: #9b6bd6; }
 .ins.data { border-left-color: var(--same); }
 .cell.del .ins { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--removed) 60%, transparent); }
 .inside { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
@@ -607,15 +608,18 @@ const memberBlocks = (members, showCallers) => {
     if (low.failed) box.append(el('p', 'quiet', 'What the lowerer makes was not compared: ' + low.failed));
     else if (!low.lowered)
       box.append(el('p', null, 'The lowerer makes the same code as before for all ' + low.functions +
-                    ' functions of the kernel, the port and the programs lowered as tests, none of them typed, whose KLambda is the same.'));
+                    ' functions of ' + low.of + ', whose KLambda is the same.'));
     else {
       const p = el('p', null, 'The lowerer makes other code from the same KLambda for ' + low.lowered + ' of the ' + low.functions +
-                   ' functions of the kernel, the port and the programs lowered as tests, none of them typed: ');
-      const a = el('a', null, low.groups.length === 1 ? 'one kind of change' : low.groups.length + ' kinds of change');
+                   ' functions of ' + low.of + ': ');
+      const kinds = low.groups.reduce((n, g) => n + (g.kinds || 1), 0);
+      const a = el('a', null, kinds === 1 ? 'one kind of change' : kinds + ' kinds of change');
       a.href = '#lowerer';
       p.append(a, document.createTextNode(', drawn below.'));
       box.append(p);
     }
+    if (low.typed) box.append(el('p', 'quiet', 'Typed code was not compared: ' + low.typed));
+    for (const u of low.unloaded || []) box.append(el('p', 'quiet', 'Typed code that ' + u + '.'));
   }
   const rows = (report.outcomes || []).flatMap(f => f.cases.flatMap(c => c.rows));
   if (rows.length) {
@@ -793,15 +797,18 @@ const memberBlocks = (members, showCallers) => {
     else if (op === 'capture') { rest = [args[1]]; }
     else if (op === 'closure') { rest = [(args.length - 2) + ' captured']; }
     else if (op === 'inline') { name = 'inline ' + args[0]; rest = []; kind = 'ctl'; }
-    else if (['label', 'jump', 'jump-if-false', 'return', 'push-handler', 'pop-handler', 'exception', 'entry', 'jump-unless-entry'].includes(op)) {
+    else if (['label', 'jump', 'jump-if-false', 'return', 'push-handler', 'pop-handler', 'exception', 'entry', 'jump-unless-entry', 'loop', 'again'].includes(op)
+             || /^(word|float)-unless/.test(op)) {
       kind = 'ctl'; rest = op === 'return' ? vals : [];
     }
+    else if (/^(word-|float-|fix)/.test(op)) kind = 'reg';
     const key = op === 'capture' || op === 'closure' ? op : [op, name, ...rest].join(' ');
     return { key, name, rest, kind, raw: shown(ins, 1e9) };
   };
-  const insEl = x => {
-    const e = el('span', 'ins ' + x.kind, x.name);
-    if (x.rest.length) e.append(el('span', 'arg', x.rest.join(' ')));
+  // An instruction drawn by what it does, or as written, registers and all, where only they differ.
+  const insEl = (x, raw) => {
+    const e = el('span', 'ins ' + x.kind, raw ? x.raw.slice(1, -1) : x.name);
+    if (!raw && x.rest.length) e.append(el('span', 'arg', x.rest.join(' ')));
     e.title = x.raw;
     return e;
   };
@@ -812,8 +819,8 @@ const memberBlocks = (members, showCallers) => {
     k.codes.forEach((s, n) => codes(s, where.concat([codeOf(s).name + (k.codes.length > 1 ? ' ' + (n + 1) : '')]), acc));
     return acc;
   };
-  const lanes = (a, b) => {
-    const ops = align(a.map(x => x.key), b.map(x => x.key));
+  const lanes = (a, b, raw) => {
+    const ops = align(a.map(x => raw ? x.raw : x.key), b.map(x => raw ? x.raw : x.key));
     const wrap = el('div');
     const map = el('div', 'minimap');
     for (const o of ops) map.append(el('span', o.t));
@@ -826,7 +833,7 @@ const memberBlocks = (members, showCallers) => {
         const run = ops.slice(i, j).map(o => b[o.j]);
         if (run.length <= 2) for (const o of ops.slice(i, j)) {
           const l = el('div', 'cell'), r = el('div', 'cell');
-          l.append(insEl(a[o.i])); r.append(insEl(b[o.j]));
+          l.append(insEl(a[o.i], raw)); r.append(insEl(b[o.j], raw));
           grid.append(l, r);
         } else {
           const line = el('div', 'same');
@@ -834,7 +841,7 @@ const memberBlocks = (members, showCallers) => {
           line.append(el('span', null, run.length + ' the same'), el('span', 'peek', names));
           const all = el('div', 'shown');
           all.hidden = true;
-          run.forEach(x => all.append(insEl(x)));
+          run.forEach(x => all.append(insEl(x, raw)));
           line.addEventListener('click', () => { all.hidden = !all.hidden; });
           grid.append(line, all);
         }
@@ -842,8 +849,8 @@ const memberBlocks = (members, showCallers) => {
         while (j < ops.length && ops[j].t !== 'same') j++;
         const dels = ops.slice(i, j).filter(o => o.t === 'del'), adds = ops.slice(i, j).filter(o => o.t === 'add');
         const l = el('div', 'cell ' + (dels.length ? 'del' : 'empty')), r = el('div', 'cell ' + (adds.length ? 'add' : 'empty'));
-        dels.forEach(o => l.append(insEl(a[o.i])));
-        adds.forEach(o => r.append(insEl(b[o.j])));
+        dels.forEach(o => l.append(insEl(a[o.i], raw)));
+        adds.forEach(o => r.append(insEl(b[o.j], raw)));
         grid.append(l, r);
       }
       i = j;
@@ -862,10 +869,17 @@ const memberBlocks = (members, showCallers) => {
       holder.append(t, kl);
     }
     const A = codes(sexp(s.before)[2], [], []), B = codes(sexp(s.after)[2], [], []);
+    const pairs = [];
+    for (let n = 0; n < Math.max(A.length, B.length); n++)
+      pairs.push([A[n] || { where: B[n].where, k: { slots: 0 }, ins: [] }, B[n] || { where: A[n].where, k: { slots: 0 }, ins: [] }]);
+    const differs = (a, b, f) => a.ins.map(f).join('\n') !== b.ins.map(f).join('\n') || a.k.slots !== b.k.slots;
+    // Where nothing differs but the registers, as when typed code keeps a value in another, those are drawn.
+    const raw = !pairs.some(([a, b]) => differs(a, b, x => x.key));
+    if (raw) holder.append(el('p', 'inside', 'Only the registers differ, so the instructions are drawn as written.'));
     const same = [];
-    for (let n = 0; n < Math.max(A.length, B.length); n++) {
-      const a = A[n] || { where: B[n].where, k: { slots: 0 }, ins: [] }, b = B[n] || { where: a.where, k: { slots: 0 }, ins: [] };
-      const differ = a.ins.map(x => x.key).join('\n') !== b.ins.map(x => x.key).join('\n') || a.k.slots !== b.k.slots;
+    for (let n = 0; n < pairs.length; n++) {
+      const [a, b] = pairs[n];
+      const differ = differs(a, b, x => raw ? x.raw : x.key);
       if (!differ) { same.push(a.where.length ? a.where.join(' › ') : 'its own instructions'); continue; }
       const head = el('div', 'codehead');
       head.append(el('b', null, [s.name, ...a.where].join(' › ')));
@@ -875,7 +889,7 @@ const memberBlocks = (members, showCallers) => {
       head.append(c);
       if (!A[n]) head.append(el('span', 'badge added', 'new'));
       if (!B[n]) head.append(el('span', 'badge removed', 'gone'));
-      holder.append(head, lanes(a.ins, b.ins));
+      holder.append(head, lanes(a.ins, b.ins, raw));
     }
     if (same.length)
       holder.append(el('p', 'inside', 'The same: ' + (same.length <= 3 ? listing(same) : (same[0] === 'its own instructions' ? 'its own instructions and ' + (same.length - 1) : same.length) + ' nested code objects') + '.'));
@@ -884,15 +898,24 @@ const memberBlocks = (members, showCallers) => {
     box.append(el('h2', 'section-title', 'What the lowerer now makes otherwise'));
     box.append(el('p', 'section-sub', 'The same KLambda, other code: each kind of change, with one of its functions drawn, its instructions before and after side by side, matched by what they do, registers left out. A line stands for instructions that stayed; click it to show them.'));
     const keys = el('div', 'keys');
-    for (const [kind, text] of [['prim', 'primitive'], ['call', 'call'], ['ctl', 'control'], ['data', 'move, constant, closure']])
+    for (const [kind, text] of [['prim', 'primitive'], ['call', 'call'], ['ctl', 'control'], ['reg', 'in registers'], ['data', 'move, constant, closure']])
       keys.append(el('span', 'ins ' + kind, text));
     box.append(keys);
     low.groups.forEach(g => {
       const card = el('div', 'lgroup');
       const h = el('h3');
       h.append(el('span', null, count(g.count, 'function', 'functions')));
-      if (g.deltas) for (const [op, d] of g.deltas)
-        h.append(el('span', 'delta ' + (d > 0 ? 'more' : 'fewer'), (d > 0 ? '+' : '−') + Math.abs(d) + ' ' + (op === 'slots' ? 'frame slots' : String(op).replace(/^shen-jit\./, ''))));
+      // The largest changes first, eight of them, as a change to typed code may move twenty kinds of instruction.
+      const delta = ([op, d]) => (d > 0 ? '+' : '−') + Math.abs(d) + ' ' + (op === 'slots' ? 'frame slots' : String(op).replace(/^shen-jit\./, ''));
+      if (g.deltas) {
+        const ds = [...g.deltas].sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
+        for (const x of ds.slice(0, 8)) h.append(el('span', 'delta ' + (x[1] > 0 ? 'more' : 'fewer'), delta(x)));
+        if (ds.length > 8) {
+          const more = el('span', 'delta even', (ds.length - 8) + ' more');
+          more.title = ds.slice(8).map(delta).join(', ');
+          h.append(more);
+        }
+      }
       else h.append(el('span', 'delta even', g.what));
       card.append(h);
       const specs = g.specimens || [];
@@ -1467,10 +1490,12 @@ for (const [id, e] of nodeEls) {
     // lists them all where its line names only some.
     const low = report.lowered;
     if (low) {
-      panel.append(el('h3', null, 'What the lowerer makes of the kernel, the port and the programs lowered as tests, none of them typed'));
+      panel.append(el('h3', null, 'What the lowerer makes of ' + low.of));
       if (low.failed) panel.append(el('p', 'calm', 'Not compared: ' + low.failed));
       else {
         for (const l of low.lines) panel.append(el('div', 'area', l));
+        if (low.typed) panel.append(el('div', 'area', 'typed code not compared: ' + low.typed));
+        for (const u of low.unloaded || []) panel.append(el('div', 'area', 'typed code ' + u));
         if (low.groups.length) {
           const ul = el('ul');
           for (const g of low.groups) {

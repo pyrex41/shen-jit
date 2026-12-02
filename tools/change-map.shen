@@ -632,7 +632,11 @@
 (define rec-reads [_ _ _ _ _ [_ _ R _ _] _] -> R)
 (define rec-mentions [_ _ _ _ _ [_ _ _ M _] _] -> M)
 (define rec-arities [_ _ _ _ _ [_ _ _ _ A] _] -> A)
-(define rec-iface [_ _ _ _ _ _ I] -> I)
+\\ A record's interface, [] for none, as a definition the change adds or removes has no record at one side
+\\ and may yet be called at both, as one moved from a file the map does not read.
+(define rec-iface
+  [_ _ _ _ _ _ I] -> I
+  _ -> [])
 
 \\ An index of a revision's records: [Defined Structs Writers Callers Readers Raw Named Reach], dicts from a name to
 \\ the records defining it, a defstruct's name to true, "property K" or "global G" to the records
@@ -3174,17 +3178,72 @@
 \\ What the lowerer makes
 
 \\ The code the lowerer makes at each side, where change-map-gather.shen made it, of the kernel, the port and
-\\ the programs lowered as tests, compared by function: those whose KLambda is the same but whose code is not,
-\\ grouped by which instructions they have more or fewer of, and frame slots, each group with a few of its
-\\ functions' code for the page to draw, and those whose KLambda changed, added or gone. false where it was
-\\ not made; [obj ["failed" Text]] where making it failed.
+\\ the programs lowered as tests, and of the typed code of the libraries and of the typed programs among the
+\\ tests, typed/ in DIR/lowered, which each side's own build lowered; compared by function: those whose
+\\ KLambda is the same but whose code is not, grouped by which instructions they have more or fewer of, and
+\\ frame slots, each group with a few of its functions' code for the page to draw, and those whose KLambda
+\\ changed, added or gone; "of" says what was compared, "typed" why the typed code was not, from
+\\ DIR/typed-failed, and "unloaded" what of it did not load at one side (unloaded). false where it was not
+\\ made; [obj ["failed" Text] ["of" Of]] where making it failed.
 (define lowered
   Dir -> (let Failed (trap-error (lines-of (path-in Dir "lowered-failed")) (/. E []))
               Files (trap-error (lines-of (path-in Dir "lowered")) (/. E none))
-           (cases (cons? Failed) [obj ["failed" (join " " Failed)]]
+              Typed (trap-error (lines-of (path-in Dir "typed-failed")) (/. E []))
+           (cases (cons? Failed) [obj ["failed" (join " " Failed)] ["of" (lowered-scope false)]]
                   (= Files none) false
-                  true (let L (compare-lowered (mapcan (/. F (lowered-file Dir F)) Files))
-                         (append L [["lines" (lowered-lines L)] ["after" (lowered-after L)]])))))
+                  true (let Unloaded (unloaded Dir)
+                            Left (hd Unloaded)
+                            L (compare-lowered (filter (/. F (not (and (starts-with? "typed " (hd F))
+                                                                       (dict-get Left (nth 2 F) false))))
+                                                       (mapcan (/. F (lowered-file Dir F)) Files)))
+                         (append L [["of" (lowered-scope (any? (/. F (starts-with? "typed/" F)) Files))]
+                                    ["typed" (join " " Typed)] ["unloaded" (hd (tl Unloaded))]
+                                    ["lines" (lowered-lines L)] ["after" (lowered-after L)]])))))
+
+\\ What did not load at one side of the typed code, from each side's build/typed/loads, a line for each
+\\ module or program it loaded: [Left Lines], a dictionary of the names to leave out at both sides, those
+\\ of each that did not load at either, and a line for each side and reason, of those that did not load
+\\ there alone, as where the base's lowerer fails on a module that the change mends. Those that fail at
+\\ both, as tests/typed/unrequired.shenmod does by design, it leaves out unsaid.
+(define unloaded
+  Dir -> (let Base (loads-of Dir "base")
+              Head (loads-of Dir "head")
+              Failed (dedupe (map (fn hd) (filter (/. L (not (= (nth 2 L) ""))) (append Base Head))))
+              Left (shen.dict 1024)
+              _ (map (/. L (if (element? (hd L) Failed) (map (/. N (shen.dict-> Left N true)) (nth 3 L)) [])) (append Base Head))
+           [Left (append (alone "base" Base Head) (alone "head" Head Base))]))
+
+\\ [What Reason Names] for each line of a side's loads, split by index, as split-on takes a second for a
+\\ library's thousands of names.
+(define loads-of
+  Dir Side -> (map (/. L (let Fs (tab-fields L) [(hd Fs) (nth 2 Fs) (byte-split (nth 3 Fs) [32])]))
+                   (byte-split (trap-error (read-file-as-string (path-in Dir (make-string "lower-~A/build/typed/loads" Side)))
+                                           (/. E ""))
+                               [10])))
+
+\\ The pieces of S between tabs, the empty ones kept.
+(define tab-fields
+  S -> (tab-fields-from S 0 0 (shen-jit.bytes-length S) []))
+
+(define tab-fields-from
+  S Start I N Acc -> (reverse [(shen-jit.bytes->string S Start (- I Start)) | Acc]) where (>= I N)
+  S Start I N Acc -> (tab-fields-from S (+ I 1) (+ I 1) N [(shen-jit.bytes->string S Start (- I Start)) | Acc])
+                       where (= (shen-jit.u8 S I) 9)
+  S Start I N Acc -> (tab-fields-from S Start (+ I 1) N Acc))
+
+\\ The loads that failed at Side and not at the other, a line for each reason.
+(define alone
+  Side Mine Other -> (let Failed (/. Ls (filter (/. L (not (= (nth 2 L) ""))) Ls))
+                          Theirs (map (fn hd) (Failed Other))
+                          Only (filter (/. L (not (element? (hd L) Theirs))) (Failed Mine))
+                       (map (/. R (make-string "did not load at the ~A, so left out at both sides: ~A (~A)" Side
+                                               (brief (map (fn hd) (filter (/. L (= (nth 2 L) R)) Only))) R))
+                            (dedupe (map (/. L (nth 2 L)) Only)))))
+
+\\ What the comparison covers, with typed code or without.
+(define lowered-scope
+  true -> "the kernel, the port, the programs lowered as tests, and the typed code of the libraries and of the typed programs among the tests"
+  false -> "the kernel, the port and the programs lowered as tests, none of them typed")
 
 \\ For each function of a file, [Corpus Name BaseCode HeadCode BaseForm HeadForm], each the bytes of its
 \\ line, [] where a side has none.
@@ -3203,6 +3262,8 @@
   "stage0/lower" -> "lowerer"
   "bench/programs" -> "benchmark programs"
   "kl/ops" -> "instruction tests"
+  "typed/libraries" -> "typed libraries"
+  "typed/programs" -> "typed programs"
   _ -> "kernel")
 
 (define line-of
@@ -3238,15 +3299,13 @@
 (define lowered-lines
   L -> (let N (field L "functions") K (field L "lowered") I (field L "instructions") S (field L "slots")
             Ops (field I "ops")
-            Shown (map (/. D (make-string "~A ~A" (hd D) (signed (hd (tl D))))) (take 6 Ops))
-            More (if (> (length Ops) 6) [(make-string "~A more" (- (length Ops) 6))] [])
             Same (- N (+ K (length (field L "source")) (length (field L "added"))))
          (if (= K 0)
              [(make-string "the same code for each of the ~A functions whose KLambda stayed" Same)]
              [(make-string "~A of ~A functions lowered otherwise from the same KLambda: ~A" K N
                            (join ", " (map (/. C (make-string "~A ~A" (field C "corpus") (field C "count"))) (field L "corpora"))))
               (make-string "in them, instructions ~A -> ~A~A, frame slots ~A -> ~A" (field I "before") (field I "after")
-                           (if (empty? Ops) "" (make-string " (~A)" (listing (append Shown More))))
+                           (if (empty? Ops) "" (make-string " (~A)" (largest Ops)))
                            (field S "before") (field S "after"))])))
 
 (define group-text
@@ -3284,8 +3343,9 @@
   _ -> [[] 0 []])
 
 \\ Functions by which instructions, and slots, they have more of and which fewer: for each such shape,
-\\ most functions first, the sums of those changes and the functions; then those with as many of each,
-\\ other instructions in their place or other operands; then those with the same instructions.
+\\ most functions first, the sums of those changes and the functions, eight of them and the rest as one, as
+\\ a change to how typed code is lowered may give some eighty; then those with as many of each, other
+\\ instructions in their place or other operands; then those with the same instructions.
 (define shape-groups
   Shapes -> (let Keyed (map (/. S [(shape-deltas (nth 2 S) (nth 3 S)) S]) Shapes)
                  Moved (filter (/. K (cons? (hd K))) Keyed)
@@ -3293,13 +3353,21 @@
                  Groups (map (/. Key (let In (filter (/. K (= (map (/. D [(hd D) (sign (hd (tl D)))]) (hd K)) Key)) Moved)
                                        [(length In) (summed (map (fn hd) In)) (map (/. K (hd (tl K))) In)]))
                              Keys)
+                 Sorted (by-size Groups [])
+                 Shown (if (> (length Sorted) 9) (take 8 Sorted) Sorted)
+                 Rest (if (> (length Sorted) 9) (drop-list 8 Sorted) [])
                  Same (filter (/. K (empty? (hd K))) Keyed)
                  Reordered (filter (/. K (not (= (nth 3 (nth 2 (hd (tl K)))) (nth 3 (nth 3 (hd (tl K))))))) Same)
                  Other (filter (/. K (= (nth 3 (nth 2 (hd (tl K)))) (nth 3 (nth 3 (hd (tl K)))))) Same)
               (append (map (/. G [obj ["what" (deltas-text (hd (tl G)))] ["count" (hd G)]
                                       ["names" (map (/. S (hd S)) (nth 3 G))] ["deltas" (hd (tl G))]
                                       ["specimens" (specimens (nth 3 G))]])
-                           (by-size Groups []))
+                           Shown)
+                      (if (empty? Rest) []
+                          (let Ss (mapcan (/. G (nth 3 G)) Rest)
+                            [[obj ["what" (make-string "more or fewer instructions in ~A other ways" (length Rest))]
+                                  ["count" (length Ss)] ["kinds" (length Rest)] ["names" (map (fn hd) Ss)]
+                                  ["specimens" (specimens Ss)]]]))
                       (if (empty? Reordered) []
                           (let Ss (map (/. K (hd (tl K))) Reordered)
                             [[obj ["what" "as many of each instruction, in another order or with other operands"]
@@ -3351,7 +3419,27 @@
   [D | Ds] -> (map (/. P [(hd P) (sum-of (map (/. E (let Q (assoc (hd P) E) (if (empty? Q) 0 (hd (tl Q))))) [D | Ds]))]) D))
 
 (define deltas-text
-  Ds -> (join ", " (map (/. D (make-string "~A ~A" (hd D) (signed (hd (tl D))))) Ds)))
+  Ds -> (largest Ds))
+
+\\ Changes in counts, [Name Delta], the largest first, as a typed change may move forty instructions: six,
+\\ and how many more there are.
+(define largest
+  Ds -> (let Shown (map (/. D (make-string "~A ~A" (hd D) (signed (hd (tl D))))) (take 6 (by-magnitude Ds [])))
+          (if (> (length Ds) 6)
+              (make-string "~A and ~A more" (join ", " Shown) (- (length Ds) 6))
+              (join ", " Shown))))
+
+(define by-magnitude
+  [] Sorted -> Sorted
+  [D | Ds] Sorted -> (by-magnitude Ds (insert-magnitude D Sorted)))
+
+(define insert-magnitude
+  D [] -> [D]
+  D [E | Es] -> [D E | Es] where (> (magnitude D) (magnitude E))
+  D [E | Es] -> [E | (insert-magnitude D Es)])
+
+(define magnitude
+  [_ N | _] -> (if (< N 0) (- 0 N) N))
 
 (define signed
   N -> (make-string "+~A" N) where (> N 0)
@@ -4353,12 +4441,14 @@
 \\ What the lowerer makes now, where the change touches it.
 (define show-lowered
   false -> skip
-  L -> (do (output "What the lowerer makes of the kernel, the port and the programs lowered as tests, none of them typed, with this checkout's host and kernel at both sides:~%")
+  L -> (do (output "What the lowerer makes of ~A, with this checkout's host and kernel at both sides:~%" (field L "of"))
            (if (not (empty? (field L "failed")))
                (output "  not compared: ~A~%" (field L "failed"))
                (do (map (/. X (output "  ~A~%" X)) (field L "lines"))
                    (map (/. G (output "    ~A~%" (field G "text"))) (field L "groups"))
-                   (map (/. X (output "  ~A~%" X)) (field L "after"))))
+                   (map (/. X (output "  ~A~%" X)) (field L "after"))
+                   (if (= (field L "typed") "") skip (output "  typed code not compared: ~A~%" (field L "typed")))
+                   (map (/. X (output "  typed code ~A~%" X)) (field L "unloaded"))))
            (output "~%")))
 
 (define effect-text

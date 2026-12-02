@@ -195,7 +195,7 @@
                         (buffer.from-string
                           (cn-all (map (/. F (read-text (fs.join Tool F)))
                                        ["change-map-gather.shen" "change-map.shen" "change-map.html"
-                                        "check-roots.shen" "tree-sitter-c.sh"]))))))
+                                        "change-map-typed.shen" "check-roots.shen" "tree-sitter-c.sh"]))))))
 
 (define shen-of
   [Shen _ _ _ _] -> Shen)

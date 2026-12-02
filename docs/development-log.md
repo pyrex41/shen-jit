@@ -3493,6 +3493,47 @@ not, and where the same recursion runs 1,000,000 deep in an isolate spawned dire
 `shen-jit.on-error`, `shen-jit.call-target` or a global set there, two at once included. The history page, built in
 the handler, did that. The worker builds every page now, and a handler only passes the request on and the answer back.
 
+Typed code in the lowerer's view, the same day, at the owner's word. The view compared what `make generated` makes,
+none of it typed, so commits that change how typed code is lowered (`registers.shen`) read as the same code. Where a
+change touches the lowerer, the port or a program lowered as a test, each side's own shen-jit now lowers its typed
+code too: `tools/change-map-typed.shen` loads every module of that side's `lib/` and the typed programs among the
+head's tests (the descriptors under `tests/typed` and `tests/bench` with `tc+`, as the tests' other modules run
+their suites as they load) as a typed program's modules load, sealed and under `(optimise +)`, and writes each
+definition the typechecker annotated as `shen-jit.code` lowers it, with its annotated KLambda, as stage 0 writes
+its files. The base lowers the head's programs too, as a change to the lowerer shows best on the tests it adds:
+in `2e31ce29` they were all there was, `loop-read-after` with one `word-move` fewer and `loop-renamed` with other
+operands. The base's shen-jit is built in its archive (1.6 s), and the head's, for a commit, in its checkout, at
+once; the two runs take 2 s each, at once: 2,736 typed definitions of the libraries and 230 of the programs at
+main, 170 MB at most, under a 1 GB heap limit and killed after two minutes. The reader and the compilers of
+patterns number variables as they go, and `defstruct` its tags, so one more definition at a side renamed every
+later one, and two runs of one side differed in 1,026 lines; variables are renamed V1, V2 and on in the order
+they come, tags lose their number, and none differ now. Where only registers differ, as in `loop-renamed`, where
+matching with registers left out showed nothing, the page draws the instructions as written; `word-*`, `float-*`
+and `fix*` are drawn as a kind of their own.
+
+A module or program that does not load at one side is left out at both, and named with what stopped it, from
+what its load printed: before `63bd4c0c`, which mends it, the base's lowerer met a partial function,
+`float-call`, in six modules (`clock`, `fs`, `http/listener`, `http/server`, `process`, `process/io`) and in the two
+typed programs that commit changes, whose functions read as changed or added at the head, as the kernel's
+question whether to track it found nothing on standard input. Before `8e45c300` the base runs out of memory on
+`tests/typed/mutual.shenmod`, which that commit adds: in 56 s and with 13 GB under a 4 GB limit, hence 1 GB, under
+which it takes 16 s. A typed change gave up to 79 kinds of more and fewer instructions, in `521ea420`, a line
+each: the report lists the eight with the most functions and the rest as one, which the page draws too, and a
+group's changes come the largest first, six in the text and eight on the page, where they came by name, as the
+first six of 40 did.
+
+Over the 22 commits from `18f3283a` to `2e31ce29` that touch the lowerer, 10 now show typed code lowered
+otherwise, 8 of which read before as the same code: `79204115` 131 functions with 329 fewer `word-move`s,
+`521ea420` 413, `66f33e97` 67, `b0be87ad` 34 in another order, `d865a324` 28, `6158be40` 26 with 32 fewer
+`word-move`s, `b710e40d` and `8af54d1c` one each. Of the 9 still the same, `b04cf73e` and `bba8e374` are
+refactors, `18f3283a` comes before modules, and `e54e0cf5`, `13257742`, `887ca3b6` and `ff0f2187` change typed
+code that only tests load, from a test that runs its checks as it loads (`tests/buffer_registers.shen`) or a
+script (`tests/grammar_typed.sh`), which the map does not run. A map of one of them takes 3 to 11 s, from 2 to 4
+s, and the fixture 6.4 s, from 5.1 s; it gained a typed module the change alters, a typed program that calls
+it, lowered otherwise, and a module that does not load at the head. Found on the way: `rec-iface` failed on a
+definition the change adds or removes that is called at both sides, as in `d28ea4b6`; it gives no interface
+there now, which its callers take as no change of arity.
+
 ### The REPL and small decisions
 
 - **End of input ends the process, status 0 (2026-11-01).** The kernel's REPL, and so Shen/Scheme, prints "empty stream" at every
