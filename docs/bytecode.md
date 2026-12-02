@@ -498,6 +498,12 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     constant, a sum, difference or product of floats, or a sum of fixnums left unchecked, waits until
     no other argument reads its register: a dot product's indices step in place after the sum that
     reads them. The others keep their order, left to right.
+  - In a loop, an `if` in tail position whose test is `<`, `>`, `<=`, `>=`, `w<` or `w<=` of two fixnums
+    or words in registers, past the `let`s of one variable to another that an inlined call makes, and
+    whose else branch may go round again while its then branch cannot, is turned round: the test jumps to
+    the then branch, put after the else, when it holds, so that a round falls through and only the way out
+    is a jump. Its operands are computed in the same order. Floats are not turned round, as NaN is neither
+    below nor at or above another, nor are `=` and the unsigned orders, which no instruction turns round.
   - A check of a parameter that those calls pass on as it is runs once, before the `loop`, where the test
     at the head of the body can neither raise nor write, as a comparison of fixnums in registers does, one
     of its branches calls the definition and the other does not, and that branch meets the check first,

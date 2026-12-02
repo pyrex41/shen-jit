@@ -226,6 +226,21 @@ Lowering rules, the collector and the kernel port have their own sections.
   jumps to it from a stub, so a turn takes one jump instead of two. Ryzen VM 0.982 open and 0.975 sealed; M3 Max
   0.954 and 0.972. Slower: realistic pipelines 2-5%, whose short-list loops exit on their first test. **Rejected:**
   the same in all code, which also turned pattern clauses into jumps (pipelines 1.03-1.07).
+- **A loop's way out jumped to, by the lowerer** (2026-12-02, Apple M3 Max and the Ryzen VM pinned to a core, against
+  the commit before, alternated runs). An `if` puts its then branch inline and its else after a label, so a typed
+  loop written exit first, `(if (fx>= I N) Acc (Loop ...))`, jumped twice a round: over the exit, and back. In a
+  loop, a test of two fixnums or words in registers whose else goes round and whose then leaves is now turned
+  round, so a round falls through and only the way out jumps. The kernel's, the port's and the benchmark programs'
+  code is byte-identical, as only typed code has such tests. Nanoseconds a byte over 1 MiB, M3 then Ryzen: a sum
+  over a view 0.75 → 0.50 and 1.08 → 0.87, over its storage 0.50 → 0.37 and 0.65 → 0.51; a fill over a view
+  0.75 → 0.52 and 1.16 → 1.16, over its storage 0.50 → 0.40 and 0.65 → 0.44; a 16-bit sum 0.51 → 0.51 and
+  0.98 → 0.87. The typed numeric programs, M3 then Ryzen: matmul with rows of 25 to 100 9-17% and 9-12% faster,
+  with rows of 400 and 1000 1-2% slower and 4.5% faster; spectral 1-4% slower at every size from 50 to 1600, and
+  within 1%; heat from 3% faster to 2% slower by width, and within 1%; mandelbrot, nbody and the path tracer
+  0-3% faster. Spectral's inner loop is the same instructions at the same alignment, only turned round, and
+  matmul's turned by hand in the old build lost the same 2% on the M3, as it did with the code shifted by up to
+  six unrelated definitions: the M3 runs a long float round with its test falling through a little slower, for
+  no reason found. The independent workloads were within noise: kernel suite 1.00 on both, THORN 0.99-1.02.
 - **`-falign-functions=32`** (2026-11-04, A/B, six rounds). An unrelated C edit moved `sj_equal` off a 32-byte
   boundary, and 32-item vector equality read 1.32 on the Ryzen VM. Ryzen VM 0.993 open and 0.990 sealed; M3 Max
   1.000 and 1.007. Not a general gain; kept for stability.

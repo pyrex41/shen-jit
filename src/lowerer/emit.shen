@@ -9,7 +9,7 @@
   (use shen-jit)
   (externals [apply call-sealed call-value capture closure const entry exit goto jump jump-if-false
     jump-unless-entry label move none pop-handler prim push-handler skip slot tail-call
-    tail-call-sealed tail-call-value trap var wof wu< wu<=])
+    tail-call-sealed tail-call-value trap var w< w<= wof wu< wu<=])
 
 (define shen-jit.lower.slot
   X Env -> (let Binding (assoc X Env)
@@ -352,6 +352,16 @@
   -> (do (test B Env C (goto-label G Env) Top)
          (if-branch B Env C true X Target Top))
       where (and (final? Target) (in-kind? goto G Env) (= none (past-unbounded B Env C false)))
+  \\ In a loop, a test whose else goes round again and whose then leaves: the test is negated, so
+  \\ that the round falls through and the way out is jumped to. Each round then takes one branch, the
+  \\ loop's own, where it took two.
+  B Env C X Y Target Top
+  -> (let Out (new-label B)
+       (do (released B (freeze (do (test-false B Env C Out Top)
+                                   (if-branch B Env C false Y Target Top))))
+           (emit B [label Out])
+           (released B (freeze (if-branch B Env C true X Target Top)))))
+      where (and (final? Target) (negatable? B Env C) (goes-round? B Y) (not (goes-round? B X)))
   B Env C X Y Target Top
   -> (let Else (new-label B)
           End (end-label B Target)
@@ -365,6 +375,45 @@
 (define if-branch
   B Env C Truth X Target Top -> (do (past-checked B Env C Truth)
                                     (expr B (bounded B Env C Truth) X Target Top)))
+
+\\ Whether X, in tail position, may go round the loop again.
+(define goes-round?
+  B [if _ X Y] -> (or (goes-round? B X) (goes-round? B Y))
+  _ [let shen-jit.lower.loop _ _] -> false
+  B [let _ _ Body] -> (goes-round? B Body)
+  B [do _ Y] -> (goes-round? B Y)
+  B [call F Args] -> (loops? B F Args)
+  _ _ -> false)
+
+\\ A test of two fixnums or words in registers, which test-false can turn round, past the lets of
+\\ one variable to another that an inlined call's arguments make. Floats are left out, as NaN is
+\\ neither below nor at or above another, and = and the unsigned orders, which no instruction turns
+\\ round.
+(define negatable?
+  B Env [let inlining _ C] -> (negatable? B Env C)
+  B Env [let X [var Y] C] -> (let Binding (assoc Y Env)
+                               (negatable? B [[X | (if (cons? Binding) (tl Binding) none)] | Env] C))
+  B Env [prim Op [X Y]] -> (and (element? Op [< > <= >=]) (unboxed-test? B Env Op [X Y])
+                                (not (float-kind? Env X)) (not (float-kind? Env Y)))
+  B Env [prim shen-jit.word-op [[const Op] X Y]] -> (and (element? Op [w< w<=])
+                                                         (unboxed-test? B Env shen-jit.word-op [[const Op] X Y]))
+  _ _ _ -> false)
+
+\\ Fall through when C, which negatable? takes, is false; continue at Else when it is true. Its
+\\ operands are computed in the same order.
+(define test-false
+  B Env [let inlining [const F] C] Else Top -> (mark B F (freeze (test-false B Env C Else Top)))
+  B Env [let X V C] Else Top -> (let Bound (let-bound B Env X V Top) (test-false B (hd Bound) C Else (tl Bound)))
+  B Env [prim Op [X Y]] Else Top -> (unboxed-test B Env (negation Op) X Y Else Top)
+  B Env [prim shen-jit.word-op [[const Op] X Y]] Else Top -> (unboxed-test B Env (negation Op) X Y Else Top))
+
+(define negation
+  < -> >=
+  >= -> <
+  > -> <=
+  <= -> >
+  w< -> >=
+  w<= -> >)
 
 \\ Code in tail position, or at an exit, never falls through, so it needs no join label.
 (define end-label
