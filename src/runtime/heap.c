@@ -1076,7 +1076,11 @@ void vm_census(VM *vm, size_t count[T_LIMIT], size_t words[T_LIMIT])
 }
 
 /* Guest stack growth: copy the scanned part, clear the rest and rebase the
-   frame pointer. The stack never shrinks while guest code runs. */
+   frame pointer. The stack never shrinks while guest code runs. Nothing is
+   left to read where the frames were, as under stress for objects
+   (vm_collect), so that a frame pointer kept across a call that grew the
+   stack fails at once instead of finding its frame still there; growth is
+   rare, and doubles, so this costs no more than the copy. */
 bool vm_stack_grow(VM *vm, size_t need_words)
 {
     size_t used = (size_t)(vm->top - vm->stack);
@@ -1090,6 +1094,8 @@ bool vm_stack_grow(VM *vm, size_t need_words)
         return false;
     memcpy(stack, vm->stack, used * sizeof(V));
     fill_cleared(stack + used, stack + want);
+    for (V *p = vm->stack; p < vm->top; p++)
+        *p = UINT64_C(0xDEADDEADDEADDEAD);
     vm->fp = stack + (vm->fp - vm->stack);
     vm->top = stack + used;
     free(vm->stack);

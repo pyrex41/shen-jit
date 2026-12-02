@@ -4035,6 +4035,10 @@ static void emit_slow_paths(Emit *e)
                     break;
                 }
                 check_raise(e);
+                /* shen-jit.apply runs guest code, which may have grown the stack: the frame
+                   is found again, as jit_call left it. */
+                if (p[2] == P_APPLY)
+                    sljit_emit_op1(c, SLJIT_MOV, FP, 0, VMF(fp));
                 fill(e);
             }
             if (s->branch == UINT32_MAX)

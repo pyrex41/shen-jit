@@ -849,6 +849,20 @@ So that isolates can call them, the two kinds of definition that stayed in the h
 - **2026-11-04, a missing reservation.** A nested call from C near the end of the stack wrote past its block, as leaves skip
   the stack check: one bus error in about 6,000 runs. Guard Malloc named the writer, and the CLI tests now sweep those
   alignments under it on macOS.
+- **2026-12-02, a frame pointer kept across `shen-jit.apply` (M3 Max, against main at 360d19c2).** An `http/listener`
+  handler given as `[F State]` that recursed 800 deep ended the process with a segmentation fault or a bus error, and 600
+  deep answered. `shen-jit.call-target` calls such a target through `shen-jit.apply`, the one primitive that runs guest
+  code, from C through `jit_call_nested`. A connection's isolate starts with a stack of 4,096 words, and growing it frees
+  the old block, while compiled code went on with its frame pointer in S0, as it reloads it only after the growth stub, the
+  unwind stub and the stub for C functions. In lldb, the last call was `h_prim` for `apply`, and the code after it had
+  jumped to address 0, a return address read from the freed block. Asked first for 800, the server died 5 runs of 5; asked for 600 first, it served 800, 100,000 and
+  1,000,000, as what the stale frame read was still there. The slow path of `shen-jit.apply` now loads the frame pointer
+  again from `vm->fp`, where `jit_call` rebased it: 800 to 1,000,000 answer in 3 runs of 3. New cases ask a `[F State]`
+  handler for 100,000 frames (`tests/http_listener.shen`) and an isolate's target with arguments for 100,000 and 200,000
+  (`tests/isolates.shen`). Both passed 3 runs of 3 without the fix, as the stale frame lay in the first block, which
+  nothing reused, so growth now overwrites the frames it leaves with `0xDEADDEADDEADDEAD`, as stress does to old space,
+  at the cost of the copy it already makes, once per doubling. Without the fix, both cases then end with a bus error in 3
+  runs of 3, and with it they pass.
 
 ### GC stress and poisoning
 

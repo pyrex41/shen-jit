@@ -1374,7 +1374,9 @@ bool sj_init_host(VM *vm)
 }
 
 /* (shen-jit.apply F Args): F's procedure, or F if it is one, called with the elements of a
-   list, through a nested call. fn's templates use it for arities above those they spell out. */
+   list, through a nested call. fn's templates use it for arities above those they spell out.
+   It is the only primitive that runs guest code, which may move the stack, so compiled code
+   that calls it finds its frame again after it (jit.c, SLOW_PRIM); another would need that too. */
 static V apply_function(VM *vm, V f, V list)
 {
     V proc = is_symbol(f) ? *cell_function(vm, symbol_cell(f)) : f;

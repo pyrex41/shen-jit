@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format is b
 - `mmap.read`, `mmap.read-write` and `mmap.create` take a relative path from the directory `cd` sets, as `open` does; they took it from the process's own.
 - `eval -e` and `eval -s` evaluate every form that their text reads as, and take the last value. A `defstruct` given to `-e` defined only its printer, as the kernel's launcher evaluates the first form alone.
 - Typed code that keeps fixnums in registers could give a wrong value for `(let X Y (if Test Then Else))` where `Else` does not use `X` but `Y` is used after the `if`: `Else` could overwrite `Y`.
+- A function called through `shen-jit.apply` can grow the stack: an HTTP handler given as `[F State]`, an isolate's target with arguments, or a partial application of a function of more than four arguments. Its caller went on with a frame where the stack had been, so a handler that recursed about 800 deep ended the whole process with a segmentation fault or a bus error.
 
 ## [0.13] - 2026-11-25
 

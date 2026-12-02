@@ -358,14 +358,18 @@ raise jumps to it directly, popping the record.
 
 ### Re-entry and stack growth
 
-No helper calls guest code: `eval-kl` is guest code, and dictionary folds iterate in guest code over snapshots
+Of the helpers, only `shen-jit.apply` calls guest code, for `fn`'s templates past four arguments and for
+`shen-jit.call-target` with arguments: `eval-kl` is guest code, and dictionary folds iterate in guest code over snapshots
 that C produces. C written for Shen does call in, through `jit_call_nested`, which pushes a handler with no catch address, so an
-error stops at the boundary and comes back to C by value, and which checks a bound on the native stack.
+error stops at the boundary and comes back to C by value, and which checks a bound on the native stack. The stack may grow
+during such a call, so compiled code that calls `shen-jit.apply`, and the stub that calls C, load the frame pointer again
+after it, from where `jit_call` left it.
 
 The limit frames check is the mark of how far the stack has been dirtied (see Collection). Passing it raises the mark, with a
 margin, and only past the end of the stack does the stack double, up to 1 GiB, beyond which it raises an error: the used part is copied, the rest filled with the cleared value, and the
 frame pointer rebased. Handler records hold offsets and frames hold no stack pointers, so nothing else needs
-rebasing. It never shrinks while guest code runs.
+rebasing. The old frames are overwritten before their block is freed, so that a frame pointer kept across a growth fails at
+once. It never shrinks while guest code runs.
 
 ## Values
 

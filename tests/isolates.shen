@@ -234,6 +234,15 @@
    (pt.message (freeze (shen-jit.target (let N 2 (/. X (+ X N))))))
    (pt.message (freeze (shen-jit.target [(let N 2 (/. X (+ X N))) 1])))])
 
+\\ A target with arguments is called through shen-jit.apply, from C. An isolate's stack starts small,
+\\ and a callee that grows it moves it under the caller, which must find its frame again.
+(define pt.deep
+  0 -> 0
+  N -> (+ 1 (pt.deep (- N 1))))
+(define pt.deep-plus N X -> (+ N (pt.deep X)))
+(pt.check "a target's callee can grow the stack" [100002 200002]
+  [(pt.called [pt.deep-plus 2] 100000) (pt.called [pt.deep-plus 2] 200000)])
+
 (pt.check "a value goes there and back" [a "text" 1.5 -7 [nested (@p 1 2)] true []]
   (pt.ask pt.reply [a "text" 1.5 -7 [nested (@p 1 2)] true []]))
 

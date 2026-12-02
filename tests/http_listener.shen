@@ -33,6 +33,7 @@
 
 \\ Handlers run in the connections' isolates. /stop stops the server, /fail fails, and /tag, /port
 \\ and /stats give the handler's argument, its server's port and what its server's stats raise.
+\\ /deep recurses far past the stack a connection's isolate starts with.
 (define listener-test.handler
   Q -> (listener-test.tagged "ok" Q))
 
@@ -41,6 +42,7 @@
              (cases (= Target "/stop") (do (http.stop (http.current-server)) (listener-test.text "ok"))
                     (= Target "/fail") (error "handler failed")
                     (= Target "/tag") (listener-test.text Tag)
+                    (= Target "/deep") (listener-test.text (str (listener-test.deep 100000)))
                     (= Target "/port") (listener-test.text (str (http.port (http.current-server))))
                     (= Target "/stats") (listener-test.text (trap-error (str (http.stats (http.current-server)))
                                                               (/. X (error-to-string X))))
@@ -48,6 +50,10 @@
 
 (define listener-test.text
   Text -> (http.response 200 [] (buffer.from-string Text)))
+
+(define listener-test.deep
+  0 -> 0
+  N -> (+ 1 (listener-test.deep (- N 1))))
 
 \\ A client, in an isolate of its own while the caller of http.run serves: each step is a connection,
 \\ taken in turn, and it sends back what each gave. [get Target] gives [Status Body]; [stall Target]
@@ -146,10 +152,10 @@
         (freeze (reverse (tl (reverse (nth 2 Run))))))))
 
 (let S (http.listen "127.0.0.1" 0 [listener-test.tagged "tagged"] [])
-     Run (listener-test.serve S [[get "/tag"] [get "/port"] [get "/stats"] [get "/stop"]])
+     Run (listener-test.serve S [[get "/tag"] [get "/port"] [get "/stats"] [get "/deep"] [get "/stop"]])
   (listener-test.check "a handler's arguments and its server"
     [["200" "tagged"] ["200" (str (http.port S))]
-     ["200" "http: a handler's server gives only its port, and stops"] ["200" "ok"]]
+     ["200" "http: a handler's server gives only its port, and stops"] ["200" "100000"] ["200" "ok"]]
     (freeze (nth 3 Run))))
 
 (listener-test.check "no handler runs in the caller" [raised "http: no handler runs here"]
