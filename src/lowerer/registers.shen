@@ -24,7 +24,7 @@
     float-unless<= float-unless= float-unless> float-unless>= skip slot contained typed calling var word word+ word- word-and
     word-box word-load-s32 word-load16 word-load32 word-load8 word-move word-number word-or word-sar
     word-shl word-unless< word-unless<= word-unless= word-unless> word-unless>= word-xor
-    word.t word* word-shr word-rotl word-rotr word-load64 word-unless-u< word-unless-u<=
+    word.t word* word-shr word-rotl word-rotr word-load64 word-unless-u< word-unless-u<= word-unless-u>=
     wof wfixnum wfloat wget w+ w- w* wand wor wxor wshl wshr wsar wrotl wrotr w< w<= wu< wu<=])
 
 \\ Whether an annotated definition tries registers: one with float, fixnum or word.t anywhere among
@@ -178,7 +178,8 @@
   F Env Kept Invariants C Truth Branch Rebuild
   -> (let W (shen-jit.lower.below Env C Truth)
           Low (floored Env C Truth)
-          Check (nth 3 (pure-prefix check F Low W [] [] Branch))
+          Found (nth 3 (pure-prefix check F Low W [] [[] []] Branch))
+          Check (second Found)
        (if (and (cons? Check) (element? (hd Check) Kept))
            (let P (hd Check)
                 Unchecked (tl (before-call check P [] (check-of (second Check)) Branch))
@@ -188,15 +189,23 @@
                 Fields (hd Hoisted)
                 Body1 (tl Hoisted)
                 Limit (- 12 (+ (word-regs Env) (length (field-words Fields))))
+                Ahead (append (map (/. S [[replayed S] | true]) (hd Found)) Low)
                 Invs (if (and Invariants (> Limit 0))
-                         (reverse (second (nth 3 (pure-prefix inv F Low W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
+                         (reverse (second (nth 3 (pure-prefix inv F Ahead W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
                          [])
                 Body2 (if (cons? Invs) (tl (before-call inv P [] Invs Body1)) Body1)
                 Narrow (if Invariants
                            (narrowing Env C Truth (append (inv-words Env Kept Fields) (map (fn hd) Invs)) Body2)
                            [])
-             [[P C Truth (second Check) Fields Invs Narrow] (Rebuild Body2)])
+             [[P C Truth (stepped-first (hd Found) (second Check)) Fields Invs Narrow] (Rebuild Body2)])
            [])))
+
+\\ Check after Steps, the steps of parameters that the branch meets before it and that may leave the
+\\ fixnums, run for their effect, in the order met: before the loop, each raises where the first
+\\ round's would have, before the check.
+(define stepped-first
+  [] Check -> Check
+  [Step | Steps] Check -> (stepped-first Steps [do Step Check]))
 
 \\ Where the test at the head finds I below N, and the branch that goes round tests that I is below
 \\ some L, as unsigned words, as an access to bytes does, raising where it is not, with N and each L
@@ -458,7 +467,9 @@
 \\ bounded by the loop's head test, steps down that a floor the test finds allows (floor-step?, with
 \\ Env floored), and steps-headed? arguments of F's own call), returning
 \\ [Status Val State]:
-\\   check: stops at the first guard check, setting State to [P Check] (P the checked parameter).
+\\   check: State is [Steps Found]: passes a parameter's step by a constant, which may leave the
+\\          fixnums, adding it to Steps for the loop to run first (stepped-first), and stops at the
+\\          first guard check, setting Found to [P Check] (P the checked parameter).
 \\   inv:   collects loop-invariant fixnum word ops in State = [Inv Invs Limit], up to Limit; own is
 \\          inv among the arguments of F's own call.
 \\ An op collected is computed once before the loop, checked as + checks a sum, so it must be one
@@ -470,9 +481,9 @@
 (define pure-prefix
   _ _ _ _ _ State [var _] -> [pure none State]
   _ _ _ _ _ State [const _] -> [pure none State]
-  check _ _ _ As _ [let X [var Y] [let inlining [const G] Body]]
+  check _ _ _ As [Steps _] [let X [var Y] [let inlining [const G] Body]]
   -> (let P (alias-root Y As)
-       [stop none [P [let X [var P] [let inlining [const G] Body]]]])
+       [stop none [Steps [P [let X [var P] [let inlining [const G] Body]]]]])
       where (guard? G)
   _ _ _ _ _ State [let shen-jit.lower.loop _ _] -> [stop none State]
   Mode F Env W As State [let inlining _ Body] -> (pure-prefix Mode F Env W As State Body)
@@ -511,6 +522,13 @@
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
   _ _ Env _ As State - [[var X] [const K]] -> [pure none State]
       where (floor-step? Env [var (alias-root X As)] K)
+  check _ Env _ As [Steps Found] Op [[var X] [const K]]
+  -> (let Step [prim Op [[var (alias-root X As)] [const K]]]
+       [pure none [(if (element? Step Steps) Steps [Step | Steps]) Found]])
+      where (and (element? Op [+ -]) (shen-jit.fixnum? K) (cons? (word-of Env (alias-root X As))))
+  \\ A step that the check's walk found, run before the loop (replayed): it has raised there if it would.
+  _ _ Env _ As State Op [[var X] [const K]] -> [pure none State]
+      where (cons? (assoc [replayed [prim Op [[var (alias-root X As)] [const K]]]] Env))
   Mode F Env W As State Op [M I | _] -> (pure-prefix-in Mode F Env W As State [M (index-tail I)] false)
       where (and (element? Mode [inv own]) (or (byte-access? Op) (= Op shen-jit.copy-bytes)))
   Mode F Env W As State shen-jit.word-op [[const wget] M I]
@@ -919,7 +937,8 @@
   false w< -> word-unless<
   false w<= -> word-unless<=
   false wu< -> word-unless-u<
-  false wu<= -> word-unless-u<=)
+  false wu<= -> word-unless-u<=
+  false u>= -> word-unless-u>=)
 
 \\ The register that holds X, a float, computing it if need be.
 (define shen-jit.lower.float

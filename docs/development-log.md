@@ -1215,6 +1215,20 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   before the read, as it did. On the Ryzen, at every shift: 4.97 → 0.87, 5.19 → 1.08 and 5.19 → 1.08, the fill
   0.87 → 0.65 and the checksum 0.216 → 0.162; counting up did not move, and a 32-bit sum, whose code is the same
   byte for byte, 0.569 → 0.596, as where it lies moved.
+- **Steps that may raise run before the loop, and `=` of 0 turned round** (2026-12-02, Apple M3 Max, against the
+  commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each). A loop counting down to 0
+  by `=`, as `_ 0 Acc -> Acc` does, still checked its view each round: `(= I 0)` false gives no floor, so its step
+  `(fx- I 1)`, which comes before the read, may leave the fixnums, and the walk stopped there. 3.64 ns a byte, against
+  0.58 counting down with `(fx<= I 0)`. Such a step of a parameter by a constant now runs once before the loop, after
+  the head's test and before the check, in the order the branch meets them, so that it raises there as the first
+  round's would; the walk goes past it in the loop, where it stays checked, as the check holds from the first round
+  on. That alone gave 1.03, as `(= I 0)` jumped each round and the view's length was read in it. `=` of a fixnum and 0
+  is now turned round too, as an unsigned test of it at or above 1, so that a round falls through: 3.64 → 0.87 with a
+  pattern of 0, 3.63 → 0.86 with `(if (= I 0) ...)`, and 0.75 → 0.58 over the storage, where there is no view to
+  check. Counting down with `(fx<= I 0)` stayed 0.58 and counting up 0.41. 16 lines more of the lowerer. The kernel's
+  and the port's code is the same; 42 functions of the typed libraries and 25 of the typed test programs have an `=`
+  of 0 turned round, and the numeric typed programs took 0.97 to 1.00 of their time. What is left in such a loop is
+  its step and its index, both checked each round.
 
 ### Sealing and inlining
 

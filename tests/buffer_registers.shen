@@ -137,16 +137,17 @@
           [(buffer-loop.hop H 0 3 0) (buffer-loop.hop H 0 1 0) (buffer-registers.error (freeze (buffer-loop.hop H 0 10 0)))]))))
 
 \\ An index that goes down to a floor the head tests steps before the read, unchecked: the check goes
-\\ before the loop, unless the floor may be the least fixnum, where the step raises first.
+\\ before the loop. Where the floor may be the least fixnum, the step stays checked, and raises first.
 (let V (buffer.from-string "abc")
      Short (buffer.make (shen-jit.bytes 1) 0 3)
      Back (buffer-registers.in-loop (buffer-registers.instructions buffer-loop.back))
      To (buffer-registers.in-loop (buffer-registers.instructions buffer-loop.back-to))
      From (buffer-registers.in-loop (buffer-registers.instructions buffer-loop.back-from))
-  (do (buffer-registers.check "a check before a step down, out of the loop" [false true false false true true]
+  (do (buffer-registers.check "a check before a step down, out of the loop" [false true false false true false true]
         [(buffer-registers.inlines? buffer.check Back) (buffer-registers.has? word- Back)
          (buffer-registers.has? fix- Back) (buffer-registers.inlines? buffer.check To)
-         (buffer-registers.has? word- To) (buffer-registers.inlines? buffer.check From)])
+         (buffer-registers.has? word- To) (buffer-registers.inlines? buffer.check From)
+         (buffer-registers.has? fix- From)])
       (buffer-registers.check "read down to the floor" [294 294 7 294]
         [(buffer-loop.back V 2 0) (buffer-loop.back-to V 0 3 0) (buffer-loop.back V -1 7)
          (buffer-loop.back-from V 0 2 0)])
@@ -159,6 +160,25 @@
       (let Least (- -2305843009213693951 1)
         (buffer-registers.check "a step down from the least fixnum raises first" "integer overflow"
           (buffer-registers.error (freeze (buffer-loop.back-from V Least Least 0)))))))
+
+\\ A step that may leave the fixnums before the check runs before the loop, then the check; a round
+\\ falls through the test of 0, turned round.
+(let V (buffer.from-string "abc")
+     Short (buffer.make (shen-jit.bytes 1) 0 3)
+     Least (- -2305843009213693951 1)
+     Is (buffer-registers.instructions buffer-loop.count-down)
+     In (buffer-registers.in-loop Is)
+  (do (buffer-registers.check "a check after a step that may raise, out of the loop" [true false true false]
+        [(buffer-registers.inlines? buffer.check Is) (buffer-registers.inlines? buffer.check In)
+         (buffer-registers.has? word-unless-u>= In) (buffer-registers.has? word-unless= In)])
+      (buffer-registers.check "counted down to 0" [294 7] [(buffer-loop.count-down V 3 0) (buffer-loop.count-down V 0 7)])
+      (buffer-registers.check "past either end, a short view only where a round runs, and a step first"
+        ["buffer: range 3 + 1 exceeds 3 bytes" "buffer: -2 is not a nonnegative index"
+         "buffer: backing storage is shorter than the view" 5 "integer overflow"]
+        [(buffer-registers.error (freeze (buffer-loop.count-down V 4 0)))
+         (buffer-registers.error (freeze (buffer-loop.count-down V -1 0)))
+         (buffer-registers.error (freeze (buffer-loop.count-down Short 1 0))) (buffer-loop.count-down Short 0 5)
+         (buffer-registers.error (freeze (buffer-loop.count-down Short Least 0)))])))
 
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]

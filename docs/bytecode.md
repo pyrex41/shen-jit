@@ -510,14 +510,20 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     whose else branch may go round again while its then branch cannot, is turned round: the test jumps to
     the then branch, put after the else, when it holds, so that a round falls through and only the way out
     is a jump. Its operands are computed in the same order. Floats are not turned round, as NaN is neither
-    below nor at or above another, nor are `=` and the unsigned orders, which no instruction turns round.
+    below nor at or above another, nor are the unsigned orders, which no instruction turns round. `=` of a
+    fixnum and 0 is, as an unsigned test of it at or above 1, since 0 is the only word below 1 as unsigned
+    words: a loop that counts down to 0, as a pattern of 0 does, falls through too. Other `=` tests are not.
   - A check of a parameter that those calls pass on as it is runs once, before the `loop`, where the test
     at the head of the body can neither raise nor write, as a comparison of fixnums in registers does, one
     of its branches calls the definition and the other does not, and that branch meets the check first,
     past variables, constants and steps of 0 or 1 of a parameter that the test finds below a fixnum, or in
     the definition's own call steps of it by any constant that is not negative, which stay unchecked until
     that test, and steps down of one that it finds at or above a fixnum that are `word-` (above), so that
-    a loop that counts down to a floor its head tests checks once too. A
+    a loop that counts down to a floor its head tests checks once too. Any other step of a fixnum
+    parameter by a constant, which may leave the fixnums, as one down from where `=` found it not 0 may,
+    runs before the loop too, after the test and before the check, in the order the branch meets them, so
+    that it raises there where the first round's would, and the walk goes past it in the loop, where it
+    stays checked: a loop that counts down to 0 checks once too. A
     check is a function of one argument declared with `(shen-jit.guard F)`: it gives that argument back or
     raises, and what it finds holds while a loop runs that calls nothing, kills no pointer and writes into
     no object, as `buffer.check` of a view. Before the head the test runs, and the check if the test would

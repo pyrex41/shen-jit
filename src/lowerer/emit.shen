@@ -388,11 +388,13 @@
 \\ A test of two fixnums or words in registers, which test-false can turn round, past the lets of
 \\ one variable to another that an inlined call's arguments make. Floats are left out, as NaN is
 \\ neither below nor at or above another, and = and the unsigned orders, which no instruction turns
-\\ round.
+\\ round, but for = of a fixnum and 0, which is the fixnum below 1 as unsigned words.
 (define negatable?
   B Env [let inlining _ C] -> (negatable? B Env C)
   B Env [let X [var Y] C] -> (let Binding (assoc Y Env)
                                (negatable? B [[X | (if (cons? Binding) (tl Binding) none)] | Env] C))
+  B Env [prim = [X [const 0]]] -> (and (unboxed-test? B Env = [X [const 0]]) (not (float-kind? Env X)))
+  B Env [prim = [[const 0] X]] -> (and (unboxed-test? B Env = [[const 0] X]) (not (float-kind? Env X)))
   B Env [prim Op [X Y]] -> (and (element? Op [< > <= >=]) (unboxed-test? B Env Op [X Y])
                                 (not (float-kind? Env X)) (not (float-kind? Env Y)))
   B Env [prim shen-jit.word-op [[const Op] X Y]] -> (and (element? Op [w< w<=])
@@ -404,6 +406,8 @@
 (define test-false
   B Env [let inlining [const F] C] Else Top -> (mark B F (freeze (test-false B Env C Else Top)))
   B Env [let X V C] Else Top -> (let Bound (let-bound B Env X V Top) (test-false B (hd Bound) C Else (tl Bound)))
+  B Env [prim = [X [const 0]]] Else Top -> (unboxed-test B Env u>= X [const 1] Else Top)
+  B Env [prim = [[const 0] X]] Else Top -> (unboxed-test B Env u>= X [const 1] Else Top)
   B Env [prim Op [X Y]] Else Top -> (unboxed-test B Env (negation Op) X Y Else Top)
   B Env [prim shen-jit.word-op [[const Op] X Y]] Else Top -> (unboxed-test B Env (negation Op) X Y Else Top))
 

@@ -23,13 +23,20 @@
 
 \\ Loops whose index goes down to what their head tests: the step comes before the read, and where
 \\ the test finds the index at or above a constant, or above a fixnum, it cannot overflow there, so
-\\ the check goes before the loop. At or above a fixnum that may be the least, it may, so it stays.
+\\ the check goes before the loop. At or above a fixnum that may be the least, it may, so the step
+\\ also runs once before the check, before the loop, and stays checked in it.
 (define buffer-loop.back {buffer.view --> fixnum --> fixnum --> fixnum}
   V I Acc -> (if (fx< I 0) Acc (buffer-loop.back V (fx- I 1) (fx+ Acc (buffer.u8 V I)))))
 (define buffer-loop.back-to {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V Low I Acc -> (if (fx<= I Low) Acc (buffer-loop.back-to V Low (fx- I 1) (fx+ Acc (buffer.u8 V (fx- I 1))))))
 (define buffer-loop.back-from {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V Low I Acc -> (if (fx< I Low) Acc (buffer-loop.back-from V Low (fx- I 1) (fx+ Acc (buffer.u8 V I)))))
+
+\\ A loop that counts down to 0 by =, as a pattern of 0 does: its step comes before the read and may
+\\ leave the fixnums, so it runs once before the check, which goes before the loop.
+(define buffer-loop.count-down {buffer.view --> fixnum --> fixnum --> fixnum}
+  _ 0 Acc -> Acc
+  V I Acc -> (buffer-loop.count-down V (fx- I 1) (fx+ Acc (buffer.u8 V (fx- I 1)))))
 
 \\ Two reads of one view a round: both checks go before the loop.
 (define buffer-loop.pairs {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
