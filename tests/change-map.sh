@@ -41,13 +41,16 @@ SHEN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 here=$(pwd)
 if ! command -v git > /dev/null; then echo 'change-map: skipped (no git)'; exit 0; fi
 if [ "${OS:-}" = Windows_NT ]; then echo 'change-map: skipped on Windows'; exit 0; fi
-probe=$("$SHEN" eval -m ffi \
+# A line of its own, as eval prints the value of the last expression after it.
+if "$SHEN" eval -m ffi \
     -e '(shen-jit.library cm-probe ["libc.so.6" "libSystem.dylib"])' \
     -e '(define-foreign cm-probe.abs cm-probe "abs" (int32) --> int32)' \
-    -e '(output "~A~%" (trap-error (cm-probe.abs -1)
+    -e '(output "change-map shared: ~A~%" (trap-error (cm-probe.abs -1)
           (/. E (if (= (error-to-string E) "foreign: this static build cannot load libraries")
-                    static (simple-error (error-to-string E))))))' 2>&1 | tail -1)
-if [ "$probe" = static ]; then echo 'change-map: skipped (a static build cannot load libraries)'; exit 0; fi
+                    static (simple-error (error-to-string E))))))' 2>&1 | grep -q '^change-map shared: static'; then
+    echo 'change-map: skipped (a static build cannot load libraries)'
+    exit 0
+fi
 if [ ! -f "${TREE_SITTER_SOURCE:-.deps/tree-sitter}/lib/src/lib.c" ] ||
    [ ! -f "${TREE_SITTER_C_SOURCE:-.deps/tree-sitter-c}/src/parser.c" ]; then
     echo 'Run make deps-tree-sitter first, or set TREE_SITTER_SOURCE and TREE_SITTER_C_SOURCE' >&2
