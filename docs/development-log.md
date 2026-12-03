@@ -5796,6 +5796,14 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   dictionary past that. Three rounds alternated, 6,000 objects of 4 members: encoding 13.7 to 14.0 → 11.8 to 11.9
   ms, decoding 3.00 to 3.07 → 2.44 to 2.48; 600 objects of 40 members, where the 8 go into a dictionary: encoding
   4.04 to 4.18 both, decoding 3.51 to 3.58 → 3.55 to 3.62.
+- **`copy-bytes` without the dispatcher** (2026-12-03, Apple M3 Max at load 2.4 to 2.9, against main 65052635). The
+  JIT sent every `shen-jit.copy-bytes` to `sj_primitive`: the dispatch, both operands' memory found again in C, and
+  `memmove`, 6 to 9 ns for a few bytes, so that a two-byte `append-string!` took as long as two `append-byte!`. It
+  now tests both operands as a byte store and a byte read do, a string or a pointer with a length among them, and the
+  starts and the count as fixnums that fit, and calls `memmove` as a leaf, as `cn` calls its copy; anything else
+  takes the slow path, which raises as before. Two million copies: 2 and 16 bytes 6.1 to 9.5 → 2.9 to 4.7 ns, 1,024
+  bytes 18.2 → 14.4; a two-byte `append-string!` 12.7 to 13.0 → 9.6 to 9.9 ns; JSON's 6,000 objects, three rounds
+  alternated: encoding 11.2 to 11.5 → 10.4 to 10.6 ms, decoding level at 2.28 to 2.32.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed

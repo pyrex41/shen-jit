@@ -263,7 +263,8 @@ does not scan. It lives in the heap like a string, so:
 A pointer with a length is memory outside the heap ([ffi.md](ffi.md)), and all of these except
 `bytes?` and `string->bytes` take one in place of a buffer, with the same checks against its
 length. `u8`, `u16`, `u32`, `s32`, `f64`, `bytes-length` and the stores `u8!`, `u16!`, `u32!` and `f64!` compile
-inline for both; the others call C for both. `f64` allocates where it reads, and its float holds the word as it
+inline for both, and `copy-bytes` checks its operands inline and calls `memmove` itself, without the dispatcher;
+the others call C for both. `f64` allocates where it reads, and its float holds the word as it
 is in memory, so it takes no floating point. `f64!` takes a float inline, and leaves an integer to C. A read-only
 pointer differs in its header, which a store tests whole, so no other access pays for it. So does a shared buffer
 or vector (`isolate.share`), by a bit of its header's type field: a store tests the whole byte and sends one to C,

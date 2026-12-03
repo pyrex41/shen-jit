@@ -3353,6 +3353,40 @@ static void emit_prim(Emit *e, const uint32_t *p)
         }
         break;
     }
+    case P_COPY_BYTES: {
+        /* Memory to write and memory to read, at fixnum starts with room for a fixnum count:
+           memmove moves the bytes as a leaf, without the dispatcher. Anything else takes the
+           slow path, which raises. The base of the memory read clobbers R0, R2 and R3 alone, so
+           the count stays in R4 and the address written to in R1. */
+        slow = emit_memory_base(e, arg[0], SLOW_PRIM, true, true);
+        sljit_emit_op1(c, SLJIT_MOV, R1, OPND(e, arg[1]));
+        sljit_emit_op1(c, SLJIT_MOV, R4, OPND(e, arg[4]));
+        sljit_emit_op2(c, SLJIT_OR, R3, R1, R4);
+        sljit_emit_op2u(c, SLJIT_AND | SLJIT_SET_Z, R3, IMM(3));
+        slow->from[1] = sljit_emit_jump(c, SLJIT_NOT_ZERO);
+        sljit_emit_op2(c, SLJIT_LSHR, R1, R1, IMM(2)); /* a negative start or count becomes huge */
+        sljit_emit_op2(c, SLJIT_LSHR, R4, R4, IMM(2));
+        sljit_emit_op2(c, SLJIT_ADD, R3, R1, R4);
+        slow->from[2] = sljit_emit_cmp(c, SLJIT_GREATER, R3, R2);
+        sljit_emit_op2(c, SLJIT_ADD, R1, R0, R1);
+        Slow *read = emit_memory_base(e, arg[2], SLOW_PRIM, false, true);
+        sljit_emit_op1(c, SLJIT_MOV, R3, OPND(e, arg[3]));
+        sljit_emit_op2u(c, SLJIT_AND | SLJIT_SET_Z, R3, IMM(3));
+        read->from[1] = sljit_emit_jump(c, SLJIT_NOT_ZERO);
+        sljit_emit_op2(c, SLJIT_LSHR, R3, R3, IMM(2));
+        sljit_emit_op2(c, SLJIT_ADD, R0, R0, R3);
+        sljit_emit_op2(c, SLJIT_ADD, R3, R3, R4);
+        read->from[2] = sljit_emit_cmp(c, SLJIT_GREATER, R3, R2);
+        sljit_emit_op1(c, SLJIT_MOV, R2, R4);
+        sljit_emit_op1(c, SLJIT_MOV, R3, R0);
+        sljit_emit_op1(c, SLJIT_MOV, R0, R1);
+        sljit_emit_op1(c, SLJIT_MOV, R1, R3);
+        call_leaf(e, SLJIT_ARGS3V(P, P, W), (void *)memmove);
+        sljit_emit_op1(c, SLJIT_MOV, HOME(e, dst), OPND(e, arg[0]));
+        read->insn = p;
+        read->back = sljit_emit_label(c);
+        break;
+    }
     case P_PVAR:
         /* One mask tests that the offset is a fixnum and in range. */
         sljit_emit_op1(c, SLJIT_MOV, R0, OPND(e, arg[0]));
