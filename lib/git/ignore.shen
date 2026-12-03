@@ -5,7 +5,9 @@
   (externals [file])
 
 \\ With core.ignorecase, a rule's pattern is in lowercase, and so are the paths it is matched with.
-(defstruct ignore-rule base pattern name-only directory-only negated fold)
+\\ Matching remembers what it tried only where the pattern has two or more runs of stars: with one, it
+\\ tries each position of the path once from the star.
+(defstruct ignore-rule base pattern name-only directory-only negated fold memo)
 
 (define trim-ignore-end
   V End ->
@@ -32,9 +34,16 @@
                Anchored (and (< Start End) (= (buffer.u8 V Start) 47))
                At (if Anchored (+ Start 1) Start)
             (if (>= At End) []
-                [(:ignore-rule base <- Base pattern <- (buffer.slice V At (- End At))
-                    name-only <- (and (not Anchored) (= (find-byte V 47 At End) End))
-                    directory-only <- Dir negated <- Negated fold <- Fold)])))))
+                (let Pattern (buffer.slice V At (- End At))
+                  [(:ignore-rule base <- Base pattern <- Pattern
+                      name-only <- (and (not Anchored) (= (find-byte V 47 At End) End))
+                      directory-only <- Dir negated <- Negated fold <- Fold
+                      memo <- (> (star-runs Pattern 0 0) 1))]))))))
+
+(define star-runs
+  P At Runs -> Runs where (= At (buffer.length P))
+  P At Runs -> (star-runs P (star-end P At) (+ Runs 1)) where (= (buffer.u8 P At) 42)
+  P At Runs -> (star-runs P (+ At 1) Runs))
 
 (define ignore-source
   Repo Path Base ->
@@ -69,7 +78,7 @@
          P (ignore-rule.pattern Rule)
          V (buffer.from-string (if (ignore-rule.fold Rule) (lowercase Input) Input))
       (and (or IsDir (not (ignore-rule.directory-only Rule)))
-           (wild P V 0 0 (dictionary)))))
+           (wild P V 0 0 (if (ignore-rule.memo Rule) [(dictionary)] [])))))
 
 (define ignored-rules?
   [] _ _ _ State -> State
@@ -112,23 +121,30 @@
                    Hit (and (>= Byte (fst Char)) (<= Byte (fst Last)))
                 (class-items P (snd Last) Byte (or Found Hit) false))))))
 
+\\ Memo is [] or [D], D what was found from each position of the pattern and the path.
 (define wild-star
-  P V At Pos Memo ->
+  P V At Pos [] -> (star-match P V At Pos [])
+  P V At Pos [Memo] ->
     (let Key [At Pos]
          Found (lookup Memo Key)
       (if (cons? Found) (hd Found)
-          (let End (star-end P (+ At 1))
-               Across (and (>= (- End At) 2)
-                           (or (= At 0) (= (buffer.u8 P (- At 1)) 47))
-                           (or (= End (buffer.length P)) (= (buffer.u8 P End) 47)))
-               Slash (and Across (< End (buffer.length P)))
-               Boundary (or (= Pos 0) (= (buffer.u8 V (- Pos 1)) 47))
-               Hit (or (and (or (not Slash) Boundary)
-                            (wild P V (if Slash (+ End 1) End) Pos Memo))
-                       (and (< Pos (buffer.length V))
-                            (or Across (not (= (buffer.u8 V Pos) 47)))
-                            (wild-star P V At (+ Pos 1) Memo)))
-            (do (remember Memo Key Hit) Hit)))))
+          (let Hit (star-match P V At Pos [Memo])
+               _ (remember Memo Key Hit)
+            Hit))))
+
+(define star-match
+  P V At Pos Memo ->
+    (let End (star-end P (+ At 1))
+         Across (and (>= (- End At) 2)
+                     (or (= At 0) (= (buffer.u8 P (- At 1)) 47))
+                     (or (= End (buffer.length P)) (= (buffer.u8 P End) 47)))
+         Slash (and Across (< End (buffer.length P)))
+         Boundary (or (= Pos 0) (= (buffer.u8 V (- Pos 1)) 47))
+      (or (and (or (not Slash) Boundary)
+               (wild P V (if Slash (+ End 1) End) Pos Memo))
+          (and (< Pos (buffer.length V))
+               (or Across (not (= (buffer.u8 V Pos) 47)))
+               (wild-star P V At (+ Pos 1) Memo)))))
 
 (define wild
   P V At Pos Memo ->

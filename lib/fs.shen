@@ -15,7 +15,8 @@
     name-byte-limit other posix random read-write readlink realpath rename replace resolve rmdir
     shen skip stat stop symlink temp-directory temp-file uint32 unlink void walk win32 write])
   (shadow copy-file)
-  (export *adapter-files* accessed copy-file exists? extension getenv info join kind fs.list => list
+  (export *adapter-files* accessed copy-file fs.entries => entries exists? extension getenv info join kind
+    fs.list => list
     fs.lstat => lstat fs.mkdir => mkdir mkdirs modified name option parent path read-link
     real-path remove-directory remove-file fs.rename => rename fs.replace => replace
     fs.resolve => resolve resolve-at size fs.stat => stat fs.symlink => symlink
@@ -92,7 +93,7 @@
 (define native
   Op Resource F ->
     (trap-error
-      (do (if (= (c-abi) 1) true (error "fs: incompatible adapter ABI; rebuild with make fs"))
+      (do (if (= (c-abi) 2) true (error "fs: incompatible adapter ABI; rebuild with make fs"))
           (reply Op Resource (thaw F)))
       (/. X (:err (io.native-error Op foreign 0 Resource (error-to-string X))))))
 
@@ -153,6 +154,29 @@
       (let-ok Resolved (fs.resolve Path)
                  Raw (list-path Resolved (limits.entries Config) (limits.name-bytes Config))
         (:ok (<-address Raw 0)))))
+
+\\ The names of fs.list, each with its kind as fs.lstat gives it: from the listing, which has a byte
+\\ of kind for each name, and by lstat where that is 255, as the listing did not say. A name gone by
+\\ then is left out.
+(define fs.entries
+  Path Options ->
+    (let Config (configure (limits.make 4096 1048576 0) Options [] false)
+      (let-ok Resolved (fs.resolve Path)
+                 Raw (list-path Resolved (limits.entries Config) (limits.name-bytes Config))
+        (listed-kinds Resolved (<-address Raw 0) (<-address Raw 2) 0 []))))
+
+(define listed-kinds
+  _ [] _ _ Acc -> (:ok (reverse Acc))
+  Dir [Name | Names] Kinds I Acc ->
+    (let Kind (shen-jit.u8 Kinds I)
+      (if (= Kind 255)
+          (looked-up-kind Dir Name Names Kinds I Acc (stat-path (join Dir Name) false))
+          (listed-kinds Dir Names Kinds (+ I 1) [(@p Name (kind-number Kind)) | Acc]))))
+
+(define looked-up-kind
+  Dir _ Names Kinds I Acc (:err Error) -> (listed-kinds Dir Names Kinds (+ I 1) Acc) where (absent? Error)
+  _ _ _ _ _ _ (:err Error) -> (:err Error)
+  Dir Name Names Kinds I Acc (:ok Info) -> (listed-kinds Dir Names Kinds (+ I 1) [(@p Name (kind Info)) | Acc]))
 
 \\ State counts visited and scheduled entries, and all listed name bytes; stop releases pending lists.
 (defstruct walk-state
@@ -365,6 +389,7 @@
 
 (declare fs.resolve [string --> [result.t [io.error * string]]])
 (declare fs.list [string --> [[list option] --> [result.t [io.error * [list string]]]]])
+(declare fs.entries [string --> [[list option] --> [result.t [io.error * [list [string * symbol]]]]]])
 (declare fs.walk
   [string --> [[list option] -->
     [[info --> [number --> visit]] --> [result.t [io.error * [number * boolean]]]]]])

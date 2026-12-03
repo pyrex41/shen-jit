@@ -33,6 +33,17 @@
   (:result.err Error) -> (io.error-progress Error)
   (:result.ok _) -> -1)
 
+(define fs-typed.directories
+  {(io.result (list (string * symbol))) --> number}
+  (:result.ok Entries) -> (fs-typed.count-directories Entries 0)
+  (:result.err _) -> -1)
+
+(define fs-typed.count-directories
+  {(list (string * symbol)) --> number --> number}
+  [] N -> N
+  [(@p _ directory) | Rest] N -> (fs-typed.count-directories Rest (+ N 1))
+  [_ | Rest] N -> (fs-typed.count-directories Rest N))
+
 (define fs-typed.run
   {string --> boolean}
   Root ->
@@ -49,4 +60,5 @@
            (= (fs-typed.progress (fs-typed.temp-failure Root Error)) 7)
            (= (fs-typed.progress (fs-typed.replacement-failure Path Error)) 11)
            (> (fs-typed.count Walked) 0)
+           (= (fs-typed.directories (fs.entries (fs.join Root "tree") [])) 1)
            (= (fs-typed.size (fs.stat Path)) 5))))

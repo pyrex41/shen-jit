@@ -9354,6 +9354,26 @@ relation of one tuple a key or rule that makes a string, as interned values must
   resolves without reaching C, the pure checks of a static build have no adapter, and the error is raised, where
   `fs.c` returns it. A scan of the string where it lies, without the copy, would take a declaration typing a string
   as `buffer.storage`, for 15 ns of the 66.
+- **`status`: each directory looked at once, kinds from the listing, fewer memos** (2026-12-03, Apple M3 Max at
+  load 2.4 to 2.9, against main cf5273eb with its `lib/`). `status` made 3,254 `lstat` calls for 855 tracked files:
+  1,288 were `parents-clear?` checking every directory above each file again, and 908 the scan for untracked files
+  asking each name's kind. Three changes, each first timed in a copy of `lib/`:
+  - A repository's new field `clear` holds a dictionary of the directories looked at while `status` or
+    `worktree-changes` reads the worktree, and `[]` otherwise, as a write may change them; the check a patch makes
+    of its file again comes after. In one process 14.3 → 12.4 ms.
+  - Each ignore match made a dictionary to remember what `**` tried, and this repository's
+    `**/.claude/settings.local.json` is tried on every path. A rule now has one only where its pattern has two or
+    more runs of stars, as with one each position of the path is tried once from it. 12.4 → 11.5 ms with the first.
+  - `fs.entries`, new, gives each name with its kind: `fs.c` keeps a byte of kind for each name from `d_type`, or
+    Windows' attributes, 255 where the listing does not say, which Shen looks up by `lstat`. The adapter's ABI is
+    2. The scan for untracked files reads kinds so.
+  Three rounds alternated, in one process: with the first two 14.2 to 14.7 → 10.7 to 11.0 ms, with all three 13.7
+  to 14.9 → 9.6 to 10.0 ms; 3,254 `lstat` calls → about 1,100, where Git makes about one for each tracked file.
+  `shen-git` built from each, best of twenty runs, three rounds alternated, with 13 files changed: `status` 28.3 to
+  29.3 → 23.7 to 24.0 ms, `diff` of the worktree 33.6 to 34.0 → 32.0 to 32.2, `log` level; Git's `status` 11.4.
+  - **Rejected: comparing a pattern with no wildcard as bytes.** Making two strings to compare cost more than the
+    match it skips: 14.3 → 14.9 ms.
+  - Left: each native call of `fs` first asks the adapter its ABI by a foreign call.
 
 ## Benchmark results
 

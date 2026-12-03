@@ -46,9 +46,30 @@
 
 (define parents-clear?
   _ "" -> true
+  Repo Path -> (directory-clear? Repo Path (repo.clear Repo)))
+
+\\ While the worktree is only read, its directories are looked at once each: Repo's clear holds a
+\\ dictionary of those looked at, and [] otherwise, as a write may change them.
+(define directory-clear?
+  Repo Path [] -> (directory-clear-now? Repo Path)
+  Repo Path [Seen] ->
+    (let Found (lookup Seen Path)
+      (if (cons? Found) (hd Found)
+          (let Clear (directory-clear-now? Repo Path)
+               _ (remember Seen Path Clear)
+            Clear))))
+
+(define directory-clear-now?
   Repo Path ->
     (and (parents-clear? Repo (parent-prefix Path))
          (element? (node (work-path Repo Path)) [directory absent])))
+
+(define reading-worktree
+  Repo F ->
+    (if (cons? (repo.clear Repo))
+        (thaw F)
+        (do (repo.clear-> Repo [(dictionary)])
+            (shen-jit.finally F (freeze (repo.clear-> Repo []))))))
 
 (define gitlink?
   Repo Path ->
@@ -129,21 +150,20 @@
 (define visible-files
   Repo Path Rules Acc Tracked ->
     (let Local (append Rules (local-ignore Repo Path))
-      (visible-children Repo (names (work-path Repo Path)) Path Local Acc Tracked)))
+      (visible-children Repo (entries-in (work-path Repo Path)) Path Local Acc Tracked)))
 
 (define visible-children
   _ [] _ _ Acc _ -> Acc
-  Repo [Name | Rest] Path Rules Acc Tracked ->
+  Repo [(@p Name Kind) | Rest] Path Rules Acc Tracked ->
     (let Child (append-path Path Name)
          Next (if (file-part? Name)
-                  (let Mode (mode-at (work-path Repo Child))
-                       Dir (= Mode 16384)
+                  (let Dir (= Kind directory)
                     (cases (ignored-here? Rules Child Dir) Acc
                            (and Dir (not (gitlink? Repo Child)))
                              (if (and (cons? Tracked) (empty? (lookup (hd Tracked) Child)))
                                  (if (empty? (visible-files Repo Child Rules [] [])) Acc [(cn Child "/") | Acc])
                                  (visible-files Repo Child Rules Acc Tracked))
-                           (element? Mode [16384 33188 33261 40960]) [Child | Acc]
+                           (element? Kind [directory file symlink]) [Child | Acc]
                            true Acc))
                   Acc)
       (visible-children Repo Rest Path Rules Next Tracked)))
@@ -176,17 +196,16 @@
           (if Forced (all-files Repo Path Existing) (visible-files Repo Path Rules Existing [])))))
 
 (define all-files
-  Repo Path Acc -> (all-children Repo (names (work-path Repo Path)) Path Acc))
+  Repo Path Acc -> (all-children Repo (entries-in (work-path Repo Path)) Path Acc))
 
 (define all-children
   _ [] _ Acc -> Acc
-  Repo [Name | Rest] Path Acc ->
+  Repo [(@p Name Kind) | Rest] Path Acc ->
     (let Child (append-path Path Name)
          Next (if (file-part? Name)
-                  (let Mode (mode-at (work-path Repo Child))
-                    (cases (and (= Mode 16384) (not (gitlink? Repo Child))) (all-files Repo Child Acc)
-                           (element? Mode [16384 33188 33261 40960]) [Child | Acc]
-                           true Acc))
+                  (cases (and (= Kind directory) (not (gitlink? Repo Child))) (all-files Repo Child Acc)
+                         (element? Kind [directory file symlink]) [Child | Acc]
+                         true Acc)
                   Acc)
       (all-children Repo Rest Path Next)))
 
@@ -398,23 +417,27 @@
 (define status-records
   Repo Untracked ->
     (do (work-root Repo)
-        (let Index (index-table (read-index Repo) (dictionary))
-             Head (index-table (head-index Repo) (dictionary))
-             Keys (shen.dict-fold (/. Key Value D (remember D Key true)) Head (dictionary))
-             _ (shen.dict-fold (/. Key Value D (remember D Key true)) Index Keys)
-             Tracked (mapcan (/. Pair (tracked-status Repo (hd Pair) Index Head)) (entries Keys))
-             Directories (if (= Untracked normal)
-                             [(shen.dict-fold (/. Key Value D (note-parents D (parent-prefix Key))) Index
-                                              (dictionary))]
-                             [])
-             Others (if (= Untracked no) []
-                        (mapcan (/. Path (cases (cons? (lookup Index Path)) []
-                                                (and (not (suffix? "/" Path))
-                                                     (= (mode-at (work-path Repo Path)) 16384))
-                                                  [(@p "??" (cn Path "/"))]
-                                                true [(@p "??" Path)]))
-                          (visible-files Repo "" (ignore-global Repo) [] Directories)))
-          (append (order-by (fn status-path-before?) Tracked) (order-by (fn status-path-before?) Others)))))
+        (reading-worktree Repo (freeze (status-read Repo Untracked)))))
+
+(define status-read
+  Repo Untracked ->
+    (let Index (index-table (read-index Repo) (dictionary))
+         Head (index-table (head-index Repo) (dictionary))
+         Keys (shen.dict-fold (/. Key Value D (remember D Key true)) Head (dictionary))
+         _ (shen.dict-fold (/. Key Value D (remember D Key true)) Index Keys)
+         Tracked (mapcan (/. Pair (tracked-status Repo (hd Pair) Index Head)) (entries Keys))
+         Directories (if (= Untracked normal)
+                         [(shen.dict-fold (/. Key Value D (note-parents D (parent-prefix Key))) Index
+                                          (dictionary))]
+                         [])
+         Others (if (= Untracked no) []
+                    (mapcan (/. Path (cases (cons? (lookup Index Path)) []
+                                            (and (not (suffix? "/" Path))
+                                                 (= (mode-at (work-path Repo Path)) 16384))
+                                              [(@p "??" (cn Path "/"))]
+                                            true [(@p "??" Path)]))
+                      (visible-files Repo "" (ignore-global Repo) [] Directories)))
+      (append (order-by (fn status-path-before?) Tracked) (order-by (fn status-path-before?) Others))))
 
 (define config-identity
   Repo Key Env ->

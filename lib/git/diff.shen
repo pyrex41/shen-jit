@@ -9,7 +9,7 @@
   Repo Base ->
     (let Index (diff-index Repo)
          Before (if (empty? Base) Index (committed-index Repo (hd Base)))
-      (checkout-changes (compare-trees Before (working-index Repo Index)))))
+      (checkout-changes (compare-trees Before (reading-worktree Repo (freeze (working-index Repo Index)))))))
 
 (define staged-changes
   Repo Base ->

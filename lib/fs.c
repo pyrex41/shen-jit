@@ -144,7 +144,7 @@ static char *narrow(const wchar_t *wide, Error *e)
 
 EXPORT int shen_fs_abi(void)
 {
-    return 1;
+    return 2;
 }
 
 EXPORT shen_value shen_fs_resolve(shen_vm *vm, shen_value *args)
@@ -317,13 +317,21 @@ EXPORT shen_value shen_fs_stat(shen_vm *vm, shen_value *args)
     return reply(vm, e, out);
 }
 
+/* An entry's kind is stat's number for it, or UNKNOWN_KIND where the listing does not say. */
+#define UNKNOWN_KIND 255
+
 typedef struct {
-    char **names;
+    char *name;
+    unsigned char kind;
+} Entry;
+
+typedef struct {
+    Entry *items;
     size_t used, capacity, bytes, entries, byte_limit;
     Error error;
 } Listing;
 
-static bool add_name(Listing *l, const char *name)
+static bool add_name(Listing *l, const char *name, unsigned char kind)
 {
     if (!strcmp(name, ".") || !strcmp(name, ".."))
         return true;
@@ -340,12 +348,12 @@ static bool add_name(Listing *l, const char *name)
         size_t next = l->capacity ? l->capacity * 2 : 32;
         if (next > l->entries)
             next = l->entries;
-        void *p = realloc(l->names, next * sizeof *l->names);
+        void *p = realloc(l->items, next * sizeof *l->items);
         if (!p) {
             l->error = (Error){3, 0, "cannot allocate directory entries"};
             return false;
         }
-        l->names = p;
+        l->items = p;
         l->capacity = next;
     }
     char *copy = malloc(n + 1);
@@ -354,15 +362,33 @@ static bool add_name(Listing *l, const char *name)
         return false;
     }
     memcpy(copy, name, n + 1);
-    l->names[l->used++] = copy;
+    l->items[l->used++] = (Entry){copy, kind};
     l->bytes += n;
     return true;
 }
 
 static int compare_names(const void *a, const void *b)
 {
-    return strcmp(*(char *const *)a, *(char *const *)b);
+    return strcmp(((const Entry *)a)->name, ((const Entry *)b)->name);
 }
+
+#ifndef _WIN32
+static unsigned char listed_kind(const struct dirent *entry)
+{
+#ifdef DT_UNKNOWN
+    switch (entry->d_type) {
+    case DT_REG: return 0;
+    case DT_DIR: return 1;
+    case DT_LNK: return 2;
+    case DT_UNKNOWN: return UNKNOWN_KIND;
+    default: return 3;
+    }
+#else
+    (void)entry;
+    return UNKNOWN_KIND;
+#endif
+}
+#endif
 
 EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
 {
@@ -402,7 +428,11 @@ EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
                         l.error = native_error(GetLastError());
                         break;
                     }
-                    if (!add_name(&l, name))
+                    DWORD attrs = data.dwFileAttributes;
+                    unsigned char kind = attrs & FILE_ATTRIBUTE_REPARSE_POINT ? 2
+                                         : attrs & FILE_ATTRIBUTE_DIRECTORY   ? 1
+                                                                              : 0;
+                    if (!add_name(&l, name, kind))
                         break;
                     if (!FindNextFileW(h, &data)) {
                         DWORD code = GetLastError();
@@ -429,7 +459,7 @@ EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
                         l.error = native_error(errno);
                     break;
                 }
-                if (!add_name(&l, entry->d_name))
+                if (!add_name(&l, entry->d_name, listed_kind(entry)))
                     break;
             }
             if (closedir(dir) < 0 && !l.error.domain)
@@ -437,18 +467,20 @@ EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
         }
 #endif
         if (l.used > 1)
-            qsort(l.names, l.used, sizeof *l.names, compare_names);
+            qsort(l.items, l.used, sizeof *l.items, compare_names);
         shen_acquire(vm, token);
     }
     free_path(&p);
-    shen_value names = SHEN_NIL, name = SHEN_NIL, payload = SHEN_NIL;
+    /* The payload: the names, their bytes, and a byte of kind for each name. */
+    shen_value names = SHEN_NIL, name = SHEN_NIL, kinds = SHEN_NIL, payload = SHEN_NIL;
     shen_root(vm, &names);
     shen_root(vm, &name);
+    shen_root(vm, &kinds);
     shen_root(vm, &payload);
     bool failed = false;
     if (!l.error.domain) {
         for (size_t i = l.used; i > 0; i--) {
-            name = shen_make_string(vm, l.names[i - 1], strlen(l.names[i - 1]));
+            name = shen_make_string(vm, l.items[i - 1].name, strlen(l.items[i - 1].name));
             if (name == SHEN_ERROR) {
                 failed = true;
                 break;
@@ -460,20 +492,28 @@ EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
             }
         }
         if (!failed) {
-            payload = shen_make_vector(vm, 2, SHEN_NIL);
+            kinds = shen_make_bytes(vm, NULL, l.used);
+            failed = kinds == SHEN_ERROR;
+        }
+        if (!failed) {
+            unsigned char *kind = shen_bytes_data(vm, kinds, NULL);
+            for (size_t i = 0; i < l.used; i++)
+                kind[i] = l.items[i].kind;
+            payload = shen_make_vector(vm, 3, SHEN_NIL);
             if (payload == SHEN_ERROR)
                 failed = true;
             else {
                 shen_vector_set(vm, payload, 0, names);
                 shen_vector_set(vm, payload, 1, shen_make_fixnum(l.bytes));
+                shen_vector_set(vm, payload, 2, kinds);
             }
         }
     }
     for (size_t i = 0; i < l.used; i++)
-        free(l.names[i]);
-    free(l.names);
+        free(l.items[i].name);
+    free(l.items);
     shen_value out = failed ? SHEN_ERROR : reply(vm, l.error, payload);
-    shen_unroot(vm, 3);
+    shen_unroot(vm, 4);
     return out;
 }
 

@@ -61,6 +61,25 @@
       (fs-test.check "file is not a directory" true
         (freeze (io.error? (fs-test.error (fs.list (fs-test.path "data") [])))))))
 
+(define fs-test.kinds
+  [] _ -> []
+  [(@p Name Kind) | _] Name -> [Kind]
+  [_ | Rest] Name -> (fs-test.kinds Rest Name))
+
+(let Entries (fs-test.ok (fs.entries (value fs-test.root) []))
+     Names (fs-test.ok (fs.list (value fs-test.root) []))
+     _ (shen-jit.collect)
+  (do (fs-test.check "entries are the names a listing gives" Names (freeze (map (fn fst) Entries)))
+      (fs-test.check "an entry's kind is a file's" [file] (freeze (fs-test.kinds Entries "data")))
+      (fs-test.check "an entry's kind is a directory's" [directory]
+        (freeze (fs-test.kinds Entries "listing")))
+      (if (value fs-test.links)
+          (fs-test.check "an entry's kind is a link's, followed or not" [symlink symlink]
+            (freeze (append (fs-test.kinds Entries "file-link") (fs-test.kinds Entries "broken-link"))))
+          skip)
+      (fs-test.check "entries keep the listing's budget" limit
+        (freeze (io.error-domain (fs-test.error (fs.entries (fs-test.path "listing") [[entry-limit 1]])))))))
+
 (let Path (fs-test.path "new/deep")
   (do (fs-test.check "recursive directory creation" (:result.ok []) (freeze (fs.mkdirs Path)))
       (fs-test.check "recursive mkdir is idempotent" (:result.ok [])

@@ -91,6 +91,10 @@
 (define names
   Dir -> (unwrap (fs.list Dir [[entry-limit 1000000] [name-byte-limit 67108864]])))
 
+\\ The names in Dir, each with its kind, from the listing rather than an lstat each.
+(define entries-in
+  Dir -> (unwrap (fs.entries Dir [[entry-limit 1000000] [name-byte-limit 67108864]])))
+
 \\ An environment variable, "" when it is not set.
 (define env
   Name -> (env-text (fs.getenv Name)))

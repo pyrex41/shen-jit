@@ -108,6 +108,12 @@ rather than a truncated success. No live directory iterator escapes the call.
 Zero permits only an empty listing. Name bytes exclude terminators and parent prefixes. Options
 must be nonnegative fixnums; duplicates, unknown names and malformed pairs raise.
 
+`(fs.entries Path Options)` takes the same options and returns `(:result.ok Entries)`, the same names
+in the same order, each as `(@p Name Kind)`, with the kind `fs.lstat` would give it: `file`,
+`directory`, `symlink` or `other`. The kinds come with the listing, which saves an `lstat` per
+name. A file system whose listing does not give one gets it by `lstat`, and leaves out a name
+removed by then.
+
 `(fs.walk Root Options Visit)` walks depth first, visiting the root at depth zero. The callback
 receives `Info` and `Depth` and returns `continue`, `skip`, `stop` or `(:result.err Error)`. `skip` prunes
 a directory, and `stop` ends successfully. The result is `(:result.ok (@p Visited Stopped))`; errors retain

@@ -11,7 +11,7 @@
 (defstruct repo
   root dir common width (mutable config) object-dirs shallow
   (mutable pack-indexes) (mutable base-size) object-cache
-  (mutable cache-size) (mutable index-stamp))
+  (mutable cache-size) (mutable index-stamp) (mutable clear))
 
 \\ Git's config syntax: comments, sections, subsections kept as written, and values with quotes,
 \\ escapes and comments. A key without = has the value true, which reads as "".
@@ -218,7 +218,7 @@
          Objects (object-paths [(fs.join Common "objects")] [] 0)
       (:repo root <- (if (= Work []) [] [Work]) dir <- Dir common <- Common width <- Width config <- D
              object-dirs <- Objects shallow <- Shallow pack-indexes <- [] base-size <- 0
-             object-cache <- (dictionary) cache-size <- 0 index-stamp <- [])))
+             object-cache <- (dictionary) cache-size <- 0 index-stamp <- [] clear <- [])))
 
 (define object-paths
   [] Found _ -> (reverse Found)

@@ -182,7 +182,7 @@ def main():
             print("4 passed, 0 failed", flush=True)
 
             typed = '(do (output "~A~%" (if (fs-typed.run ' + string(root)
-            typed += ') "6 passed, 0 failed" "0 passed, 1 failed")) true)'
+            typed += ') "7 passed, 0 failed" "0 passed, 1 failed")) true)'
             checks(run(base + ["-e", "(tc +)", "-l", "tests/fs_typed.shen", "-e", typed]))
             copy_application(base, root)
             saved_image(executable, base, root)
