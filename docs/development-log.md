@@ -5752,7 +5752,7 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   of the time; they load and lower libraries, the work the kernel's suite measures.
 - **JSON,** 430 KB of objects decoded and encoded 300 times: encoding took 2.8 times as long as decoding, 8.3 against
   2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
-- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops, under "Local Git repositories".
+- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: 13% less, under "Local Git repositories".
 - **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
   counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%. Below.
 - **`tests/bench/profile.py` read the report's totals as part of the tree.** Where a function is five calls deep in
@@ -9219,6 +9219,11 @@ relation of one tuple a key or rule that makes a string, as interned values must
   link already in `Dir` did the same. On macOS such a tree wrote its file into the directory the link named. A
   directory is now made only where nothing is, and anything else there is an error, as a switch refuses a parent
   that is a link; trees are limited to 256 levels and a link's target is checked, as a switch does.
+- **Myers' snakes take their box apart once a round** (2026-12-03, Apple M3 Max at load 2.6 to 3.2, against main
+  cb1ea42e). `shen-git diff HEAD~200 HEAD` on this repository spent 83% in `snake-forward` and `snake-backward`,
+  which matched the box `[L T R Bt Delta VF VB Off]` on each diagonal they tried and built it again to pass on. They
+  take it apart once, and `snake-forward-at` and `snake-backward-at` loop over the diagonals with its eight parts as
+  arguments: 593 to 610 → 518 to 522 ms, seven runs alternated, the same 67,967 lines of output.
 
 ## Benchmark results
 

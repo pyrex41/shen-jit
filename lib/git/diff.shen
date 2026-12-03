@@ -156,9 +156,14 @@
     (if (and (> X L) (> Y T) (= (<-vector A X) (<-vector B Y)))
         (slide-backward A B (- X 1) (- Y 1) L T) Y))
 
+\\ Round D's diagonals from K down by 2, until a path meets the one from the other end: the box taken
+\\ apart once, for the round, as matching it on each diagonal took 13% of a diff's time.
 (define snake-forward
-  _ _ _ D K -> [] where (< K (- 0 D))
-  A B [L T R Bt Delta VF VB Off] D K ->
+  A B [L T R Bt Delta VF VB Off] D K -> (snake-forward-at A B L T R Bt Delta VF VB Off D K))
+
+(define snake-forward-at
+  _ _ _ _ _ _ _ _ _ _ D K -> [] where (< K (- 0 D))
+  A B L T R Bt Delta VF VB Off D K ->
     (let Down (or (= K (- 0 D))
                   (and (not (= K D)) (< (<-vector VF (+ Off (- K 1))) (<-vector VF (+ Off (+ K 1))))))
          PX (<-vector VF (+ Off (if Down (+ K 1) (- K 1))))
@@ -171,11 +176,14 @@
          C (- K Delta)
       (if (and (= (shen-jit.bit-and Delta 1) 1) (> C (- 0 D)) (< C D) (>= Y (<-vector VB (+ Off C))))
           [PX PY X Y]
-          (snake-forward A B [L T R Bt Delta VF VB Off] D (- K 2)))))
+          (snake-forward-at A B L T R Bt Delta VF VB Off D (- K 2)))))
 
 (define snake-backward
-  _ _ _ D C -> [] where (< C (- 0 D))
-  A B [L T R Bt Delta VF VB Off] D C ->
+  A B [L T R Bt Delta VF VB Off] D C -> (snake-backward-at A B L T R Bt Delta VF VB Off D C))
+
+(define snake-backward-at
+  _ _ _ _ _ _ _ _ _ _ D C -> [] where (< C (- 0 D))
+  A B L T R Bt Delta VF VB Off D C ->
     (let Up (or (= C (- 0 D))
                 (and (not (= C D)) (> (<-vector VB (+ Off (- C 1))) (<-vector VB (+ Off (+ C 1))))))
          PY (<-vector VB (+ Off (if Up (+ C 1) (- C 1))))
@@ -188,7 +196,7 @@
          _ (vector-> VB (+ Off C) Y)
       (if (and (= (shen-jit.bit-and Delta 1) 0) (>= K (- 0 D)) (<= K D) (<= X (<-vector VF (+ Off K))))
           [X Y PX PY]
-          (snake-backward A B [L T R Bt Delta VF VB Off] D (- C 2)))))
+          (snake-backward-at A B L T R Bt Delta VF VB Off D (- C 2)))))
 
 \\ The changed blocks [X0 X1 Y0 Y1] along the path's points, in order.
 (define path-blocks
