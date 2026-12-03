@@ -6696,6 +6696,19 @@ The fourth step towards typed programs: a call of a struct's reader that typeche
 - **Checked before the loop, unchecked in it.** A value computed before the loop is checked (`fix-`, `fix+`, `fix*`), but the loop computed some of them unchecked: the difference an index of bytes ends with (`index-of`, `word-`), which the access's own test raises for after a store's value is computed, and a `+` among the loop call's arguments over a variable they read bytes at (`indexed`) or into a stepped parameter (`stepping`). A store `(u8! B (fx- Hi Lo) V)` whose `V` writes, with `Hi - Lo` past the fixnums, raised "integer overflow" before `V`'s write instead of the index error after it. The walk (`pure-prefix`) now takes no op that an index ends with (`index-tail`), stops at an access after its index, and takes no `+` among the own call's arguments (mode `own`).
 - **Checked.** Each fault has a case that fails on `79204115` and passes now (`tests/typed/loops.shen`, `tests/buffer_guarded.shen`); the code of 57 typed definitions (`tests/bench/numeric-typed.shen`, `trace-typed.shen`, `tests/buffer_loop.shen`) is the same as at `79204115`, `buffer-loop.sum16` included, so the bytecode and timings of the entry below stand.
 - **Against 0.13**, for the changelog: ns a byte over 1 MiB, 200 passes, sealed under `(optimise +)`, 5 interleaved runs, medians, at load 2.5. A sum with `buffer.u8` 3.44 to 0.76, a fill with `buffer.u8->` 3.48 to 0.78: about a fifth of the time, where the view's check, then its fields and then its length came out of the loop.
+- **Against 0.13 again, at the release** (2026-12-03, Apple M3 Max, load 2.2 to 2.5), for 0.14's changelog, which
+  had restated each step against the one before. v0.13 built from its tag, against `902c6acf`.
+  - Typed view loops as above, `tests/buffer_loop.shen`'s shapes, 5 interleaved runs, medians, ns a byte: a sum
+    3.43 to 0.40, a fill 3.47 to 0.42, a sum counting down to `(fx< I 0)` 3.60 to 0.42, down to 0 by `=` 3.81 to
+    0.50, 16-bit fields 2.73 to 0.28, 32-bit fields 1.39 to 0.14, `net-ipv4.sum16` 0.249 to 0.131.
+  - JSON, 6,000 objects of 4 members (559 KB), 40 rounds a run, 5 interleaved runs, medians: `json.encode` 11.94
+    to 4.31 ms, `json.decode` 4.23 to 3.52.
+  - `shen-git` of each version, its own adapters beside it, in a clone of this repository (547 commits, one
+    pack), hyperfine, 10 runs, 3 rounds alternated, the rounds' medians: `log` 30.6-35.2 to 17.3-20.9 ms, `log
+    -n 50` 10.0-12.3 to 8.2-9.9, `status` 33.3-41.7 to 17.0-20.2, the diff of one commit (`691c99f9`) 38.1-52.1
+    to 29.1-41.2, `diff HEAD~300 HEAD` 1119-1122 to 106-117, `ls-tree -r` 20.4-29.2 to 9.2-11.6. The diffs
+    differ in text and not in size, +91,722 -13,934 lines for the 300 commits at both (Git's own: +89,190 -11,402).
+    Run from this checkout, 0.13's client took the head's `fs` adapter from `./build` and refused it.
 
 ### Hoisting must-execute loop-invariant fixnum word ops out of guarded loops (2026-11-29, Apple M3 Max, against `simplifications` `421342c7`)
 
