@@ -5782,6 +5782,14 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   `buffer.append-string!` appends a string's bytes from one byte offset to another, by `shen-jit.copy-bytes`,
   which reads a string as it reads bytes; `emit-string` scans the string itself, an ASCII byte stepped over in the
   loop, and appends its runs so. 24,000 members encoded, five rounds alternated: 19.5 to 19.9 → 14.5 to 14.6 ms.
+- **The builder tests for room where it appends** (2026-12-03, Apple M3 Max at load 3.7 to 4.4, against main
+  4a681e13 with its `lib/`). Each append called `builder-reserve` to make room, though there nearly always is some.
+  The test is now a body small enough to inline, and the growth a definition of its own, `builder-grow`. Two million
+  appends, two rounds alternated: `append-byte!` 7.8 to 8.1 → 7.1 to 7.2 ns, a two-byte `append-string!` 14.3 to
+  15.1 → 13.2 to 13.9; JSON's 24,000 members encoded, three rounds: 14.3 to 14.4 → 13.5 to 13.7 ms.
+  - **Rejected: fewer appends in JSON,** a member's punctuation appended as one string where it is next to more:
+    `,"` before a key, `":` after it, `":"` where a string value follows. 14.4 to 14.5 → 14.6 to 14.7 ms: an
+    `append-string!` of two bytes takes as long as two `append-byte!`, 14 ns, as its copy is a call to C.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed

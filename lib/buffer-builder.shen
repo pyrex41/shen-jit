@@ -30,18 +30,22 @@
 
 \\ A builder's storage is a view it made with new and keeps to itself until finish, so what it reads
 \\ and writes there needs no check: only what comes from outside, the byte and the view appended, does.
+\\ The test for room is apart from the growth, so that it inlines into each append, which nearly always
+\\ has room: called, it took an eighth of an append-byte!.
 (define builder-reserve
+  {builder --> view --> fixnum --> view}
+  B Old Need -> (if (fx<= Need (unchecked-length Old)) Old (builder-grow B Old Need)))
+
+(define builder-grow
   {builder --> view --> fixnum --> view}
   B Old Need ->
     (let Cap (unchecked-length Old)
-      (if (fx<= Need Cap)
-          Old
-          (let Limit (builder.limit B)
-               Grow (if (= Cap 0) (if (fx< Limit 256) Limit 256)
-                        (fx+ Cap (if (fx< Cap (fx- Limit Cap)) Cap (fx- Limit Cap))))
-               Next (new (if (fx> Need Grow) Need Grow))
-               _ (copy-into! Next 0 Old 0 (builder.length B))
-            (do (builder.storage-> B (option.some Next)) Next)))))
+         Limit (builder.limit B)
+         Grow (if (= Cap 0) (if (fx< Limit 256) Limit 256)
+                  (fx+ Cap (if (fx< Cap (fx- Limit Cap)) Cap (fx- Limit Cap))))
+         Next (new (if (fx> Need Grow) Need Grow))
+         _ (copy-into! Next 0 Old 0 (builder.length B))
+      (do (builder.storage-> B (option.some Next)) Next)))
 
 (define append!
   {builder --> view --> builder}
