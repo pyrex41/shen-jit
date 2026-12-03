@@ -174,6 +174,9 @@ check sealed-chain-outer "$dir/sealed.out" "  in f"
 check not-message "$dir/not.out" "shen-jit: uncaught error: 5 is not a boolean"
 check not-frame "$dir/not.out" "  in not"
 check not-frame-caller "$dir/not.out" "  in cli-not"
+"$SHEN" eval -e '(define cli-and-not A X -> (if (and A (not X)) a b))' -e '(cli-and-not true 5)' > "$dir/and-not.out" 2>&1
+check and-not-message "$dir/and-not.out" "shen-jit: uncaught error: 5 is not a boolean"
+check and-not-frame "$dir/and-not.out" "  in not"
 # A call of a function defined later, which the kernel writes one argument at a time, when the
 # function takes fewer arguments than the call gives: its lambda form, applied after all the
 # arguments are evaluated (docs/semantics.md).

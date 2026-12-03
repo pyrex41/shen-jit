@@ -362,6 +362,23 @@
            (emit B [label Out])
            (released B (freeze (if-branch B Env C true X Target Top)))))
       where (and (final? Target) (negatable? B Env C) (goes-round? B Y) (not (goes-round? B X)))
+  \\ An and whose last test is not, inlined: the tests before it jump to the else, which is placed
+  \\ after the test of not's argument, which jumps to the then where that is false and falls through
+  \\ where it is true. The else is neither copied nor jumped over, and no Boolean is made.
+  B Env C X Y Target Top
+  -> (let Split (negated-last C)
+          Else (new-label B)
+          Then (new-label B)
+          End (end-label B Target)
+       (do (released B (freeze (do (test B Env (hd Split) Else Top)
+                                   (test B Env (hd (tl Split)) Then Top)
+                                   (emit B [label Else])
+                                   (if-branch B Env C false Y Target Top))))
+           (jump-to-end B End)
+           (emit B [label Then])
+           (released B (freeze (if-branch B Env C true X Target Top)))
+           (place-end B End)))
+      where (cons? (negated-last C))
   B Env C X Y Target Top
   -> (let Else (new-label B)
           End (end-label B Target)
@@ -372,8 +389,18 @@
            (released B (freeze (if-branch B Env C false Y Target Top)))
            (place-end B End))))
 
+\\ The tests of an and chain before its last, as one, and the test that the last, not inlined, negates;
+\\ or none.
+(define negated-last
+  [and A Last] -> (let Test (negated-test Last)
+                    (if (= Test none)
+                        (let Split (negated-last Last)
+                          (if (= Split none) none [[and A (hd Split)] (hd (tl Split))]))
+                        [A Test]))
+  _ -> none)
+
 (define if-branch
-  B Env C Truth X Target Top -> (do (past-checked B Env C Truth)
+  B Env C Truth X Target Top ->(do (past-checked B Env C Truth)
                                     (expr B (bounded B Env C Truth) X Target Top)))
 
 \\ Whether X, in tail position, may go round the loop again.

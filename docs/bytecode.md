@@ -604,6 +604,11 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
   "X is not a boolean" names `not` in the backtrace, as before. P always gives a Boolean where it is a
   Boolean constant, a comparison, `=`, a type test the JIT fuses with the branch after it, an `and` or
   an `or`, which test their last operand themselves, or a `let`, `do` or `if` whose values are all such.
+- `(if (and A (not P)) X Y)`, and a chain of `and`s whose last test is `(not P)`, as a `where` guard
+  after a pattern makes, tests the others with jumps to Y, which is placed after the test of P, then P
+  as above: it jumps to X where P is false and falls through to Y where it is true. Y is neither copied
+  nor jumped over. Where Y is a jump to a label, the `and` is tested as any other, its jumps going to
+  that label.
 - `(trap-error X H)`: push a handler, evaluate X (never in tail position), pop
   the handler and continue. At the handler label, `exception` loads the error,
   H is evaluated and applied to it. When H is a literal `(lambda E Body)`, the

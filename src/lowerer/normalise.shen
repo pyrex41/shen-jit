@@ -2,7 +2,7 @@
 
 (shen.x.namespace shen-jit.lower
   (use shen-jit)
-  (externals [apply const fixed prim raise-cond trap var])
+  (externals [apply const fixed none prim raise-cond trap var])
 
 \\ The primitives' arities, and the special forms, eval-kl and protect, which
 \\ are fixed but no primitive. A named call looks its name up, so they go in a
@@ -560,12 +560,17 @@
   _ X -> (shen-jit.lower.fail "malformed cond" X))
 
 \\ (if (not P) X Y), with not inlined, is (if P Y X): the test of P chooses the branch, where the
-\\ Boolean not makes of it was tested again. Where P may give something other than a Boolean, the
-\\ test of its value keeps not's mark, so that the error names not, as it did.
+\\ Boolean not makes of it was tested again.
 (define norm-if
-  [let A P [let V [var A] [let inlining [const not] [if [var V] [const false] [const true]]]]] X Y
-  -> [if (if (boolean-valued? P) P [let A P [let V [var A] [let inlining [const not] [var V]]]]) Y X]
-  C X Y -> [if C X Y])
+  C X Y -> (let Test (negated-test C)
+             (if (= Test none) [if C X Y] [if Test Y X])))
+
+\\ The test that not's inlined body negates, or none. Where its argument may give something other
+\\ than a Boolean, the test of its value keeps not's mark, so that the error names not, as it did.
+(define negated-test
+  [let A P [let V [var A] [let inlining [const not] [if [var V] [const false] [const true]]]]]
+  -> (if (boolean-valued? P) P [let A P [let V [var A] [let inlining [const not] [var V]]]])
+  _ -> none)
 
 \\ Whether X, normalised, gives a Boolean whenever it gives a value: the primitives listed are the
 \\ tests that the JIT joins to the branch after them, and an and or an or tests its last operand itself.

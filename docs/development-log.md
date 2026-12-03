@@ -1298,7 +1298,28 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   tests its last operand itself, took 4 instructions more out of the same functions; rechecked at load 17, the loops
   were 51.5–55.7 → 40.8–42.2 ms, the plain ones 40 to 42 on both.
   - **Left as it was:** `(and A (not B))` in a test, which tests A, then follows `not`'s Boolean to the one jump the
-    JIT takes. Making `not` a test there is a jump over a jump, which "An `if` in a test" above found slower.
+    JIT takes. Making `not` a test there is a jump over a jump, which "An `if` in a test" above found slower. The
+    next entry places the else so that it needs neither.
+- **A negated test at the end of an `and`** (2026-12-03, Apple M3 Max at load 2.3 to 4, against the commit before,
+  three alternating rounds). `(if (and A (not P)) X Y)`, the shape of a `where` guard after a pattern, still made
+  `not`'s Boolean, as the swap above takes only an `if` whose whole test is `not`. Turning P's test round inside the
+  `and` would copy Y or jump over a jump. Emit now places Y right after P's test instead: the tests before it jump to
+  Y, and P's jumps to X where P is false and falls through to Y where it is true. A loop of 50,000,000 rounds guarded
+  by `(and (> N 0) (not (< I N)))` 57.5–60.4 → 50.6–51.5 ms, level with the same guard written with `(>= I N)`, 50.5
+  to 52.9 on both. 24 lines more of the lowerer, with the recognition of `not`'s body moved out of `norm-if` to be
+  shared. 46 functions of the kernel, the port and the lowerer lose 4 instructions each, among them
+  `shen.x.namespaces.qualify`, `shen.internal?` and `shen.free-variable?`, which reading code in a namespace runs:
+  loading `datalog`, `json`, `git`, `grammar`, `http` or `smt` ran up to 0.4% fewer instructions, their times 0.97
+  to 1.01. The independent workloads were 0.95 to 1.01 over 9 rounds, but for startup, 4 ms, at 0.86; the benchmark
+  suite 1.00 over three rounds each, its one row above 1.04 `number equality (true)` at 1.07, whose loop is
+  `symbol equality`'s, at 0.94 and 0.95.
+  - **Left as it was:** an `and` whose else is a jump to a label, as the factoriser's shared failures are, which
+    the first clause of `if` tests with jumps to that label: `not` there would need the jump over a jump. And a
+    `not` before the last test, as jumps go only forward.
+  - **A trap on the way:** each file of the lowerer lists its own externals, and `none` was one of `emit.shen`'s
+    but not `normalise.shen`'s, so the `none` that `negated-test` gave was not the one `negated-last` compared it
+    with. Every `and` then took the new clause, and stage 0 looped with `value-h` and `expr` handing
+    `shen-jit.lower.none` to each other. `normalise.shen` lists `none` now.
 
 ### Sealing and inlining
 
