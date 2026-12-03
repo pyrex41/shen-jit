@@ -9335,6 +9335,17 @@ relation of one tuple a key or rule that makes a string, as interned values must
   - **Rejected again: packs before loose files,** over the fanout search. `log` in one process 8.45 → 7.6 to 7.8 ms
     and the 300 commits 111 → 107, but `show HEAD~5`, whose objects are loose, 8.3 to 8.5 → 9.7 to 10.1: a read
     that finds its objects loose never opens the 32 indexes. Recent objects are loose until a repack.
+- **A resolved path scanned for NUL once** (2026-12-03, Apple M3 Max at load 2.6 to 2.9 with a virtual machine
+  taking 140% of a core, against main a016f61c with its `lib/`). `fs.resolve` checked a path with `fs.checked`, again
+  in `io.file-path-at` and again once joined, each a copy by `shen-jit.string->bytes` and a scan by
+  `io.file-no-nul`, 66 ns for 50 bytes; `io.file-no-nul` was 4.8% of `status` and 3.8% of `log` in one process. It
+  now only sizes the path before and after `io.file-path-at`, which scans it and the home directory it joins:
+  `fs.resolve` 360 → 200 ns, `fs.join` level; in one process, four rounds alternated, `status` 16.9 to 18.5 → 16.7
+  to 17.3 ms and `log` 10.2 to 10.7 → 9.6 to 10.3. Scanning in C instead was the plan, and C already does it:
+  `fs.c`'s `read_path` and the FFI's string arguments refuse a NUL. The scan stays in Shen as an absolute path
+  resolves without reaching C, the pure checks of a static build have no adapter, and the error is raised, where
+  `fs.c` returns it. A scan of the string where it lies, without the copy, would take a declaration typing a string
+  as `buffer.storage`, for 15 ns of the 66.
 
 ## Benchmark results
 

@@ -47,13 +47,14 @@
 (shen-jit.library random-win ["advapi32.dll"])
 (define-foreign c-random-win random-win "SystemFunction036" (bytes uint32) --> bool blocking)
 
-\\ Resolution shares the file module's home snapshot.
+\\ Resolution shares the file module's home snapshot. io.file-path-at finds Path, and Home where
+\\ it joins them, NUL-free, so here they are only sized.
 (define fs.resolve
   Path -> (resolve-home Path (value *home-directory*)))
 
 (define resolve-home
   Path Home ->
-    (let Prepared (checked (io.file-path-at (checked Path) Home))
+    (let Prepared (sized (io.file-path-at (sized Path) Home))
          B (shen-jit.string->bytes Prepared)
       (if (and (not (io.file-windows?)) (io.file-absolute? B (shen-jit.bytes-length B)))
           (:ok Prepared)

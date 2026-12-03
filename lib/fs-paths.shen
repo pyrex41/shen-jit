@@ -5,14 +5,26 @@
   (use shen-jit)
   (export extension join name parent)
 
-(define checked
-  {string --> string}
+\\ The bytes of Path, once it is a string of 1..1048576 of them. checked also finds them NUL-free,
+\\ and sized does not, for a caller that has them scanned elsewhere.
+(define sized-bytes
+  {string --> buffer.storage}
   Path ->
     (let _ (if (string? Path) true (error "fs: path must be a string"))
          B (shen-jit.string->bytes Path)
          N (shen-jit.bytes-length B)
          _ (if (and (fx> N 0) (fx<= N 1048576)) true (error "fs: path must contain 1..1048576 bytes"))
-         _ (io.file-no-nul B 0 N)
+      B))
+
+(define sized
+  {string --> string}
+  Path -> (let _ (sized-bytes Path) Path))
+
+(define checked
+  {string --> string}
+  Path ->
+    (let B (sized-bytes Path)
+         _ (io.file-no-nul B 0 (shen-jit.bytes-length B))
       Path))
 
 (define separator?
