@@ -5752,7 +5752,7 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   of the time; they load and lower libraries, the work the kernel's suite measures.
 - **JSON,** 430 KB of objects decoded and encoded 300 times: encoding took 2.8 times as long as decoding, 8.3 against
   2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
-- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: a quarter less, under "Local Git repositories".
+- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: under "Local Git repositories", with a file added or deleted whole searched no more, the diff of 300 commits takes two fifths of the time.
 - **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
   counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%, a tenth of
   a small response's. Below.
@@ -9242,6 +9242,16 @@ relation of one tuple a key or rule that makes a string, as interned values must
     more than untyped, where `buffer` had loaded `numbers` unsealed before, as a typed module's calls into a module
     loaded unsealed are not inlined. Its first version tested Delta's parity with `fxremainder` in the loop, which the
     JIT sends to C, and made the whole diff slower, 961 to 983 → 1,026 to 1,043 ms.
+- **Each box sheds its shared ends, and one with an empty side needs no search** (2026-12-03, Apple M3 Max at load
+  3.5, against main 132910e1). The search tried every diagonal of each round, so a box with no width or no height,
+  a file added or deleted whole, took time growing with its square: 1,000 lines 5.9 ms, 2,000 lines 22.5 ms, 4,647
+  lines 121 ms. `HEAD~300..HEAD` adds or deletes 524 files, by that rate about 350 ms of the 850. As Git's `xdiff`
+  does, `diff-path` now slides over the lines a box's two ends share, and gives a box left with an empty side as a
+  run of insertions or deletions: such a file takes no time, and the search over 20,000 lines 9.5 to 10.0 → 9.2 ms.
+  `shen-git diff HEAD~300 HEAD`, six runs alternated: 840 to 870 → 420 to 440 ms, the snake loops 80% → 66% of it.
+  The output changes in 498 of 126,176 lines, which take another of the diffs of the same length, mostly over blank
+  lines and repeated headings: it still changes 106,275 lines, as `git diff --minimal` does, and applied to
+  `HEAD~300` it gives `HEAD`'s tree.
 
 ## Benchmark results
 

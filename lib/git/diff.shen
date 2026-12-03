@@ -116,28 +116,34 @@
                       (do (vector-> Next 1 (+ Code 1)) (remember D S Code) Code)))))
 
 \\ Myers' minimal diff in linear space: the middle snake of an optimal path splits the box from
-\\ (L, T) to (R, Bt) in two, which are diffed the same way. Positions count from 0.
+\\ (L, T) to (R, Bt) in two, which are diffed the same way. Positions count from 0, and a path is
+\\ its points from (L, T) to (R, Bt). As in Git, a box first sheds the lines its two ends share, and
+\\ one left with no width or no height is a run of insertions or deletions, found with no search:
+\\ the search took time growing with the square of a file added or deleted whole.
 (define diff-path
-  A B L T R Bt -> (diff-split A B L T R Bt (middle-snake A B L T R Bt)))
+  A B L T R Bt ->
+    (let X0 (slide-forward A B L T R Bt)
+         Y0 (+ T (- X0 L))
+         Y1 (slide-backward A B R Bt X0 Y0)
+         X1 (- R (- Bt Y1))
+         Inner (inner-path A B X0 Y0 X1 Y1)
+      (append (if (= X0 L) [] [[L T]]) Inner (if (= X1 R) [] [[R Bt]]))))
+
+(define inner-path
+  A B L T R Bt -> (cases (and (= L R) (= T Bt)) [[L T]]
+                         (or (= L R) (= T Bt)) [[L T] [R Bt]]
+                         true (diff-split A B L T R Bt (middle-snake A B L T R Bt))))
 
 (define diff-split
-  _ _ _ _ _ _ [] -> []
-  A B L T R Bt [SX SY FX FY] ->
-    (append (or-point (diff-path A B L T SX SY) [SX SY])
-            (or-point (diff-path A B FX FY R Bt) [FX FY])))
-
-(define or-point
-  [] Point -> [Point]
-  Path _ -> Path)
+  A B L T R Bt [SX SY FX FY] -> (append (diff-path A B L T SX SY) (diff-path A B FX FY R Bt)))
 
 (define middle-snake
   A B L T R Bt ->
     (let Size (+ (- R L) (- Bt T))
          Off (+ (shen-jit.shift-right (+ Size 1) 1) 2)
-      (if (= Size 0) []
-          (snake-round A B [L T R Bt (- (- R L) (- Bt T))
-                            (vector-> (vector (+ (* 2 Off) 1)) (+ Off 1) L)
-                            (vector-> (vector (+ (* 2 Off) 1)) (+ Off 1) Bt) Off] 0))))
+      (snake-round A B [L T R Bt (- (- R L) (- Bt T))
+                        (vector-> (vector (+ (* 2 Off) 1)) (+ Off 1) L)
+                        (vector-> (vector (+ (* 2 Off) 1)) (+ Off 1) Bt) Off] 0)))
 
 (define snake-round
   A B Box D ->
