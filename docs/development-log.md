@@ -790,6 +790,16 @@ So that isolates can call them, the two kinds of definition that stayed in the h
   not byte for byte; without the variable the build's image is the same as before. `test-core` and `test-kernel` with
   `GC_STRESS=1000`, now stressed from startup, pass.
   - **Rejected: a collection every 100 or 1000 words for stage 1** (3 s and 0.3 s). Neither found the features hazard.
+- **And a global's slot while the runtime starts** (2026-12-03, Apple M3 Max). With stress from startup, `test-closed`
+  under `TEST_GC_STRESS=1` failed on every platform in CI from that day: in a closed executable, `(value c.*none*)` gave
+  `[]` where it raises that `c.*none*` has no value. `run` numbered `shen-jit.*startup-datatypes*`, a name a closed
+  program does not hold, and interned `shen.*datatypes*` before it set the slot. That intern collected; the new symbol
+  had no value and nothing reached it, so it went with its number, and the `[]` written through the slot became the
+  value of the next global numbered, `c.*none*`, as its code compiled. Only a collection at every allocation showed it,
+  not one every 10 words. The slot now gets `[]` at once, as `set_module_roots` gives its own. The other slots the
+  runtime takes are safe: `save-executable` sets each before anything can collect, and `*hush*` and `*argv*` have
+  values in every image, as a closed build keeps them. `check-roots` cannot see this kind: the slot is in the VM, not
+  the heap, and the symbol is what goes, as under "Rejected: symbols as values that cannot go" above.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every

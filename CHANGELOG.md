@@ -45,6 +45,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A global that a program never set could read as `[]` instead of raising that it has no value, where a collection fell while the runtime started, as it can in a closed executable: the runtime numbered a global of its own there and set it only after a step that may collect, which could free the number and hand it to the program's next global.
 - The `git` library no longer compares the device in an index entry's stat data, as Git does not by default: where macOS had numbered the volume anew since the index was written, `status` and a diff of the worktree read and hashed every file, and now take half the time and two fifths.
 - On Windows, the runtime opens, loads, saves and replaces files whose names are outside ASCII, runs from a directory so named, and reads `SHEN_JIT_PATH` and `SHEN_JIT_IMAGE` as UTF-8. It gave Windows those names in the ANSI code page, which mangled them.
 - `mmap.read`, `mmap.read-write` and `mmap.create` take a relative path from the directory `cd` sets, as `open` does; they took it from the process's own.

@@ -371,8 +371,13 @@ static int run(int argc, char **argv)
     V *startup = global_slot_new(vm, intern_cstr(vm, "shen-jit.*startup-datatypes*"));
     if (!startup)
         return 1;
+    /* A value before the next name is interned, which may collect: a symbol with no value that
+       nothing reaches goes then, and its slot is given to the next global numbered, as a closed
+       program, which has neither name, showed under stress. */
+    *startup = V_NIL;
     V datatypes = global_value(vm, intern_cstr(vm, "shen.*datatypes*"));
-    *startup = datatypes == V_CLEARED ? V_NIL : datatypes;
+    if (datatypes != V_CLEARED)
+        *startup = datatypes;
     vm->max_words = size_setting("SHEN_JIT_MAX_HEAP");
     /* A binary with an entry point (shen-jit.save-executable) is a program:
        its arguments are all its own, and it runs instead of the launcher. */
