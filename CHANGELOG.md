@@ -39,6 +39,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The `git` library no longer compares the device in an index entry's stat data, as Git does not by default: where macOS had numbered the volume anew since the index was written, `status` and a diff of the worktree read and hashed every file, and now take half the time and two fifths.
 - On Windows, the runtime opens, loads, saves and replaces files whose names are outside ASCII, runs from a directory so named, and reads `SHEN_JIT_PATH` and `SHEN_JIT_IMAGE` as UTF-8. It gave Windows those names in the ANSI code page, which mangled them.
 - `mmap.read`, `mmap.read-write` and `mmap.create` take a relative path from the directory `cd` sets, as `open` does; they took it from the process's own.
 - `eval -e` and `eval -s` evaluate every form that their text reads as, and take the last value. A `defstruct` given to `-e` defined only its printer, as the kernel's launcher evaluates the first form alone.

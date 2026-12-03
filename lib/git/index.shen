@@ -34,8 +34,11 @@
   Repo [E] Stat -> (and (unchanged-stat? (entry.stat E) Stat) (not (racy? Repo (entry.stat E))))
   _ _ _ -> false)
 
+\\ The device is left out, as Git compares it only when built with USE_STDEV, which it is not by
+\\ default: macOS may number a volume anew when it starts, and every file of an index written before
+\\ then was read and hashed at each status.
 (define unchanged-stat?
-  Old Stat -> (and (same-bytes? Old Stat 0 24) (same-bytes? Old Stat 28 40)))
+  Old Stat -> (and (same-bytes? Old Stat 0 16) (same-bytes? Old Stat 20 24) (same-bytes? Old Stat 28 40)))
 
 (define racy?
   Repo Stat -> (racy-since? Stat (repo.index-stamp Repo)))

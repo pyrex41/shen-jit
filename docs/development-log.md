@@ -9318,6 +9318,13 @@ relation of one tuple a key or rule that makes a string, as interned values must
     them in the diff of 300 commits, which the runtime's profiler put at a third of it; Git looks in its packs
     first. 130 → 126 ms for those 300 commits, and for one commit in one process 22.4 → 23.0: `SHEN_JIT_PROFILE`'s
     samples land where system calls return, and the `lstat`s cost little.
+- **The device left out of stat data** (2026-12-03, Apple M3 Max at load 2.0 to 2.6, against main c9205a6a with
+  its `lib/`). `unchanged-stat?` compared an entry's device with the file's, which Git does only when built with
+  `USE_STDEV`, and it is not by default. This checkout's index recorded device 16777231 and its files gave 16777233,
+  as macOS may number a volume anew when it starts, and Git never rewrites an entry whose stat data it finds
+  unchanged: each `status` read and hashed 694 of the 855 tracked files, a third of its time in SHA-1. Now 5 are
+  opened. Ten runs each, three rounds alternated: `status` 49.6 to 50.9 → 24.2 to 27.1 ms, `diff` of the worktree
+  40.4 to 40.7 → 15.1 to 18.3, `diff --cached` 13 to 14 both.
 
 ## Benchmark results
 
