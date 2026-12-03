@@ -458,6 +458,14 @@
 (typed.check "a shift's count tested in registers" ["bit operation: 64 is not a valid shift"
                                                     "bit operation: -1 is not a valid shift"]
   [(trap-error (loop-bits 1 64) (/. E (error-to-string E))) (trap-error (loop-bits 1 -1) (/. E (error-to-string E)))])
+(define typed.swap
+  X -> (+ (shen-jit.bswap32 X) (shen-jit.bswap32 (shen-jit.bit-and X 65535))))
+(typed.check "32 bits reversed in registers, as the primitive" [true true true true]
+  [(typed.has? fix-bswap32 loop-bswap) (= (loop-bswap 16909060) (typed.swap 16909060))
+   (= (loop-bswap 4294967295) (typed.swap 4294967295)) (= (loop-bswap 0) 0)])
+(typed.check "and its error for a fixnum past 32 bits" ["shen-jit.bswap32: 4294967296 does not fit in 32 bits"
+                                                        "shen-jit.bswap32: -1 does not fit in 32 bits"]
+  [(trap-error (loop-bswap 4294967296) (/. E (error-to-string E))) (trap-error (loop-bswap -1) (/. E (error-to-string E)))])
 (typed.check "lets that give their registers back" [true 840] [(typed.has? again loop-mixes) (loop-mixes 3 0)])
 (typed.check "repeated products" 3.0 (loop-row (typed.doubles [1.0 2.0 4.0 0.5 1.0 1.5]) 1))
 (typed.check "a product in a branch and after it" [30 15] [(loop-branchy 5 true) (loop-branchy 5 false)])

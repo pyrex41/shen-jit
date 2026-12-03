@@ -441,6 +441,10 @@ static V h_overflow(VM *vm) { return sj_raise(vm, "integer overflow"); }
 static V h_divide(VM *vm) { return sj_raise(vm, "division by zero"); }
 static V h_not_fit(VM *vm, sljit_sw value) { return sj_raise_value(vm, "bytes: ~S does not fit", fix(value)); }
 static V h_bad_shift(VM *vm, sljit_sw count) { return sj_raise_value(vm, "bit operation: ~S is not a valid shift", fix(count)); }
+static V h_bswap_fit(VM *vm, sljit_sw value)
+{
+    return sj_raise_value(vm, "shen-jit.bswap32: ~S does not fit in 32 bits", fix(value));
+}
 
 /* The address of the C function in cell, for float-call1 and the rest. */
 static V h_foreign_address(VM *vm, V *cell)
@@ -2703,6 +2707,18 @@ static void emit_raw(Emit *e, const uint32_t *p)
             sljit_emit_op2(c, SLJIT_SUB, RAW(e, p[1]), R0, IMM(2));
         }
         break;
+    case OP_FIX_BSWAP32: {
+        /* shen-jit.bswap32 of a fixnum in a word register: its four bytes reversed, for one from 0
+           to 2^32 - 1, tested as unsigned, or the primitive's error. Into a register first, as to
+           memory the reversal would write only its 32 bits. */
+        sljit_emit_op1(c, SLJIT_MOV, R2, WORD_OPERAND(e, p[2]));
+        slow_path(e, SLOW_FIT, sljit_emit_cmp(c, SLJIT_GREATER, R2, IMM((sljit_sw)UINT32_MAX)))->insn = p;
+        sljit_s32 d = raw_register(e, p[1], SLJIT_R0);
+        sljit_emit_op1(c, SLJIT_REV_U32, d, 0, R2);
+        if (d == SLJIT_R0)
+            sljit_emit_op1(c, SLJIT_MOV, RAW(e, p[1]), R0);
+        break;
+    }
     case OP_FIX_POPCOUNT:
         /* The ones of a fixnum's word, as the primitive counts them, which SLJIT has no instruction
            for: counts of 2 bits side by side, of 4, of 8, then their sum in the top byte of a product. */
@@ -4120,7 +4136,9 @@ static void emit_slow_paths(Emit *e)
         case SLOW_SHIFT: /* the count, in R2 */
             publish(e);
             sljit_emit_op1(c, SLJIT_MOV, R1, R2);
-            emit_slow_raise(e, s, SLJIT_ARGS2(W, P, W), s->kind == SLOW_FIT ? (void *)h_not_fit : (void *)h_bad_shift);
+            emit_slow_raise(e, s, SLJIT_ARGS2(W, P, W),
+                            s->kind == SLOW_SHIFT ? (void *)h_bad_shift
+                            : s->insn[0] == OP_FIX_BSWAP32 ? (void *)h_bswap_fit : (void *)h_not_fit);
             break;
         case SLOW_DIVIDE: /* a NaN, which the test may take with zero, divides */
             sljit_set_label(sljit_emit_fcmp(c, SLJIT_UNORDERED, FLOAT(e, s->insn[3]), FLOAT(e, s->insn[3])), s->back);

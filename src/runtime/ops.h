@@ -122,7 +122,8 @@
     X(OP_VEC_MIN, "vec-min", 3)               \
     X(OP_VEC_ADD, "vec+", 3)                  \
     X(OP_VEC_SUB, "vec-", 3)                  \
-    X(OP_VEC_ANDNOT, "vec-andnot", 3)
+    X(OP_VEC_ANDNOT, "vec-andnot", 3)         \
+    X(OP_FIX_BSWAP32, "fix-bswap32", 2)
 
 enum {
 #define SJ_OP_ENUM(op, name, n) op,
@@ -184,7 +185,7 @@ static inline const char *raw_kinds(unsigned op)
     case OP_WORD_STORE8: case OP_WORD_STORE16: case OP_WORD_STORE32: case OP_WORD_STORE64: case OP_WORD_STORE_INDEX:
     case OP_FIX_STORE8: case OP_FIX_STORE16: case OP_FIX_STORE32: case OP_FIX_STORE_S32: return "oWW";
     case OP_FIX_ADD: case OP_FIX_SUB: case OP_FIX_MUL: case OP_FIX_SHL: case OP_FIX_SAR: return "wWW";
-    case OP_FIX_CLZ: case OP_FIX_CTZ: case OP_FIX_POPCOUNT: return "wW";
+    case OP_FIX_CLZ: case OP_FIX_CTZ: case OP_FIX_POPCOUNT: case OP_FIX_BSWAP32: return "wW";
     case OP_FIX_FROM_FLOAT: return "wr";
     case OP_VEC_LOAD: return "voW";
     case OP_VEC_STORE: return "oWV";

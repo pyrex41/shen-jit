@@ -25,6 +25,7 @@ All notable changes to this project are documented in this file. The format is b
 - A typed loop that counts down to 0 by `=`, as a pattern of 0 does, checks its view once, before the loop, and falls through its test of 0 each round: summing a view this way takes a quarter of the time it took.
 - A typed loop that counts down over a view tests its index once a round, as one counting up does: summing or filling a view counting down takes a tenth to a quarter less time, and down to 0 by `=` a third to two fifths less.
 - A typed loop over a view's `buffer.u16-be` or `buffer.u32-be` fields tests its index once a round too: summing 16-bit fields takes half to two thirds of the time it took, and 32-bit fields on x86-64 two thirds.
+- Typed code reverses 32 bits with `shen-jit.bswap32` in registers, without boxing them: summing a view's 32-bit fields takes a quarter to a half of the time it took, and `buffer.u32-be`, `buffer.u32-be->` and the big-endian fields of layouts, which `frame`, `git` and `net` read and write, box less.
 - `buffer.equal?` compares bytes in a loop, where it nested a call for each byte: comparing two views takes a ninth of the time it took in typed programs, and about half elsewhere.
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 

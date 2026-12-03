@@ -80,6 +80,10 @@
   X K -> [(shen-jit.shift-left X K) (shen-jit.shift-right X K) (shen-jit.clz X) (shen-jit.ctz X)
           (shen-jit.popcount X)])
 
+\\ 32 bits reversed in registers too, raising the primitive's error for a fixnum outside 0 to 2^32 - 1.
+(define loop-bswap {fixnum --> fixnum}
+  X -> (fx+ (shen-jit.bswap32 X) (shen-jit.bswap32 (shen-jit.bit-and X 65535))))
+
 \\ A body with more lets than a loop has word registers for, twice in one value: their registers go
 \\ back once each value is computed.
 (define loop-mix {fixnum --> fixnum}

@@ -1264,6 +1264,21 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   of the kernel, the port or the typed libraries is lowered otherwise. What is left of the 32-bit sum is
   `shen-jit.bswap32`, which has no word form: its value is boxed and the sum is a boxed `+`. On the Ryzen VM pinned
   to a core, at every shift: 0.869 → 0.550 and 0.596 → 0.408.
+- **A word form for `shen-jit.bswap32`** (2026-12-03, Apple M3 Max at load about 3, against the commit before, with the
+  code shifted by 0 to 6 unrelated definitions, five rounds each). `shen-jit.clz`, `ctz` and `popcount` of a fixnum in a
+  word register had instructions of their own, `bswap32` none, so typed code boxed its argument, called the primitive
+  and unboxed what it gave, or kept it boxed and added it with a boxed `+`, as a loop over `buffer.u32-be` did. It is
+  `fix-bswap32` now, SLJIT's `REV_U32` after an unsigned test that raises the primitive's error out of line. Summing a
+  view's 32-bit fields 0.547 → 0.134 ns a byte; the other loops did not move. 20 lines more: the instruction, its case
+  in the JIT and the lowerer's lists. 147 functions of the typed libraries are lowered otherwise, 32,478 → 31,592
+  instructions and 4,130 → 3,998 frame slots in them: `buffer.u32-be` and `u32-be->`, now with `fix-store32`, the
+  big-endian 16- and 32-bit fields of `layout`'s structs, which `frame`, `git`'s index and `net`'s headers read and
+  write, and `net`'s IPv6 addresses. Untyped code calling `buffer.u32-be` stays at 9.4 ns a call, the call's own
+  cost. On the Ryzen VM pinned to a core, at every shift of 0 to 6 unrelated definitions, three rounds: the 32-bit
+  sum 0.408 → 0.204, the other loops the same, but for the raw sum's 0.649 and 0.508, which went to the other build
+  as the shift moved, its code the same; the typed tests pass there.
+  - **Rejected:** `buffer.u16-be`'s byte swap as `bswap32` and a shift right by 16, for its five word operations: a
+    16-bit sum 0.276 → 0.291, as the test of 32 bits and a move cost more than they save.
 
 ### Sealing and inlining
 
