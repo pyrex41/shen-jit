@@ -27,7 +27,9 @@ by those full names. The namespace qualifies every symbol that is not a system s
 so its rules are about symbols:
 
 - A symbol used as data, such as a node kind (`const`), an instruction (`float-move`) or a kind
-  (`float`), goes in the file's `externals`, or it becomes `shen-jit.lower.const`.
+  (`float`), goes in the file's `externals`, or it becomes `shen-jit.lower.const`. So does one that
+  is a system symbol of one host only, such as the standard library's `floor` and `index`, which
+  `registers.shen` uses as tags, or one host qualifies it and the other leaves it.
 - A lowerer name that is also data, or a system symbol of either host, keeps its full name:
   `shen-jit.lower.float`, beside the data `float`, and `shen-jit.lower.value`, as `value` is the
   kernel's. Shen/Scheme has more system symbols than Shen/JIT, as it carries the standard

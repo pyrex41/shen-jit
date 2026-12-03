@@ -14,7 +14,7 @@
 
 (shen.x.namespace shen-jit.lower
   (use shen-jit)
-  (externals [again apply below headed indexed past stepping call-sealed call-value capture closure code const effect exit fix* fix+ fix-
+  (externals [again apply below floor headed index indexed past stepping call-sealed call-value capture closure code const effect exit fix* fix+ fix-
     fixnum float frozen jump jump-if-false jump-unless-entry label loop move new none prim push-handler return
     tail-call tail-call-sealed tail-call-value
     float float* float+ float- float-box float-call1 float-call2 float-call3 float-divide float-from-word
