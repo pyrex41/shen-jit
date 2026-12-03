@@ -7038,6 +7038,11 @@ halving. `make bench-numeric` builds and runs it after the others.
   only once they are defined or declared, so in a typed program they come first; a declared forward call, or mutual
   recursion, compiles as a sealed call bound at its first run, and is not inlined. Inlining it needs the program
   compiled again once loaded. No typed program here has one.
+  Looked at again on 2026-12-03: the typed sources of 26 modules now call a later definition, and those of `io`,
+  `http`, `http/request`, `http/response`, `fs`, `smt`, `curl`, `net/ipv6-headers` and `net/ndp` have mutual
+  recursion. Those of `io`, `fs` and `http` go round once a read or a write, a system call each; those of `smt` and
+  `net` walk a formula's or a packet's parts, a few each. The loops that go round once a byte, as `http`'s
+  `head-scan`, call only themselves and are loops already. Still left.
 
 ### Typed stores of integers from registers (2026-11-16, Apple M3 Max at load near 3 and the idle Ryzen VM, against the commit before)
 
@@ -7076,6 +7081,10 @@ halving. `make bench-numeric` builds and runs it after the others.
   625341585) 32) (word.of 1332534557))`, at each random number, two instructions, and its FNV prime at each pixel.
   A word wider than a fixnum cannot be a constant of the code as the lowerer keeps them, so folding them needs a
   constant of a new kind, and no typed program here has an operation on two float constants. Not worth the code.
+  Measured on 2026-12-03 (Apple M3 Max, load about 3, four alternating rounds) in a copy of the source: the FNV
+  prime written as the one constant it is, 1099511628211, a fixnum, ran the tracer in 0.379 to 0.400 s against
+  0.380 to 0.389, the image's check equal; the multiplier replaced by a fixnum, no shift or add, was no faster
+  either, 0.384 to 0.406 against 0.379 to 0.402.
 
 ### The typed tracer's remaining gap (2026-11-16, Apple M3 Max at load near 2.5 and the idle Ryzen VM, against the commit before)
 
