@@ -21,6 +21,16 @@
 (define buffer-loop.hop {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.hop V (fx+ I (buffer.u8 V I)) N (fx+ Acc 1))))
 
+\\ Loops whose index goes down to what their head tests: the step comes before the read, and where
+\\ the test finds the index at or above a constant, or above a fixnum, it cannot overflow there, so
+\\ the check goes before the loop. At or above a fixnum that may be the least, it may, so it stays.
+(define buffer-loop.back {buffer.view --> fixnum --> fixnum --> fixnum}
+  V I Acc -> (if (fx< I 0) Acc (buffer-loop.back V (fx- I 1) (fx+ Acc (buffer.u8 V I)))))
+(define buffer-loop.back-to {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V Low I Acc -> (if (fx<= I Low) Acc (buffer-loop.back-to V Low (fx- I 1) (fx+ Acc (buffer.u8 V (fx- I 1))))))
+(define buffer-loop.back-from {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V Low I Acc -> (if (fx< I Low) Acc (buffer-loop.back-from V Low (fx- I 1) (fx+ Acc (buffer.u8 V I)))))
+
 \\ Two reads of one view a round: both checks go before the loop.
 (define buffer-loop.pairs {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.pairs V (fx+ I 1) N (fx+ Acc (fx+ (buffer.u8 V I) (buffer.u8 V 0))))))

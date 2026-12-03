@@ -1172,9 +1172,9 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
     (equal-range? ...))` checks that its second argument gives a Boolean, so the call is not a tail call, and
     comparing 1 MiB nests a million calls.
 - **A view loop's index tested once a round** (2026-12-02, Apple M3 Max and the Ryzen VM pinned to a core, against
-  the commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each). With the view's check and fields out of the loop, a
-  round still tested its index against the view's length, after the head's test of its end, and jumped over the code
-  that raises where it fails. Where the head finds I below N and the round tests I below some L, as unsigned words,
+  the commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each). With the view's
+  check and fields out of the loop, a round still tested its index against the view's length, after the head's test
+  of its end, and jumped over the code that raises where it fails. Where the head finds I below N and the round tests I below some L, as unsigned words,
   raising where it is not, with N and each L the same each round, the lowerer now computes before the loop the least
   of N and each L, as unsigned words, 0 where N is not above 0, and tests I below that at the head: where it is, the
   round runs without those tests, and else the body as it was. Summing a view 0.50 → 0.39 ns a byte and filling one
@@ -1198,6 +1198,21 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   above, sealed: 11.4 → 0.87 under `(optimise +)` and 8.7 → 1.62 without it. Its callers in `lib/` compare 20- or 32-byte digests in `git`.
   `make test-buffer` runs `tests/buffer_registers.shen` with `SHEN_JIT_PATH=lib`, so that it can read the
   library's code, which an installed library does not keep.
+- **A floor for steps down** (2026-12-02, Apple M3 Max at load about 3, against the commit before, with the code
+  shifted by 0 to 6 unrelated definitions, three rounds each). A loop that counts down over a view, `(if (fx< I 0)
+  Acc (Loop V (fx- I 1) (fx+ Acc (buffer.u8 V I))))`, checked the view, its storage and its length each round:
+  3.48 ns a byte, against 0.41 counting up. Its step comes before the read, and the walk that moves a check before
+  the loop passed only steps up of a parameter that the head's test bounds above. A test now also gives a floor,
+  as `(fx< I 0)` false finds I at or above 0, so that I less a constant that leaves it a fixnum is `word-`,
+  unchecked, and the walk passes it: 3.48 → 0.52; reading at I - 1 down to 0, 3.71 → 0.58, and down to a
+  variable, 3.69 → 0.56; a fill counting down, whose store already came before its step, 0.66 → 0.50, its step
+  unchecked. Loops counting up and the 16- and 32-bit sums did not move. 56 lines more of the lowerer, which
+  shares `shen-jit.lower.below`'s walk of a test through the lets of inlining. The kernel's and the port's code
+  is the same, and 15 functions of the typed libraries are lowered otherwise, a checked `fix-` now `word-`, as
+  `net-ipv4.sum-storage`, the checksum of IPv4, UDP and TCP, whose `(fx- Count 4)` follows `(fx>= Count 4)`:
+  checksumming 1 MiB 0.166 → 0.133 ns a byte, at every shift. A test that finds I at or above a variable gives
+  no floor, as the variable may be the least fixnum, which one less leaves: such a step stays checked, and raises
+  before the read, as it did. Not timed on x86-64.
 
 ### Sealing and inlining
 

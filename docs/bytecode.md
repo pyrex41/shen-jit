@@ -439,8 +439,12 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     raises at the access, or where it is boxed, as `word-box` checks. The last sum or difference of
     an index into bytes is `word+` or `word-`: of two fixnums it cannot leave 64 bits, and one that is no
     fixnum is past the end of any bytes, so the access raises for it, where `+` would have raised
-    "integer overflow". A float computed from a fixnum takes it with `float-from-word`, and a read or a
-    store of a float at a fixnum index is `float-load-at` or `float-store-at`; at a fixnum X times 8, as `(fx* X 8)`
+    "integer overflow". `P` less a constant `K` that is not negative is `word-`, with no check, in the
+    branch of an `if` where its test finds `P` at or above a constant `E`, `(>= P E)` or `(<= E P)` true,
+    or `(< P E)` or `(> E P)` false, and `E` less `K` is a fixnum, where `P` above a constant counts as at
+    or above one more, and for `K` of 0 or 1 where it finds `P` above another exact fixnum, `(> P E)` or
+    `(< E P)` true, or `(<= P E)` or `(>= E P)` false: the difference is a fixnum. A float computed from a
+    fixnum takes it with `float-from-word`, and a read or a store of a float at a fixnum index is `float-load-at` or `float-store-at`; at a fixnum X times 8, as `(fx* X 8)`
     and `floats.get` give it, through the lets that inlining leaves, it is `float-load-index` or
     `float-store-index` at X, which the access scales, so no product is computed or checked, and an X past the
     doubles raises as an index past the end.
@@ -512,7 +516,8 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     of its branches calls the definition and the other does not, and that branch meets the check first,
     past variables, constants and steps of 0 or 1 of a parameter that the test finds below a fixnum, or in
     the definition's own call steps of it by any constant that is not negative, which stay unchecked until
-    that test. A
+    that test, and steps down of one that it finds at or above a fixnum that are `word-` (above), so that
+    a loop that counts down to a floor its head tests checks once too. A
     check is a function of one argument declared with `(shen-jit.guard F)`: it gives that argument back or
     raises, and what it finds holds while a loop runs that calls nothing, kills no pointer and writes into
     no object, as `buffer.check` of a view. Before the head the test runs, and the check if the test would

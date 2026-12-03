@@ -177,7 +177,8 @@
 (define hoisted-branch
   F Env Kept Invariants C Truth Branch Rebuild
   -> (let W (shen-jit.lower.below Env C Truth)
-          Check (nth 3 (pure-prefix check F Env W [] [] Branch))
+          Low (floored Env C Truth)
+          Check (nth 3 (pure-prefix check F Low W [] [] Branch))
        (if (and (cons? Check) (element? (hd Check) Kept))
            (let P (hd Check)
                 Unchecked (tl (before-call check P [] (check-of (second Check)) Branch))
@@ -188,7 +189,7 @@
                 Body1 (tl Hoisted)
                 Limit (- 12 (+ (word-regs Env) (length (field-words Fields))))
                 Invs (if (and Invariants (> Limit 0))
-                         (reverse (second (nth 3 (pure-prefix inv F Env W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
+                         (reverse (second (nth 3 (pure-prefix inv F Low W [] [(inv-words Env Kept Fields) [] Limit] Body1))))
                          [])
                 Body2 (if (cons? Invs) (tl (before-call inv P [] Invs Body1)) Body1)
                 Narrow (if Invariants
@@ -454,7 +455,8 @@
   _ _ _ -> [])
 
 \\ Walk the must-execute pure prefix of X (past variables, constants, steps of 0 or 1 of word register W
-\\ bounded by the loop's head test, and steps-headed? arguments of F's own call), returning
+\\ bounded by the loop's head test, steps down that a floor the test finds allows (floor-step?, with
+\\ Env floored), and steps-headed? arguments of F's own call), returning
 \\ [Status Val State]:
 \\   check: stops at the first guard check, setting State to [P Check] (P the checked parameter).
 \\   inv:   collects loop-invariant fixnum word ops in State = [Inv Invs Limit], up to Limit; own is
@@ -507,6 +509,8 @@
 (define pure-prefix-prim
   _ _ Env W As State + [[var X] [const K]] -> [pure none State]
       where (and (element? K [0 1]) (= (word-of Env (alias-root X As)) [W]))
+  _ _ Env _ As State - [[var X] [const K]] -> [pure none State]
+      where (floor-step? Env [var (alias-root X As)] K)
   Mode F Env W As State Op [M I | _] -> (pure-prefix-in Mode F Env W As State [M (index-tail I)] false)
       where (and (element? Mode [inv own]) (or (byte-access? Op) (= Op shen-jit.copy-bytes)))
   Mode F Env W As State shen-jit.word-op [[const wget] M I]
@@ -1191,12 +1195,14 @@
 \\ it below (past-checked), so that a step past the greatest fixnum raises "integer overflow" there.
 \\ Anywhere else such a sum could reach what checks only its own result, or nothing, as fix- and
 \\ float-from-word do, and is checked. The other fixnum, and what an indexed one is added to, must be
-\\ exact (exact?), not such a sum, or sums of sums could pass 64 bits.
+\\ exact (exact?), not such a sum, or sums of sums could pass 64 bits. A fixnum less a constant that
+\\ its floor allows (floored) is a fixnum, so word-.
 (define word-op-of
   Env + X [const K] -> word+ where (and (>= K 0) (known? below Env X) (or (<= K 1) (stepping? Env)))
   Env + [const K] Y -> word+ where (and (>= K 0) (known? below Env Y) (or (<= K 1) (stepping? Env)))
   Env + X Y -> word+ where (or (and (known? indexed Env X) (exact? Env Y))
                                (and (known? indexed Env Y) (exact? Env X)))
+  Env - X [const K] -> word- where (floor-step? Env X K)
   _ Op _ _ -> (word-op Op))
 
 \\ Whether X is a variable in a word register of which Env has the fact [Key W]: indexed, that the
@@ -1672,6 +1678,7 @@
   [] _ -> []
   [[[below R] | _] | Env] R -> (forget Env R)
   [[[past R] | _] | Env] R -> (forget Env R)
+  [[[floor R] | _] | Env] R -> (forget Env R)
   [E | Env] R -> [E | (forget Env R)])
 
 \\ ---------------------------------------------------------------------------
@@ -1848,11 +1855,54 @@
 
 \\ Env with what C being Truth tells of a fixnum in a register W, [[below W] | true] when it is
 \\ less than another fixnum, so that one more is a fixnum too: P in (< P E) and (> E P) when true,
-\\ and in (>= P E) and (<= E P) when false. C is seen through the lets of inlined calls, whose
-\\ variables share their registers when bound to variables. Only code with registers asks.
+\\ and in (>= P E) and (<= E P) when false; and its floor. C is seen through the lets of inlined
+\\ calls, whose variables share their registers when bound to variables. Only code with registers
+\\ asks.
 (define bounded
   B Env C Truth -> (let W (if (registers? B) (shen-jit.lower.below Env C Truth) none)
-                     (if (number? W) [[[below W] | true] | Env] Env)))
+                        Below (if (number? W) [[[below W] | true] | Env] Env)
+                     (if (registers? B) (floored Below C Truth) Below)))
+
+\\ Env with [[floor W] | Low] where C being Truth finds the fixnum in word register W at or above
+\\ some fixnum, so that W less a constant K that is not negative is a fixnum too where Low less K
+\\ is one: at or above a constant E, in (>= P E) and (<= E P) when true and (< P E) and (> E P)
+\\ when false, Low is E, and above it, in (> P E) and (< E P) when true and (<= P E) and (>= E P)
+\\ when false, E + 1; above another fixnum, exact (exact?), Low is above, for K of 0 or 1.
+(define floored
+  Env C Truth -> (let Found (lowest Env C Truth)
+                   (if (cons? Found) [[[floor (hd Found)] | (second Found)] | Env] Env)))
+
+(define lowest
+  Env C Truth -> (let T (tested Env C) (lowest-in (hd T) (tl T) Truth)))
+
+(define lowest-in
+  Env [prim Op [P E]] Truth -> (lowest-of Env P E 1)
+      where (or (and Truth (= Op >)) (and (not Truth) (= Op <=)))
+  Env [prim Op [E P]] Truth -> (lowest-of Env P E 1)
+      where (or (and Truth (= Op <)) (and (not Truth) (= Op >=)))
+  Env [prim Op [P E]] Truth -> (lowest-of Env P E 0)
+      where (or (and Truth (= Op >=)) (and (not Truth) (= Op <)))
+  Env [prim Op [E P]] Truth -> (lowest-of Env P E 0)
+      where (or (and Truth (= Op <=)) (and (not Truth) (= Op >)))
+  _ _ _ -> [])
+
+(define lowest-of
+  Env [var P] [const E] D -> (let Ws (word-of Env P)
+                               (if (and (cons? Ws) (integer? E) (shen-jit.fixnum? E)) [(hd Ws) (+ E D)] []))
+  Env [var P] E 1 -> (let Ws (word-of Env P)
+                       (if (and (cons? Ws) (word-kind? Env E) (exact? Env E)) [(hd Ws) above] []))
+  _ _ _ _ -> [])
+
+\\ Whether X, a variable in a word register, less K is a fixnum, by its floor (floored).
+(define floor-step?
+  Env [var X] K -> (let Ws (word-of Env X)
+                        Floor (if (cons? Ws) (assoc [floor (hd Ws)] Env) [])
+                     (and (cons? Floor) (integer? K) (>= K 0) (floor-allows? (tl Floor) K)))
+  _ _ _ -> false)
+
+(define floor-allows?
+  above K -> (<= K 1)
+  Low K -> (shen-jit.fixnum? (- Low K)))
 
 \\ The word register that C being Truth leaves unknown and C being the other finds below a fixnum,
 \\ when it may be past the greatest one, as a parameter stepped unchecked may be (word-op-of); else
@@ -1867,13 +1917,19 @@
                      (if (number? W) (emit B [fix+ W W [const (constant B 0)]]) skip)))
 
 (define shen-jit.lower.below
-  Env [let inlining _ C] Truth -> (shen-jit.lower.below Env C Truth)
-  Env [let X [var Y] C] Truth
-  -> (let Binding (assoc Y Env)
-       (shen-jit.lower.below [[X | (if (cons? Binding) (tl Binding) none)] | Env] C Truth))
-  Env [let X V C] Truth -> (let Kind (kind-of Env V)
-                             (shen-jit.lower.below [[X | (if (and (cons? Kind) (exact? Env V)) [(hd Kind) none] none)]
-                                                    | Env] C Truth))
+  Env C Truth -> (let T (tested Env C) (below-in (hd T) (tl T) Truth)))
+
+\\ C past the lets of inlined calls, [Env | C], Env with what each let's variable is: the register
+\\ of the variable it is bound to, or a kind of its own where it is exact (exact?).
+(define tested
+  Env [let inlining _ C] -> (tested Env C)
+  Env [let X [var Y] C] -> (let Binding (assoc Y Env)
+                             (tested [[X | (if (cons? Binding) (tl Binding) none)] | Env] C))
+  Env [let X V C] -> (let Kind (kind-of Env V)
+                       (tested [[X | (if (and (cons? Kind) (exact? Env V)) [(hd Kind) none] none)] | Env] C))
+  Env C -> [Env | C])
+
+(define below-in
   Env [prim Op [P E]] Truth -> (below-of Env P E)
       where (or (and Truth (= Op <)) (and (not Truth) (= Op >=)))
   Env [prim Op [E P]] Truth -> (below-of Env P E)
