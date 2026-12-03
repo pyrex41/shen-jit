@@ -68,9 +68,11 @@
                  I
                  (do (buffer-loop.door.open-> D (fx= (buffer.u8 V I) 0)) (buffer-loop.mark-zeros V (fx+ I 1) N D))))
 
-\\ A loop over 16-bit fields, stepping by 2: its check goes before the loop too.
+\\ Loops over 16- and 32-bit fields, stepping by their width: their checks go before the loop too.
 (define buffer-loop.sum16 {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.sum16 V (fx+ I 2) N (fx+ Acc (buffer.u16-be V I)))))
+(define buffer-loop.sum32 {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V I N Acc -> (if (fx>= I N) Acc (buffer-loop.sum32 V (fx+ I 4) N (fx+ Acc (buffer.u32-be V I)))))
 
 \\ A loop whose branch tests the view's type again, after reading it: its check goes, but its fields are
 \\ read in the loop.

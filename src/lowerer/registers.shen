@@ -269,12 +269,12 @@
   Off [[Off L] | Found] -> [[Off L] | (at-offset Off Found)]
   Off [_ | Found] -> (at-offset Off Found))
 
-\\ Ls with each [C L] that a test in X finds I less C below, for L among Inv, where its else branch
-\\ raises: outside loops inlined in X and closures, whose variables change.
+\\ Ls with each [C L] that a test in X finds I less C below, for L among Inv or less a constant than
+\\ one, where its else branch raises: outside loops inlined in X and closures, whose variables change.
 (define index-checks
   I Inv As [if T X Y] Ls
   -> (let L (index-check I As T)
-          Found (if (and (cons? L) (element? (second L) Inv) (not (element? L Ls)) (raises? Y)) [L | Ls] Ls)
+          Found (if (and (cons? L) (limit-in? Inv (second L)) (not (element? L Ls)) (raises? Y)) [L | Ls] Ls)
        (index-checks I Inv As Y (index-checks I Inv As X Found)))
   _ _ _ [const _] Ls -> Ls
   _ _ _ [let shen-jit.lower.loop _ _] Ls -> Ls
@@ -284,16 +284,46 @@
   _ _ _ _ Ls -> Ls)
 
 \\ [C L] where T, through the lets of inlining, tests that I less C, 0 or a constant above it, is
-\\ below L as unsigned words, as buffer.below? does, else [].
+\\ below L as unsigned words, as buffer.below? does, else []. L may be [less X K], X less a constant
+\\ K above 0, as in field-offset's test of a field of K + 1 bytes, which first tests that X is at
+\\ least K + 1 (guards?): a round where I less C is below Lim passes that too, as Lim is 0 where X
+\\ less K is negative (least).
 (define index-check
-  I As [let inlining _ T] -> (index-check I As T)
-  I As [let X [var Y] T] -> (index-check I [[X | (alias-root Y As)] | As] T)
-  I As [let X V T] -> (let Less (less-of As V)
-                        (if (and (cons? Less) (= (second Less) I)) (index-check I [[X | Less] | As] T) []))
-  I As [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var A] [const _]]]
-                                           [prim shen-jit.word-op [[const wof] [var L] [const _]]]]]
-  -> (indexed-at I (alias-root A As) (alias-root L As))
-  _ _ _ -> [])
+  I As [and G T] -> (let Found (index-check I As T)
+                      (if (and (cons? Found) (guards? As G (second Found))) Found []))
+  I As T -> (index-check-in I As [] T))
+
+\\ As index-check, past lets of I less a constant, and Ls, those of what L is.
+(define index-check-in
+  I As Ls [let inlining _ T] -> (index-check-in I As Ls T)
+  I As Ls [let X [var Y] T] -> (index-check-in I [[X | (alias-root Y As)] | As] Ls T)
+  I As Ls [let X V T] -> (let Less (less-of As V)
+                           (cond ((empty? Less) [])
+                                 ((= (second Less) I) (index-check-in I [[X | Less] | As] Ls T))
+                                 (true (index-check-in I [[X | Less] | As] [Less | Ls] T))))
+  I As Ls [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var A] [const _]]]
+                                              [prim shen-jit.word-op [[const wof] [var L] [const _]]]]]
+  -> (let Root (alias-root L As)
+       (if (all-are? Root Ls) (indexed-at I (alias-root A As) Root) []))
+  _ _ _ _ -> [])
+
+(define all-are?
+  _ [] -> true
+  X [X | Xs] -> (all-are? X Xs)
+  _ _ -> false)
+
+\\ Whether G, through the lets of inlining, tests that X is at least a constant, K + 1 or less, where
+\\ L is [less X K].
+(define guards?
+  As [let inlining _ G] L -> (guards? As G L)
+  As [let Z [var Y] G] L -> (guards? [[Z | (alias-root Y As)] | As] G L)
+  As [prim <= [[const W] [var Z]]] [less X K] -> (and (integer? W) (<= W (+ K 1)) (= (alias-root Z As) X))
+  As [prim >= [[var Z] [const W]]] [less X K] -> (and (integer? W) (<= W (+ K 1)) (= (alias-root Z As) X))
+  _ _ _ -> false)
+
+(define limit-in?
+  Inv [less X _] -> (element? X Inv)
+  Inv X -> (element? X Inv))
 
 (define indexed-at
   I I L -> [0 L]
@@ -452,7 +482,8 @@
            (do (emit B [word-move R [const (constant B 0)]]) R)))
 
 \\ Into R, where the test went round: N where N is above 0, then each L below it, as unsigned words,
-\\ so that I below R is below N and each L, and R is not negative.
+\\ so that I below R is below N and each L, and R is not negative; 0 where an L that is X less K is
+\\ negative, as X less K, computed unchecked, is where X is below K or the least fixnum.
 (define place-limit
   _ Env [] _ _ -> Env
   B Env [Lim _ [const N] Ls _] R Top
@@ -471,12 +502,22 @@
 
 (define least
   _ _ [] _ _ -> skip
-  B Env [[_ L] | Ls] R Top -> (let Next (new-label B)
-                                  OL (shen-jit.lower.word B Env [var L] Top)
-                           (do (emit B [word-unless-u< OL R Next])
-                               (emit B [word-move R OL])
-                               (emit B [label Next])
-                               (least B Env Ls R Top))))
+  B Env [[_ [less L K]] | Ls] R Top
+  -> (do (released B (freeze (let Pos (new-label B)
+                                  OL (word-instruction-to B Env word- [var L] [const K] Top new)
+                               (do (emit B [word-unless< OL [const (constant B 0)] Pos])
+                                   (emit B [word-move R [const (constant B 0)]])
+                                   (emit B [label Pos])
+                                   (lower-to B OL R)))))
+         (least B Env Ls R Top))
+  B Env [[_ L] | Ls] R Top -> (do (lower-to B (shen-jit.lower.word B Env [var L] Top) R) (least B Env Ls R Top)))
+
+\\ R, made OL where OL is below it, as unsigned words.
+(define lower-to
+  B OL R -> (let Next (new-label B)
+              (do (emit B [word-unless-u< OL R Next])
+                  (emit B [word-move R OL])
+                  (emit B [label Next]))))
 
 (define place-invs
   _ Env [] _ -> Env

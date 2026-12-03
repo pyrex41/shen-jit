@@ -550,7 +550,11 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     unsigned words, `wu<` of two `wof`s as `buffer.u8`'s index test is, raising where it is not, with N
     and each L the same each round (a constant, a kept parameter, a field or a value computed before
     the loop), the loop is narrowed: before it, where the test went round, a word register of its own
-    gets N where N is above 0, then each L below it, as unsigned words, and 0 where it did not. Each round
+    gets N where N is above 0, then each L below it, as unsigned words, and 0 where it did not. An L may
+    also be such a value less a constant K above 0, tested under an `and` whose first test finds the value
+    at least K + 1, or at least a smaller constant, as `buffer.u16-be` and `buffer.u32-be` test a field
+    of K + 1 bytes: computed before the loop without a check, it leaves the register 0 where it is
+    negative, so that where I is below the register the `and` holds too. Each round
     then tests I below that register, as unsigned words, and where it is, I is below N and each L, so the
     branch runs with those tests taken to hold and their errors left out; where it is not, the body runs
     as it was, which raises where a test of I fails, after whatever came before it in that round, and goes

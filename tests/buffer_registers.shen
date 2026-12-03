@@ -207,6 +207,30 @@
          (buffer-registers.error (freeze (buffer-loop.down-pairs Inner 3 0)))
          (buffer-registers.error (freeze (buffer-loop.down-pairs V 4 0)))])))
 
+\\ Where the index is below where the last 16- or 32-bit field of the view starts, and below the loop's
+\\ end, tested once a round, a round reads without its own tests of the index; a view shorter than a
+\\ field leaves no such round.
+(let V (buffer.from-string "abcdefg")
+     Sum16 (buffer-registers.first-round (buffer-registers.instructions buffer-loop.sum16))
+     Sum32 (buffer-registers.first-round (buffer-registers.instructions buffer-loop.sum32))
+  (do (buffer-registers.check "a round over 16- and 32-bit fields without its test of the index"
+        [true false false true false false]
+        [(buffer-registers.has? word-load16 Sum16) (buffer-registers.inlines? buffer.below? Sum16)
+         (buffer-registers.inlines? buffer.outside Sum16)
+         (buffer-registers.has? word-load32 Sum32) (buffer-registers.inlines? buffer.below? Sum32)
+         (buffer-registers.inlines? buffer.outside Sum32)])
+      (buffer-registers.check "16- and 32-bit fields read" [76332 1633837924 0]
+        [(buffer-loop.sum16 V 0 6 0) (buffer-loop.sum32 V 0 4 0) (buffer-loop.sum16 (buffer.from-string "") 0 0 0)])
+      (buffer-registers.check "past the end, a view shorter than a field, and a negative index"
+        ["buffer: range 6 + 2 exceeds 7 bytes" "buffer: range 4 + 4 exceeds 7 bytes" "buffer: range 0 + 2 exceeds 1 bytes"
+         "buffer: range 0 + 2 exceeds 0 bytes" "buffer: range 0 + 4 exceeds 3 bytes" "buffer: -2 is not a nonnegative index"]
+        [(buffer-registers.error (freeze (buffer-loop.sum16 V 0 7 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum32 V 0 8 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum16 (buffer.from-string "a") 0 2 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum16 (buffer.from-string "") 0 2 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum32 (buffer.from-string "abc") 0 1 0)))
+         (buffer-registers.error (freeze (buffer-loop.sum16 V -2 2 0)))])))
+
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]
     [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))

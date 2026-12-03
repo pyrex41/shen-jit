@@ -1240,9 +1240,18 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   0 0.855 → 0.529; a fill counting down 0.501 → 0.407. Counting up, down to a variable, the 16- and 32-bit sums and
   the loops over storage did not move. 55 lines more of the lowerer. No function of the kernel, the port or the typed
   libraries is lowered otherwise, as none counts down over a view: it serves loops users write. A round at I less 1
-  computes I − 1 three times,
-  for the test, the step and the index, as the lowerer shares no computation between them: that is most of what
-  separates those loops from one that reads at I.
+  computes I − 1 three times, for the test, the step and the index, as the lowerer shares no computation between
+  them: that is most of what separates those loops from one that reads at I.
+- **A 16- or 32-bit field's index tested once a round** (2026-12-02, Apple M3 Max at load about 4, against the commit
+  before, with the code shifted by 0 to 6 unrelated definitions, five rounds each). The narrowing above did not take
+  a loop over `buffer.u16-be` or `buffer.u32-be`, whose `field-offset` tests `(and (fx<= Width Length) (below? I
+  (fx- Length (fx- Width 1))))`: its L is the view's length less a constant, computed in the round, under an `and`.
+  An L may now be a value the narrowing takes less a constant K above 0, under an `and` whose first test finds the
+  value at least K + 1 or less: before the loop that difference is computed unchecked, and the limit is 0 where it
+  is negative, so that where I is below the limit the `and` holds. Summing a view's 16-bit fields 0.534 → 0.282 ns a
+  byte and its 32-bit fields 0.627 → 0.570; the other loops did not move. 28 lines more of the lowerer. No function
+  of the kernel, the port or the typed libraries is lowered otherwise. What is left of the 32-bit sum is
+  `shen-jit.bswap32`, which has no word form: its value is boxed and the sum is a boxed `+`.
 
 ### Sealing and inlining
 
