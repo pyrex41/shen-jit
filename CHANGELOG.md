@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file. The format is b
 - Typed code reverses 32 bits with `shen-jit.bswap32` in registers, without boxing them: summing a view's 32-bit fields takes a quarter to a half of the time it took, and `buffer.u32-be`, `buffer.u32-be->` and the big-endian fields of layouts, which `frame`, `git` and `net` read and write, box less.
 - A buffer builder writes into its own storage without checking it again for each byte or view appended: `json.encode` takes a third less time, and the `sqlite-http` example's list of counters 16% less of the server's time.
 - `git.write-patch` takes apart the bounds of its Myers search once a round, where it did on each diagonal: `shen-git diff` of this repository's last 200 commits takes 13% less time.
+- An HTTP server works out its `Date` header with fixnum division, where it asked the kernel's `shen.mod` for each year since 1970: a small response takes a tenth less of the server's time.
 - `buffer.equal?` compares bytes in a loop, where it nested a call for each byte: comparing two views takes a ninth of the time it took in typed programs, and about half elsewhere.
 - `smt` skips choices that already hold, splitting them only where no integers are found without them, propagates unit choices before running Fourier–Motzkin elimination, reuses elimination results across branches that add no rows, and closes direct two-row contradictions in one step.
 

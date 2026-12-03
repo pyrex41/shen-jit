@@ -5754,7 +5754,8 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
 - **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: 13% less, under "Local Git repositories".
 - **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
-  counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%. Below.
+  counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%, a tenth of
+  a small response's. Below.
 - **`tests/bench/profile.py` read the report's totals as part of the tree.** Where a function is five calls deep in
   itself, `sample` adds "Total number in stack" before "Sort by top of stack", with each such function's count over
   every level, and the script took those lines for nodes: the kernel's suite read 41% in `equal_pairs`, one run 408%,
@@ -5786,6 +5787,11 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   computes in registers (`inline-of`), which `check` did through its test of the length alone, so the loop called
   `buffer.u8` again. Dropping only the string test kept them, and gained nothing. Taking it would need such a body
   for every typed definition that only tests and raises, for a gain no workload shows.
+- **The `Date` header by fixnum division.** `http.date-value` found a date's parts with the kernel's `shen.mod`, which
+  makes a list of doubled divisors and subtracts them, and `leap?` asked it for each year from 1970. With
+  `fxquotient` and `fxremainder`: 3.45 to 3.57 → 0.60 to 0.61 µs a date, the same dates from 1970 to 9999. The
+  `sqlite-http` example's 20,000 reads of one counter over kept connections, after the same seeding and 500 lists,
+  three rounds alternated: 0.80 to 0.83 → 0.74 s of the server's CPU, a tenth less.
 
 ### Not tried yet
 

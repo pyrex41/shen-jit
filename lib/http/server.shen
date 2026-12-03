@@ -23,12 +23,12 @@
 (define-foreign c-time time-lib
   (if (= (value *os*) "Windows") "_time64" "time") (pointer) --> int64)
 
-(define quotient
-  N Divisor -> (/ (- N (shen.mod N Divisor)) Divisor))
-
+\\ A date's parts by fixnum division: the kernel's shen.mod finds a remainder by subtracting a list of
+\\ doubled divisors that it makes each time, and asked by leap? for each year from 1970, it took a tenth
+\\ of the server's time for a small response.
 (define leap?
-  Year -> (and (= (shen.mod Year 4) 0)
-               (or (not (= (shen.mod Year 100) 0)) (= (shen.mod Year 400) 0))))
+  Year -> (and (= (fxremainder Year 4) 0)
+               (or (not (= (fxremainder Year 100) 0)) (= (fxremainder Year 400) 0))))
 
 (define calendar-year
   Days Year ->
@@ -53,19 +53,19 @@
   Seconds ->
     (let N (buffer.index Seconds)
          _ (if (< N 253402300800) true (error "http: date is outside years 1970..9999"))
-         Days (quotient N 86400)
-         Time (shen.mod N 86400)
+         Days (fxquotient N 86400)
+         Time (fxremainder N 86400)
          Calendar (calendar-year Days 1970)
          Year (fst Calendar)
          MonthDay (calendar-month (snd Calendar) Year 1)
          Month (list-at ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"]
                              (- (fst MonthDay) 1))
-         Weekday (list-at ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"] (shen.mod (+ Days 4) 7))
+         Weekday (list-at ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"] (fxremainder (+ Days 4) 7))
       (make-string "~A, ~A ~A ~A ~A:~A:~A GMT"
         Weekday (two-digits (snd MonthDay)) Month Year
-        (two-digits (quotient Time 3600))
-        (two-digits (quotient (shen.mod Time 3600) 60))
-        (two-digits (shen.mod Time 60)))))
+        (two-digits (fxquotient Time 3600))
+        (two-digits (fxquotient (fxremainder Time 3600) 60))
+        (two-digits (fxremainder Time 60)))))
 
 (define has-date?
   [] -> false
