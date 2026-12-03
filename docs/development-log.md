@@ -6172,6 +6172,21 @@ retry. Tracking in the higher-level wrappers missed direct `shen-jit.install` ca
 installation path records names before publishing, and the retry tests cover all six definition forms while
 keeping successfully loaded dependencies sealed.
 
+**The libraries sealed wherever they load** (2026-12-03, Apple M3 Max at load 3 to 3.5, against main b3a4803d). A
+typed module's calls into a module already loaded unsealed are not inlined, and `buffer` and `numbers` loaded
+unsealed wherever an untyped library, `io` or `json`, loaded them first: `net/ipv4`'s checksum of a 1,500-byte
+packet took 220 to 236 ns under `-m net/ipv4` and 801 to 821 where `-m buffer`, `-m io` or `-m json` came before
+it, and a typed Myers search, under "Local Git repositories", 50% more. The loader now seals a library that comes
+with Shen/JIT (`library?`) wherever it loads: 221 to 228 ns under each. Loading costs
+the same, medians of nine alternated: `-m buffer` 25.2 → 25.2 ms, `-m io` 48.6 → 47.7, `-m json` 97.2 → 95.9,
+`-m http/server` 130.7 → 127.8, `-m net/udp` 93.2 → 94.2, `-m git` 153.9 → 148.8. Untyped code over the libraries
+gains from direct calls: 430 KB of JSON decoded and encoded 300 times, 2.69 to 2.88 → 2.45 to 2.67 s, five runs
+alternated. A library's functions can no longer be redefined, as the kernel's cannot, which three tests did:
+`tests/http_listener.shen` replaced `socket.readable?` with one that fails, and now spoils the server's count of
+connections accepted before a waiting client is admitted, so the listener still closes its own socket; `tests/smt.sh`
+and `tests/refine_contracts_refused.shen` replaced `buffer.length` to check that `refine` forgets what it knew of
+it, which `tests/smt.sh` now checks is refused, and `tests/cli.sh` that `option` loads sealed.
+
 ### Module budgets and published rules (2026-11-17 to 19, Apple M3 Max)
 
 - Each source starts its own inference count. Adding independent sources together had put `http/listener` and

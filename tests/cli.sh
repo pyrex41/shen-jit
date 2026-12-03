@@ -452,6 +452,9 @@ check build-sealed "$dir/hello.out" "redefined: mod-b is sealed and cannot be re
 "$SHEN" build tests/modules/hello.shenmod -o "$dir/hello-open" --open > /dev/null 2>&1
 "$dir/hello-open" > "$dir/hello-open.out" 2>&1
 check build-open "$dir/hello-open.out" "redefined: yes"
+# A library that comes with Shen/JIT loads sealed wherever it loads, typed or not.
+"$SHEN" eval -m option -e '(define option.some X -> X)' > "$dir/library-sealed.out" 2>&1
+check library-sealed "$dir/library-sealed.out" "shen-jit: uncaught error: option.some is sealed and cannot be redefined"
 mkdir -p "$dir/built"
 here=$PWD
 (cd "$dir/built" && "$SHEN" build "$here/tests/modules/hello.shenmod") > /dev/null 2>&1

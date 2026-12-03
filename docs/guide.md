@@ -281,7 +281,8 @@ them.
 
 ### Sealing
 
-Kernel and port functions are sealed: calls to them are direct, and redefining one raises an error:
+Kernel and port functions are sealed, and so are the definitions of the [libraries](modules.md) that come with
+Shen/JIT, wherever they load: calls to them are direct, and redefining one raises an error:
 `F is sealed and cannot be redefined`, or for the names the kernel exports, `F is a system function`. Your definitions are open: you can redefine them at any time, and their
 callers see the new definition.
 
@@ -496,12 +497,12 @@ installation's `lib/`.
 A descriptor that names an entry point, `(main app.main)`, builds into an executable: `shen-jit build
 app/app.shenmod -o hello` writes `hello`, which runs `app.main` with its arguments in `*argv*`, as a [saved
 program](#saving-a-program) does. Its definitions are sealed, so calls between them are direct and none can be
-redefined, unless `--open` is given. `-o` names the file, by default the last part of the module's name, `app`,
-or `app.exe` on Windows; here `app` is the module's own directory, so the file needs another name. A module's
-typed sources see the rules of the modules it requires, not those of others, so it typechecks the same way whatever
-else is loaded. A program whose descriptor says `(typed)` is built with its types, keeping floats in registers in
-numeric loops, and always sealed, and a library whose descriptor says it is compiled so wherever it loads ([Typed
-programs](modules.md#typed-programs)).
+redefined, unless `--open` is given, which leaves only the libraries' sealed. `-o` names the file, by default the
+last part of the module's name, `app`, or `app.exe` on Windows; here `app` is the module's own directory, so the
+file needs another name. A module's typed sources see the rules of the modules it requires, not those of others, so
+it typechecks the same way whatever else is loaded. A program whose descriptor says `(typed)` is built with its
+types, keeping floats in registers in numeric loops, and always sealed, and a library whose descriptor says it is
+compiled so wherever it loads ([Typed programs](modules.md#typed-programs)).
 
 With `--closed` the executable holds only what `app.main` can reach, and is refused if that can evaluate or define
 anything ([Closed builds](modules.md#closed-builds)).

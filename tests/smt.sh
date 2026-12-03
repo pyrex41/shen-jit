@@ -166,10 +166,14 @@ printf '(eval-kl [defun buffer.length [(protect V)] -1])\n(update-lambda-table b
 printf '(let A (tc -) B (load "bare.shen") (tc +))\n' > "$dir/library5.shen"
 printf '(define-checked from-0 {N : fixnum --> fixnum} {requires (fx<= 0 N)} N -> N)\n(define uses {number --> fixnum} V -> (from-0 (buffer.length V)))\n' > "$dir/library6.shen"
 for n in '-l outer.shen' '-m layout -l layout1.shen -l layout2.shen' '-m layout -l layout3.shen -l layout4.shen' \
-    '-m buffer -l library1.shen -l library2.shen' '-m buffer -l library3.shen -l library2.shen' '-m buffer -l library4.shen -l library2.shen' \
     '-l library5.shen -l library6.shen'; do
     if (cd "$dir" && "$SHEN" eval -m refine $(echo "$n" | sed 's/ -l.*//; s/^-l.*//') -e '(tc +)' $(echo "$n" | sed 's/^-m [a-z]* //')) > "$dir/names.out" 2>&1; then echo "accepted: $n"; exit 1; fi
     grep -q 'type error in rule 1 of \(uses\|lay.tag\): .*, which may not be so' "$dir/names.out"
+done
+# A library that comes with Shen/JIT, once loaded, cannot be replaced at all, checked or not.
+for n in library1 library3 library4; do
+    if (cd "$dir" && "$SHEN" eval -m refine -m buffer -e '(tc +)' -l $n.shen -l library2.shen) > "$dir/names.out" 2>&1; then echo "accepted: $n"; exit 1; fi
+    grep -q 'buffer.length is sealed and cannot be redefined' "$dir/names.out"
 done
 # A condition that was proved is tested too, as what was proved may no longer be so, until that is not asked for.
 printf '(define-checked at-1 {X : fixnum --> fixnum} {requires (fx= X 1)} X -> X)\n(define-checked one {--> R : fixnum} {ensures (fx= R 1)} -> 1)\n' > "$dir/one.shen"

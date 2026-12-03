@@ -187,7 +187,9 @@ The build refuses a module in its dependency graph that was already loaded in th
 cached load cannot change its compilation mode. Dependencies first loaded during the build can still be shared.
 In `build`, a descriptor's `(typed)` loads the program under `(optimise +)` too, and refuses `--open`. Wherever a
 typed module loads, what it requires loads sealed, then its sources sealed and under `(optimise +)`, and the
-caller's modes come back after (`load-module`, `load-sources`); a load that fails unseals what it defined, which
+caller's modes come back after (`load-module`, `load-sources`). A library that comes with Shen/JIT (`library?`)
+loads its sources sealed wherever it loads, so that typed code over it inlines its calls whichever module loaded
+it first. A load that fails unseals what it defined, which
 `shen.record-and-evaluate` reports to the loader (`note-definition`, `unsealed-unless-loaded`), so that the next
 try can define it again.
 

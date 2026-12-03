@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The libraries that come with Shen/JIT load sealed wherever they load, as the kernel's functions are, so none of their functions can be redefined, and typed code over them runs as fast whichever module loaded them first: `net/ipv4`'s checksum took 3.6 times as long where `io`, `json` or `buffer` was loaded before it.
 - `buffer.make` refuses a start below 0 or past the end, and `buffer.u8` and `buffer.u8->` test an index with one comparison.
 - Code that does not keep words in registers compares two fixnums as unsigned words, `wu<` or `wu<=` of two `wof`s, without making the words.
 - A typed loop over `buffer.u16-be`, `buffer.u32-be` and the other wider accessors runs in registers: typed helpers whose only calls make an error's message are inlined at any depth.

@@ -123,13 +123,15 @@ shows the inferred types and, under typechecking, the inference count.
 A library that comes with Shen/JIT, found in the installation's `lib/`, keeps no KLambda of its definitions, as
 the kernel's functions keep none: `ps` and `shen-jit.code` refuse them, and the heap, which each collection copies,
 is spared their source. A program's own modules keep theirs, and so does a library found on `SHEN_JIT_PATH`, which
-is how to look at one's code.
+is how to look at one's code. Such a library also loads sealed wherever it loads, as the kernel's functions are:
+calls to its definitions are direct and none can be redefined, so typed code over it compiles the same whichever
+module loaded it first.
 
 A module loads once in a process, and a saved image keeps what it loaded. Those it requires load first, left to
 right, and a module that requires itself, through others or not, is refused, naming the chain. A source that raises
 leaves its module unloaded, so the next use loads it again from its first source; modules loaded before it stay
-loaded. A typed module, and what it requires, load sealed, so what a failed load defined is unsealed again for the
-next try; callers compiled meanwhile keep what they found. Type checking, `*hush*`, `optimise`, sealing and
+loaded. A library that comes with Shen/JIT, a typed module and what a typed module requires load sealed, so what a
+failed load defined is unsealed again for the next try; callers compiled meanwhile keep what they found. Type checking, `*hush*`, `optimise`, sealing and
 `*home-directory*` come back as they were, however it ends. Loading a module evaluates its sources, defining what
 they define, so only the builder can, as only it can define.
 
@@ -188,7 +190,8 @@ a function of no arguments:
   `-o OUTPUT` names another, as it must when the descriptor is in a directory of that name, as `app/app.shenmod`
   is.
 - **Its definitions are sealed,** the program's and the libraries' alike: calls between them are direct, and
-  none can be redefined, so a program that redefines its own functions as it runs needs `--open`.
+  none can be redefined, so a program that redefines its own functions as it runs needs `--open`, which leaves
+  those of the libraries that come with Shen/JIT sealed.
 - **Its modules must not already be loaded** in the image used to build it, including one selected with
   `SHEN_JIT_IMAGE`: the build refuses a cached module in its dependency graph, since loading it again cannot
   change how its definitions were compiled. Start from an image without those modules. Dependencies first
@@ -370,8 +373,9 @@ floats in registers where the functions they call, `float` among them, are seale
 A library can be typed on its own: with `(typed)` in its descriptor, wherever it loads, by `module.use`, as
 what another module requires, or in a build, what it requires loads sealed, then its sources load sealed and under
 `(optimise +)`, so that what typechecks there compiles as in a typed program, and the caller's modes come back
-after. A module it requires that was already loaded unsealed stays so, and calls into it are not inlined: a typed
-module over `numbers` keeps its floats in registers only where `numbers` was loaded sealed, or first by it.
+after. A module it requires that was already loaded unsealed stays so, and calls into it are not inlined; as the
+libraries that come with Shen/JIT always load sealed, that can only be a program's own module, or a library found
+on `SHEN_JIT_PATH`.
 
 A typed program or module is trusted to be what its types say. Datatype rules and declarations are its own claims, and are not
 checked further. Untyped code can still call a typed definition with what its types do not allow:

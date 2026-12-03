@@ -183,21 +183,18 @@
         (freeze (io.socket-cancel C)))
       (io.close E)))
 
-\\ A listener failure ends the run with its error, and closes the listener.
-(set listener-test.poll-failure false)
-(define socket.readable?
-  S N -> (if (value listener-test.poll-failure)
-             (error "forced listener poll failure")
-             (socket.wait-for S (socket.readable-event) N)))
-
+\\ A listener failure ends the run with its error, and closes the listener: here the count of
+\\ connections accepted, spoiled before a waiting client is admitted, as the libraries are sealed and
+\\ none of their functions can be replaced by one that fails.
 (let S (listener-test.listen [])
-     _ (set listener-test.poll-failure true)
+     C (listener-test.client S)
+     _ (http.server.accepted-> S none)
      Result (http.run S)
-     _ (set listener-test.poll-failure false)
   (do (listener-test.check "listener error is retained" serve
         (freeze (io.error-operation (fixture.failure Result))))
       (listener-test.check "listener error stops it" stopped (freeze (http.state S)))
       (listener-test.check "listener error closes listener" true
-        (freeze (listener-test.raises? (freeze (listener-test.client S)))))))
+        (freeze (listener-test.raises? (freeze (listener-test.client S)))))
+      (socket.close C)))
 
 (output "~A passed, ~A failed~%" (value listener-test.passed) (value listener-test.failed))

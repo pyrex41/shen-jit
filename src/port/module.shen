@@ -168,7 +168,8 @@
 
 \\ A typed module, (typed), loads what it requires sealed, and its sources sealed and under
 \\ (optimise +), so that what typechecks compiles with its types and its calls are direct
-\\ (docs/modules.md).
+\\ (docs/modules.md). A library that comes with Shen/JIT loads its sources sealed wherever it loads,
+\\ so that typed code over it inlines its calls whichever module loaded it first.
 (define load-module
   Name Fields Path Chain
   -> (let Requires (optional requires Fields)
@@ -176,7 +177,7 @@
           _ (require-features (optional requires-features Fields) Name)
           _ (sealed-if Typed (freeze (map (/. Required (use-name Required [Name | Chain])) Requires)))
           _ (set *requires* [[Name | Requires] | (requires-list)])
-       (load-sources Name (sources-of Fields Path) Typed (optional extension Fields))))
+       (load-sources Name (sources-of Fields Path) Typed (library? Path) (optional extension Fields))))
 
 \\ F, sealed if Sealed, then with sealing as it was, however F ends.
 (define sealed-if
@@ -298,10 +299,10 @@
   _ 0 -> ""
   (@s C S) N -> (@s C (prefix S (- N 1))))
 
-\\ The sources, in order, sealed and under (optimise +) if Typed, then the caller's typechecking,
-\\ *hush*, optimise and sealing again, however it ends.
+\\ The sources, in order, sealed if Typed or a Library, and under (optimise +) if Typed, then the
+\\ caller's typechecking, *hush*, optimise and sealing again, however it ends.
 (define load-sources
-  Name Sources Typed Budget
+  Name Sources Typed Library Budget
   -> (let Checking (if (tc?) + -)
           Quiet (value *hush*)
           Optimising (if (optimise?) + -)
@@ -317,7 +318,8 @@
           _ (set *owned* (shen.assoc-> Name [] (owned-list)))
        (shen-jit.finally
          (freeze (do (set *outer-limit* Default)
-                     (if Typed (do (optimise +) (shen-jit.seal +)) skip)
+                     (if Typed (optimise +) skip)
+                     (if (or Typed Library) (shen-jit.seal +) skip)
                      (put Name public-rules [])
                      (map (/. Source
                             (do (maxinferences SourceLimit) (set shen.*infs* 0)

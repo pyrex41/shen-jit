@@ -61,11 +61,6 @@
 (define-checked from-0 {I : fixnum --> fixnum} {requires (fx<= 0 I)} I -> I)
 (define-checked refused {fixnum --> boolean --> fixnum} X Maybe -> (do (if Maybe (plus X 1) 0) (from-0 X)))
 \\ next
-\\ What is known of buffer's functions is not of a program's own in their place.
-(define buffer.length {buffer.view --> fixnum} V -> (fx- 0 1))
-(define-checked from-0 {N : fixnum --> fixnum} {requires (fx<= 0 N)} N -> N)
-(define refused {buffer.view --> fixnum} V -> (from-0 (buffer.length V)))
-\\ next
 (define-checked from-0 {N : fixnum --> fixnum} {requires (fx<= 0 N)} N -> N)
 (define refused {buffer.view --> fixnum} V -> (from-0 (buffer.length V)))
 (define buffer.length {buffer.view --> fixnum} V -> (fx- 0 1))
