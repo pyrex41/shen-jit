@@ -21,12 +21,11 @@ true
 (2+) (tc -)
 false : boolean
 
-(3-) (let H (fnv (shen-jit.string->bytes "hello") 0 5 (word.+ (word.shl (word.of 3421674724) 32) (word.of 2216829733)))
-       [(word.to-fixnum (word.shr H 32)) (word.to-fixnum (word.bit-and H (word.of 4294967295)))])
-[2754664518 2158673163]
+(3-) (word.hex (fnv (shen-jit.string->bytes "hello") 0 5 (word.+ (word.shl (word.of 3421674724) 32) (word.of 2216829733))))
+"a430d84680aabd0b"
 ```
 
-That is FNV-1a of "hello", `a430d846 80aabd0b` in hexadecimal, its high half then its low half.
+That is FNV-1a of "hello".
 
 A namespace can bring in shorter names, with `import`, or a prefix of its own with `use`:
 
@@ -69,6 +68,7 @@ a signature is the namespace's own unless it is imported or external, so `buffer
 | `word.u<`, `word.u<=`, `word.u>`, `word.u>=` | `word.t --> word.t --> boolean` | The same, read as unsigned |
 | `word.get` | `buffer.storage --> fixnum --> word.t` | The word in 8 bytes at a byte index, little-endian |
 | `word.set` | `buffer.storage --> fixnum --> word.t --> buffer.storage` | The bytes, with a word there |
+| `word.hex` | `word.t --> string` | Its 16 hexadecimal digits, most significant first |
 
 A value that is not a word raises `X is not a word`, and an index of `word.get` or `word.set` whose 8 bytes are not
 all inside the buffer raises `bytes: N is not a valid index`.
@@ -76,8 +76,8 @@ all inside the buffer raises `bytes: N is not a valid index`.
 ## What it is
 
 A `word.t` is a byte buffer of 8 bytes, little-endian, as `shen-jit.bytes` makes. `=` compares two by their bytes,
-and a word prints as bytes do, `#<bytes>`: `word.to-fixnum`, of the whole or of each half, shows its value. Words
-are not numbers, and the kernel's arithmetic refuses them.
+and a word prints as bytes do, `#<bytes>`: `word.hex` shows its value. Words are not numbers, and the kernel's
+arithmetic refuses them.
 
 In typed code a word is in a word register, and each operation is one instruction: a comparison is a jump, and
 `word.get` and `word.set` load and store the 8 bytes from the register. A word is boxed, as 8 new bytes, only

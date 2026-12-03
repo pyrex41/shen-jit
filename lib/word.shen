@@ -14,7 +14,7 @@
   (externals [buffer.storage wof wfixnum wfloat wget w+ w- w* wand wor wxor wshl wshr wsar wrotl wrotr
               w< w<= wu< wu<=])
   (export t of to-fixnum to-float + - * bit-and bit-or bit-xor bit-not shl shr sar rotl rotr
-          < <= > >= u< u<= u> u>= get set)
+          < <= > >= u< u<= u> u>= get set hex)
 
 \\ A fixnum as a word, and back, which raises integer overflow for a word that is no fixnum.
 (define of X -> (shen-jit.word-op wof X 0))
@@ -45,6 +45,14 @@
 (define get B I -> (shen-jit.word-op wget B I))
 (define set B I W -> (shen-jit.copy-bytes B I W 0 8))
 
+\\ The word's 16 hexadecimal digits, most significant first, as a word prints as the bytes it is.
+(define hex W -> (hex-digits W [60 56 52 48 44 40 36 32 28 24 20 16 12 8 4 0]))
+
+(define hex-digits
+  _ [] -> ""
+  W [Shift | Shifts] -> (cn (pos "0123456789abcdef" (to-fixnum (bit-and (shr W Shift) (of 15))))
+                            (hex-digits W Shifts)))
+
 (declare of [fixnum --> t])
 (declare to-fixnum [t --> fixnum])
 (declare to-float [t --> float])
@@ -56,5 +64,6 @@
      [< <= u< u<=])
 (declare get [buffer.storage --> [fixnum --> t]])
 (declare set [buffer.storage --> [fixnum --> [t --> buffer.storage]]])
+(declare hex [t --> string])
 
 )

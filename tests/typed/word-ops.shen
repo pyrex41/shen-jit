@@ -4,7 +4,7 @@
   (use shen-jit)
   (use words)
   (externals [buffer.storage words.t])
-  (import word t => word of to-fixnum + * bit-xor => xor shl shr rotl u< get set)
+  (import word t => word of to-fixnum + * bit-xor => xor shl shr rotl u< get set hex)
 
   \\ xorshift64*, as next_word in tests/bench/trace.c.
   (define next {word --> word}
@@ -58,4 +58,8 @@
 
   (define step-all {words.t --> fixnum --> words.t}
     V I -> V where (fx>= I (words.length V))
-    V I -> (step-all (words.set V I (next (words.get V I))) (fx+ I 1))))
+    V I -> (step-all (words.set V I (next (words.get V I))) (fx+ I 1)))
+
+  \\ A word computed in registers, boxed to be shown in hexadecimal.
+  (define hex-of-steps {word --> fixnum --> string}
+    S N -> (hex (steps S N))))

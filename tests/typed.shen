@@ -606,6 +606,13 @@
   [8912090525746975904.0 true]
   [(word.to-float (word-ops.steps (typed.seed) 10))
    (= (word-ops.next (typed.seed)) (word.bit-xor (word.bit-xor (word.bit-xor (typed.seed) (word.shr (typed.seed) 12)) (word.shl (word.bit-xor (typed.seed) (word.shr (typed.seed) 12)) 25)) (word.shr (word.bit-xor (word.bit-xor (typed.seed) (word.shr (typed.seed) 12)) (word.shl (word.bit-xor (typed.seed) (word.shr (typed.seed) 12)) 25)) 27)))])
+(typed.check "a word's hexadecimal digits, most significant first, from untyped and typed code"
+  ["0000000000000000" "ffffffffffffffff" "8000000000000000" "000000000000002a" "a430d84680aabd0b"
+   "7bae1b1d6945d4a0" "5 is not a word" "#<bytes> is not a word"]
+  [(word.hex (word.of 0)) (word.hex (word.of -1)) (word.hex (word.shl (word.of 1) 63)) (word.hex (word.of 42))
+   (word.hex (word-ops.fnv (shen-jit.string->bytes "hello") 0 5 (word-ops.basis)))
+   (word-ops.hex-of-steps (typed.seed) 10)
+   (typed.error (freeze (word.hex 5))) (typed.error (freeze (word.hex (shen-jit.bytes 4))))])
 (typed.check "a constant flag of an inlined loop, tested once" [10 2 false]
   [(loop-flags 5) (typed.count loop loop-flags) (typed.has? jump-if-false loop-flags)])
 (typed.check "a flag the loop changes" [4 3] [(loop-toggles 5) (loop-toggled 4 false 1)])

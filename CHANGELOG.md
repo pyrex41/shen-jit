@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 - `buffer.append-string!` appends the bytes of a string between two byte offsets to a builder, without copying the string first. `json.encode` writes strings so, and steps over ASCII bytes without testing how wide each character is: encoding takes a quarter less time.
 - `shen-jit.guard` declares a function a check of its argument, which a typed loop that passes that argument on each round runs once, before the loop.
 - `git.merge-bases` gives the best common ancestors of two commits, and `git.export-tree!` writes a tree's or commit's files into a directory, as an archive of it unpacks, never through a link.
+- `word.hex` gives a word's 16 hexadecimal digits, most significant first: a word prints as the bytes it is, `#<bytes>`.
 - `fs.entries` lists a directory as `fs.list` does, with each name's kind, taken from the listing rather than an `lstat` of each name.
 
 - `shen_memory` in the C API gives what the byte primitives read, for C to read: a buffer's bytes, a string's, or the memory of a pointer given a length, as a mapped file is. `SHEN_API_VERSION` is 2, so an adapter that checks it needs building again. The `git` library's adapter checks it, as curl's does, so a runtime of another version raises rather than crashing.
