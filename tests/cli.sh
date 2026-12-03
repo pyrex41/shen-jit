@@ -168,6 +168,14 @@ check eval-status "$dir/eval.out" "status 1"
     > "$dir/sealed.out" 2>&1
 check sealed-chain "$dir/sealed.out" "  in g"
 check sealed-chain-outer "$dir/sealed.out" "  in f"
+# A call of a function defined later, which the kernel writes one argument at a time, when the
+# function takes fewer arguments than the call gives: its lambda form, applied after all the
+# arguments are evaluated (docs/semantics.md).
+"$SHEN" eval -e '(define cli-one-caller A -> (cli-one A (do (set cli-log [second | (value cli-log)]) 2)))' \
+    -e '(define cli-one A -> (do (set cli-log [applied | (value cli-log)]) (/. B [B A])))' \
+    -e '(set cli-log [])' -e '(cli-one-caller 1)' -e '(value cli-log)' > "$dir/fewer.out" 2>&1
+check fewer-result "$dir/fewer.out" "[2 1]"
+check fewer-order "$dir/fewer.out" "[applied second]"
 
 # A lambda passed to a small sealed function that applies it runs in place, with no closure: the
 # arguments' effects keep their order, a variable it captures keeps its value, and a lambda applied

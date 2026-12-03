@@ -1403,6 +1403,21 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   **Rejected: "made already" for contained bodies too,** in place of "not inside itself". It would do for calls of sealed
   functions, but an open function may be replaced by a sealed one that calls back, as a grammar rule's stub is, and
   counting open calls changes `sqlite.fail`.
+- **Calls into a later file, and the kernel's calls one argument at a time** (2026-12-03, Apple M3 Max, load 3 to 11
+  while the runs went on, against main 233f8d2d). A library's file that calls into a file its module loads later, as
+  `fs.shen` calls `sized` and `io/io.shen` calls `finish`, gets `(((fn F) A) B)` from the kernel, which did not know
+  F's arity then. Two things kept that from a named call. Sealing takes in a name before its definition, so a sealed F
+  with no arity yet fitted neither `fn` rule and was `(fn F)` applied. And the open rule tested whether F takes one
+  argument, that of the innermost application, so a function of two never passed. Each such call went through `fn`,
+  a property lookup and the lambda form's closures, and the first in a process made the lambda form by `eval-kl`, which
+  in a saved executable JIT-compiled the lowerer: about 300 KB of native code and 2 ms. `shen-git` paid it in every
+  command, in `io.with-endpoint`'s call of `finish`. The nested form is now taken as `((fn F) A B)`, and a sealed F with
+  no arity yet is tested as an open one is; about 118 calls in `lib/` reach a later file of their module, by a count of
+  the sources. A sealed call into a later file, two million rounds: 20 → 1.7 ns, one argument or two. `shen-git`, 20
+  rounds alternated, medians: no command 5.9 → 3.8 ms, `status` 21.8 → 19.1, `log --oneline -n 50` 12.4 → 10.0,
+  `diff --name-status` over 30 commits 16.1 → 13.8, `show` 9.1 → 6.8. Stage 0 output changes in the lowerer alone.
+  Where F takes fewer arguments than the call gives, every argument is now evaluated before F is applied to the first,
+  as `((fn F) A1 ... An)` already was (`docs/semantics.md`), with a CLI case.
 
 ### Factorisation
 

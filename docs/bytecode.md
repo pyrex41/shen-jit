@@ -686,10 +686,13 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
 - A fixed name gets neither this rule nor the next: `(fn F)` is called and its result applied.
 - For an open F, which is how the kernel calls a function it did not know
   when compiling (one in another package, or defined later at the top
-  level), the arguments go to fresh variables, then `(shen-jit.arity? F
+  level), and for a sealed F not defined yet, as a library's call into a file it loads later
+  (sealing takes in a name before its definition), the arguments go to fresh variables, then `(shen-jit.arity? F
   n)` chooses between the named call and applying `(fn F)`, which curries
   and raises "fn: F is undefined". The arguments are evaluated before `fn`,
   which only shows when F is undefined.
+- The kernel writes that call one argument at a time, `(((fn F) X1) ... Xn)`, which is taken as
+  `((fn F) X1 ... Xn)` for the rules above, so that the test asks whether F takes all n.
 - Malformed forms (a non-symbol parameter, a `lambda` without exactly one
   parameter, duplicate `defun` parameters, a `let` binding a non-symbol, a
   `defun` that is not at top level) raise an error. So does a `defun` of a

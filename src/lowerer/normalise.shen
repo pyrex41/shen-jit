@@ -104,19 +104,27 @@
                  \\ Lock, Key and Cont end up inside B, L and K, so none may name them.
                  (not (or (shen-jit.lower.occurs? B [Lock Key Cont])
                           (shen-jit.lower.occurs? L [Key Cont]) (shen-jit.lower.occurs? K Cont))))
+  \\ (((fn F) X1) ... Xn), as the kernel calls a function whose arity it did not know, one
+  \\ argument at a time, is ((fn F) X1 ... Xn), which the clauses below take: otherwise the
+  \\ test below would ask whether F takes one argument, and a call of a function of two
+  \\ would go through its lambda form every time.
+  Scope [[Op X] | Args] -> (norm Scope (append (fn-spine [Op X]) Args))
+      where (and (cons? Args) (not (element? fn Scope)) (cons? (fn-spine [Op X])))
   \\ ((fn F) X1 ... Xn) for a sealed F of arity n >= 1 is (F X1 ... Xn): F's
   \\ lambda form applies F to its n arguments, and F cannot be redefined.
   Scope [[fn F] | Args] -> [call F (norm-list Scope Args)]
       where (and (shen-jit.symbol? F) (not (element? fn Scope)) (not (element? F Scope))
                  (cons? Args) (shen-jit.sealed? F) (= (arity F) (length Args)))
   \\ For an open F, it is how the kernel calls a function it did not know
-  \\ when compiling: one defined later, or in another package. A named call
+  \\ when compiling: one defined later, or in another package. So is it for a
+  \\ sealed F not defined yet, as a library's call into a file it loads later,
+  \\ since sealing takes in names before their definitions. A named call
   \\ when F takes n arguments, tested each time; otherwise the lambda form,
   \\ which also curries and raises "fn: F is undefined". The arguments are
   \\ evaluated before fn, which shows when F is undefined, and before F is
   \\ applied to the first when it takes fewer (docs/semantics.md).
   Scope [[fn F] | Args] -> (norm Scope (fn-call F Args))
-      where (and (shen-jit.symbol? F) (cons? Args) (not (shen-jit.sealed? F))
+      where (and (shen-jit.symbol? F) (cons? Args) (or (not (shen-jit.sealed? F)) (= (arity F) -1))
                  (not (fixed? F))
                  (empty? (intersection [fn F let if shen-jit.arity?] Scope)))
   \\ ((lambda X Body) A) is (let X A Body): A is evaluated, then Body with X
@@ -446,6 +454,12 @@
 
 (define literal?
   X -> (or (shen-jit.symbol? X) (number? X) (string? X) (boolean? X) (empty? X)))
+
+\\ [[fn F] X1 ... Xn] for ((...((fn F) X1)...) Xn), F a symbol, or [] for anything else.
+(define fn-spine
+  [[fn F] | Args] -> [[fn F] | Args] where (and (shen-jit.symbol? F) (cons? Args))
+  [Op X] -> (let Spine (fn-spine Op) (if (cons? Spine) (append Spine [X]) [])) where (cons? Op)
+  _ -> [])
 
 (define fn-call
   F Args -> (let Vars (map (/. A (shen-jit.lower.fresh arg)) Args)

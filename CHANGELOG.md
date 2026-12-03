@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 - `shen_memory` in the C API gives what the byte primitives read, for C to read: a buffer's bytes, a string's, or the memory of a pointer given a length, as a mapped file is. `SHEN_API_VERSION` is 2, so an adapter that checks it needs building again. The `git` library's adapter checks it, as curl's does, so a runtime of another version raises rather than crashing.
 ### Changed
 
+- A call of a function defined in a file loaded later, as a library's files call each other, is a named call once the function is there, where it went through the function's lambda form each time and, in a saved executable, compiled the lowerer the first time: every `shen-git` command starts 2 ms sooner, and `shen-git log -n 50` takes a fifth less time.
 - The libraries that come with Shen/JIT load sealed wherever they load, as the kernel's functions are, so none of their functions can be redefined, and typed code over them runs as fast whichever module loaded them first: `net/ipv4`'s checksum took 3.6 times as long where `io`, `json` or `buffer` was loaded before it.
 - `buffer.make` refuses a start below 0 or past the end, and `buffer.u8` and `buffer.u8->` test an index with one comparison.
 - Code that does not keep words in registers compares two fixnums as unsigned words, `wu<` or `wu<=` of two `wof`s, without making the words.
