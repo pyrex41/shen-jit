@@ -150,4 +150,25 @@
   (freeze (map (/. F (buffer-test.tests-arity? (shen-jit.code F)))
                [buffer.slice buffer.copy-into! buffer.append! buffer.append-byte!])))
 
+\\ append-string! appends a string's bytes in place, by byte offsets, and refuses what append! would.
+(buffer-test.check "a string's bytes appended" "<héllo>"
+  (freeze (let B (buffer.builder 16)
+               _ (buffer.append-byte! B 60)
+               _ (buffer.append-string! B "héllo, world" 0 6)
+               _ (buffer.append-string! B "" 0 0)
+               _ (buffer.append-byte! B 62)
+            (buffer.string (buffer.finish B)))))
+(buffer-test.check "a string's bytes in the middle" "llo"
+  (freeze (let B (buffer.builder 8) _ (buffer.append-string! B "hello" 2 5) (buffer.string (buffer.finish B)))))
+(buffer-test.raises "a range past the string's end" (freeze (buffer.append-string! (buffer.builder 8) "abc" 2 5)))
+(buffer-test.raises "a range that runs backwards" (freeze (buffer.append-string! (buffer.builder 8) "abc" 2 1)))
+(buffer-test.raises "a negative start" (freeze (buffer.append-string! (buffer.builder 8) "abc" -1 1)))
+(buffer-test.raises "past the builder's limit" (freeze (buffer.append-string! (buffer.builder 2) "abc" 0 3)))
+(buffer-test.check "the limit leaves what was appended" "ab"
+  (freeze (let B (buffer.builder 3)
+               _ (buffer.append-string! B "ab" 0 2)
+               _ (trap-error (buffer.append-string! B "cd" 0 2) (/. E skip))
+            (buffer.string (buffer.finish B)))))
+(buffer-test.raises "after finish" (freeze (let B (buffer.builder 8) _ (buffer.finish B) (buffer.append-string! B "a" 0 1))))
+
 (output "~A passed, ~A failed~%" (value buffer-test.*passed*) (value buffer-test.*failed*))

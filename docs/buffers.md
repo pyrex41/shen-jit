@@ -46,7 +46,8 @@ The private builder state uses a [managed struct](structs.md) for its limit, sto
 flag. The storage layout and public builder operations below keep their existing behavior.
 
 `buffer.builder Limit` creates an empty single-owner builder. `buffer.append! B View` copies input bytes.
-`buffer.append-byte! B Byte` appends one exact byte. Both return B. `buffer.builder-length B` reports the
+`buffer.append-byte! B Byte` appends one exact byte. `buffer.append-string! B Text Start End` appends the bytes of
+a string from byte offset Start to End, without copying the string into bytes first. All three return B. `buffer.builder-length B` reports the
 current length, and `buffer.finish B` transfers managed storage to an owned logical view and seals B.
 Subsequent appends or finishes raise. Empty builders are valid, including a zero byte limit.
 

@@ -2,7 +2,7 @@
   (use option)
   (use shen-jit)
   (shadow index length)
-  (export append! append-byte! builder builder-length finish)
+  (export append! append-byte! append-string! builder builder-length finish)
 
 (define builder
   {fixnum --> builder}
@@ -68,6 +68,22 @@
          Out (builder-reserve B Old End)
          _ (unchecked-u8-> Out At Value)
       (builder.length-> B End)))
+
+\\ The bytes of Text from Start to End, appended as a view of them would be, without the copy that
+\\ making one takes, as a string is no view's storage.
+(define append-string!
+  {builder --> string --> fixnum --> fixnum --> builder}
+  B Text Start End ->
+    (let Old (builder-view B)
+         From (text-source Text)
+         _ (if (and (fx<= 0 Start) (fx<= Start End) (fx<= End (shen-jit.bytes-length From))) true
+               (error "buffer: ~S to ~S is no range of the string" Start End))
+         N (fx- End Start)
+         At (builder.length B)
+         _ (if (fx<= N (fx- (builder.limit B) At)) true (error "buffer: builder exceeds byte limit"))
+         Out (builder-reserve B Old (fx+ At N))
+         _ (shen-jit.copy-bytes (view.owner Out) (fx+ (view.start Out) At) From Start N)
+      (builder.length-> B (fx+ At N))))
 
 (define finish
   {builder --> view}

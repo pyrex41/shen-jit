@@ -281,7 +281,7 @@
           (error "json: number is not a decimal integer in the fixnum range"))))
 
 (define put-text
-  Out Text -> (buffer.append! Out (buffer.from-string Text)))
+  Out Text -> (buffer.append-string! Out Text 0 (shen-jit.bytes-length Text)))
 
 (define hex-digit
   N -> (pos "0123456789abcdef" N))
@@ -297,22 +297,24 @@
   N -> (cn "c#92;u00" (cn (hex-digit (shen-jit.shift-right N 4))
                           (hex-digit (shen-jit.bit-and N 15)))))
 
+\\ A string's bytes are read where they are, and appended a run at a time, an ASCII byte stepped over
+\\ without asking how wide it is: copying each string first took a sixth of encoding.
 (define emit-string
   Out Text ->
-    (let B (shen-jit.string->bytes Text)
-         _ (buffer.append-byte! Out 34)
-      (emit-string-run Out B 0 0 (shen-jit.bytes-length B))))
+    (let _ (buffer.append-byte! Out 34)
+      (emit-string-run Out Text 0 0 (shen-jit.bytes-length Text))))
 
 (define emit-string-run
-  Out B Start End End ->
-    (do (buffer.append! Out (buffer.make B Start End)) (buffer.append-byte! Out 34))
-  Out B Start At End ->
-    (let Byte (shen-jit.u8 B At)
-      (if (or (< Byte 32) (= Byte 34) (= Byte 92))
-          (do (buffer.append! Out (buffer.make B Start At))
-              (put-text Out (escape Byte))
-              (emit-string-run Out B (+ At 1) (+ At 1) End))
-          (emit-string-run Out B Start (+ At (scan-utf8-width B At End)) End))))
+  Out Text Start End End ->
+    (do (buffer.append-string! Out Text Start End) (buffer.append-byte! Out 34))
+  Out Text Start At End ->
+    (let Byte (shen-jit.u8 Text At)
+      (cases (or (< Byte 32) (= Byte 34) (= Byte 92))
+               (do (buffer.append-string! Out Text Start At)
+                   (put-text Out (escape Byte))
+                   (emit-string-run Out Text (+ At 1) (+ At 1) End))
+             (< Byte 128) (emit-string-run Out Text Start (+ At 1) End)
+             true (emit-string-run Out Text Start (+ At (scan-utf8-width Text At End)) End))))
 
 (define container-depth
   Depth Limit -> (if (< Depth Limit) (+ Depth 1) (error "json: nesting limit")))

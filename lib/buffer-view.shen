@@ -23,6 +23,13 @@
 
 (declare below? [fixnum --> [fixnum --> boolean]])
 
+\\ A string as a copy's source, which the byte primitives read as they read bytes, for append-string!:
+\\ never a view's storage, as a view may be written.
+(define text-source
+  Text -> Text)
+
+(declare text-source [string --> storage])
+
 \\ Additional native signatures for checked view operations.
 (declare shen-jit.pointer? [A --> boolean])
 (declare shen-jit.pointer-address [storage --> number])

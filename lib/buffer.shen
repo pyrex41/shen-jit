@@ -9,7 +9,7 @@
   (use option)
   (import struct defstruct)
   (shadow index length)
-  (export append! append-byte! builder builder-length bytes copy-into!
+  (export append! append-byte! append-string! builder builder-length bytes copy-into!
     buffer.cursor => cursor equal? finish from-string make new slice storage buffer.string => string wrap)
 
 \\ A view's start is not negative and not past its end, so that its length is not negative, which the

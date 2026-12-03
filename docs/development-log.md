@@ -5775,6 +5775,13 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
     primitive's use. Called from untyped code, each took longer, as it read the view's start twice and passed two
     more inlining guards: `u8->` 7.2 to 7.5 → 7.8 to 8.0 ns, `length` 4.5 to 4.7 → 4.8 to 4.9, a 64-byte
     `copy-into!` 28.9 to 29.4 → 31.2 to 31.6, and a typed loop calling `u8->` 7.4 to 7.6 → 8.2 to 8.3.
+- **JSON reads a string's bytes where they are** (2026-12-03, Apple M3 Max at load 3.7 to 4.1, against main
+  81bf6e8d with its `lib/`). `emit-string` copied each string with `shen-jit.string->bytes` to scan it as a view,
+  and `put-text` each literal with `buffer.from-string`: the copy, its allocation and zeroing took about a sixth of
+  encoding, and `scan-utf8-width`, called for every byte though nearly all are ASCII, 6%. A new
+  `buffer.append-string!` appends a string's bytes from one byte offset to another, by `shen-jit.copy-bytes`,
+  which reads a string as it reads bytes; `emit-string` scans the string itself, an ASCII byte stepped over in the
+  loop, and appends its runs so. 24,000 members encoded, five rounds alternated: 19.5 to 19.9 → 14.5 to 14.6 ms.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed
