@@ -241,6 +241,19 @@ Lowering rules, the collector and the kernel port have their own sections.
   matmul's turned by hand in the old build lost the same 2% on the M3, as it did with the code shifted by up to
   six unrelated definitions: the M3 runs a long float round with its test falling through a little slower, for
   no reason found. The independent workloads were within noise: kernel suite 1.00 on both, THORN 0.99-1.02.
+- **Rejected: a loop's raising branches after the code** (2026-12-02, Apple M3 Max and the Ryzen VM pinned to a core,
+  against the commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each, alternated). An
+  `if` puts its else after its then, so in a loop a round that passes an access's index test, whose else only
+  raises, jumps over the raising code, or, where it goes round, jumps back from past it. Kept apart while the
+  function was lowered, with the float and word registers it found and the backtrace's marks of the inlined calls
+  around it, and emitted after the function's last instruction, the raising code left the round to fall through to
+  its `again`: 46 lines more of the lowerer, 15 functions lowered otherwise, and the kernel's and the port's code the
+  same. On the M3 no byte loop moved. On the Ryzen, a fill of a view 0.48 → 0.47 ns a byte, but a 16-bit sum over
+  one 0.87 → 0.97 at every shift, and the sums over storage, alone and inlined, traded 0.51 and 0.65 at five shifts of
+  six. The JIT weighs a slot's uses between a loop's head and its last `again` eight times those after it, so the
+  raising code no longer counted for the loop: in the 16-bit sum the view's length went to a slot, read twice a
+  round, and the sum to a register, where before the sum was stored and read each round, and the round took longer
+  though it jumped once where it had jumped twice.
 - **`-falign-functions=32`** (2026-11-04, A/B, six rounds). An unrelated C edit moved `sj_equal` off a 32-byte
   boundary, and 32-item vector equality read 1.32 on the Ryzen VM. Ryzen VM 0.993 open and 0.990 sealed; M3 Max
   1.000 and 1.007. Not a general gain; kept for stability.
@@ -1158,8 +1171,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   - **Found on the way:** `buffer.equal?` takes 5.7 ns a byte, as `equal-range?` is no loop: `(and (= ...)
     (equal-range? ...))` checks that its second argument gives a Boolean, so the call is not a tail call, and
     comparing 1 MiB nests a million calls.
-- **A view loop's index tested once a round** (2026-12-02, Apple M3 Max, against the commit before, with the code
-  shifted by 0 to 6 unrelated definitions, three rounds each). With the view's check and fields out of the loop, a
+- **A view loop's index tested once a round** (2026-12-02, Apple M3 Max and the Ryzen VM pinned to a core, against
+  the commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each). With the view's check and fields out of the loop, a
   round still tested its index against the view's length, after the head's test of its end, and jumped over the code
   that raises where it fails. Where the head finds I below N and the round tests I below some L, as unsigned words,
   raising where it is not, with N and each L the same each round, the lowerer now computes before the loop the least
@@ -1168,8 +1181,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   0.50 → 0.41, against 0.37 and 0.40 over the storage, at every shift; the other loops did not move. 84 lines of the
   lowerer. Only six typed test loops are lowered otherwise: no library loop has this shape, as the libraries check
   a view once and loop over its storage, as `grammar` does, or run native code, so it serves loops users write with
-  `buffer.u8`. The round's ordinary path is in the code twice, without the tests and with them. Not timed on x86-64,
-  where the round also no longer jumps over the raising code: the Ryzen was busy.
+  `buffer.u8`. The round's ordinary path is in the code twice, without the tests and with them. On the Ryzen, a sum
+  over a view 0.87 → 0.65 and a fill 0.65 → 0.48, against 0.51 and 0.43 over the storage, at every shift.
   - **Not taken:** leaving the loop where the narrowed test fails and raising the index's error there, without the
     body again. An index below 0 passes an unsigned test against an L below 0, so that error is right only where
     each L is known not to be negative, which the lowerer does not know of a value computed before the loop. A test
@@ -1181,7 +1194,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   rather than down to 0, so the head's test bounds the index and the round falls through: 6.0 → 0.62 ns a byte
   sealed under `(optimise +)`, as a typed program has it, now a loop in registers; 4.0 → 1.49 sealed without it and
   4.4 → 2.4 open, as tail calls. The `if` alone, still counting down, gave 0.91, 1.75 and 2.7: the test of 0 jumps
-  each round and the steps are checked. Its callers in `lib/` compare 20- or 32-byte digests in `git`.
+  each round and the steps are checked. On the Ryzen VM pinned to a core, against the build before the narrowing
+  above, sealed: 11.4 → 0.87 under `(optimise +)` and 8.7 → 1.62 without it. Its callers in `lib/` compare 20- or 32-byte digests in `git`.
   `make test-buffer` runs `tests/buffer_registers.shen` with `SHEN_JIT_PATH=lib`, so that it can read the
   library's code, which an installed library does not keep.
 
