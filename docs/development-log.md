@@ -9325,6 +9325,16 @@ relation of one tuple a key or rule that makes a string, as interned values must
   unchanged: each `status` read and hashed 694 of the 855 tracked files, a third of its time in SHA-1. Now 5 are
   opened. Ten runs each, three rounds alternated: `status` 49.6 to 50.9 → 24.2 to 27.1 ms, `diff` of the worktree
   40.4 to 40.7 → 15.1 to 18.3, `diff --cached` 13 to 14 both.
+- **Packs searched from their fanout tables** (2026-12-03, Apple M3 Max at load 2.0 to 2.2, against main 95a99e43
+  with its `lib/`). Finding an ID in a pack's index searched all its IDs, comparing a byte at a time by `buffer.u8`
+  on a slice made for each row tried, and an ID that is in none of this repository's first packs was searched for
+  in each. The index's fanout table now bounds the search to the IDs that begin with the same byte, as in Git, and
+  IDs compare four bytes at a time where they lie. `log` of 530 commits in one process 10.9 to 11.4 → 8.7 ms; ten
+  runs of each command, three rounds alternated: `log` 20.3 to 21.4 → 18.2 to 19.0 ms, the diff of 300 commits 117
+  to 120 → 110 to 111, the diff of one commit, `status`, `show` and `ls-tree` level.
+  - **Rejected again: packs before loose files,** over the fanout search. `log` in one process 8.45 → 7.6 to 7.8 ms
+    and the 300 commits 111 → 107, but `show HEAD~5`, whose objects are loose, 8.3 to 8.5 → 9.7 to 10.1: a read
+    that finds its objects loose never opens the 32 indexes. Recent objects are loose until a repack.
 
 ## Benchmark results
 

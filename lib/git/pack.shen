@@ -60,23 +60,39 @@
     (let Path (fs.join Objects "pack")
       (if (= (node Path) directory) (pack-indexes-from Repo Path (names Path)) [])))
 
-(define slice-order
-  _ _ At End -> 0 where (= At End)
-  A B At End ->
-    (let D (- (buffer.u8 A At) (buffer.u8 B At))
-      (if (= D 0) (slice-order A B (+ At 1) End) D)))
-
 (define pack-id-at
   I N Width -> (buffer.slice (pack-index.view I) (+ (pack-index.first-id I) (* N Width)) Width))
 
+\\ How the ID at A's At compares with the one at B's Bt, of Width bytes, a multiple of 4: read four
+\\ bytes at a time where they lie.
+(define id-order
+  _ _ _ _ 0 -> 0
+  A At B Bt Width ->
+    (let X (buffer.u32-be A At)
+         Y (buffer.u32-be B Bt)
+      (cases (= X Y) (id-order A (+ At 4) B (+ Bt 4) (- Width 4))
+             (< X Y) -1
+             true 1)))
+
+\\ Id's row in I, or -1. The fanout table counts the IDs that begin with each byte or one below it,
+\\ so the search runs only over those that begin with Id's first, as in Git.
 (define pack-find-row
-  _ _ _ Low High -> -1 where (>= Low High)
-  I Id Width Low High ->
+  I Id Width ->
+    (let V (pack-index.view I)
+         First (buffer.u8 Id 0)
+         Fans (pack-index-header.size)
+         Low (if (= First 0) 0 (buffer.u32-be V (+ Fans (* 4 (- First 1)))))
+         High (buffer.u32-be V (+ Fans (* 4 First)))
+      (pack-search V Id Width (pack-index.first-id I) Low High)))
+
+(define pack-search
+  _ _ _ _ Low High -> -1 where (>= Low High)
+  V Id Width Start Low High ->
     (let Mid (shen-jit.shift-right (+ Low High) 1)
-         Compare (slice-order Id (pack-id-at I Mid Width) 0 Width)
+         Compare (id-order Id 0 V (+ Start (* Mid Width)) Width)
       (cases (= Compare 0) Mid
-             (< Compare 0) (pack-find-row I Id Width Low Mid)
-             true (pack-find-row I Id Width (+ Mid 1) High))))
+             (< Compare 0) (pack-search V Id Width Start Low Mid)
+             true (pack-search V Id Width Start (+ Mid 1) High))))
 
 (define pack-offset
   I N Width ->
@@ -92,7 +108,7 @@
 (define pack-find
   [] _ _ -> []
   [I | Rest] Id Width ->
-    (let Row (pack-find-row I Id Width 0 (pack-index.count I))
+    (let Row (pack-find-row I Id Width)
       (if (>= Row 0) [(@p I (pack-offset I Row Width))] (pack-find Rest Id Width))))
 
 \\ The pack's own checksum, which its index records, stands for its contents, as in Git.
