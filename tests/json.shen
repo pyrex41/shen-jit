@@ -63,6 +63,17 @@
   ["2305843009213693952" "-2305843009213693953" "1.0" "1e0"])
 (map (/. Value (json-test.raises "invalid encoded value" (freeze (json.encode Value []))))
   [nope [number "01"] [object ["x" 1] ["x" 2]] [object [1 true]] [object ["x"]] [true | false]])
+(let Ten (map (/. K [K 1]) ["a" "b" "c" "d" "e" "f" "g" "h" "i" "j"])
+  (do (json-test.check "ten keys encoded" "{c#34;ac#34;:1,c#34;bc#34;:1,c#34;cc#34;:1,c#34;dc#34;:1,c#34;ec#34;:1,c#34;fc#34;:1,c#34;gc#34;:1,c#34;hc#34;:1,c#34;ic#34;:1,c#34;jc#34;:1}"
+        (freeze (json.stringify [object | Ten] [])))
+      (json-test.raises "duplicate of an early key past eight" (freeze (json.encode [object | (append Ten [["c" 2]])] [])))
+      (json-test.raises "duplicate of a late key past eight" (freeze (json.encode [object | (append Ten [["j" 2]])] [])))
+      (json-test.check "ten keys decoded" [object | (map (/. M [(hd M) [number "1"]]) Ten)]
+        (freeze (json.parse (json.stringify [object | Ten] []) [])))
+      (json-test.raises "decoded duplicate of an early key past eight"
+        (freeze (json.parse "{c#34;ac#34;:1,c#34;bc#34;:1,c#34;cc#34;:1,c#34;dc#34;:1,c#34;ec#34;:1,c#34;fc#34;:1,c#34;gc#34;:1,c#34;hc#34;:1,c#34;ic#34;:1,c#34;bc#34;:2}" [])))
+      (json-test.raises "decoded duplicate of a late key past eight"
+        (freeze (json.parse "{c#34;ac#34;:1,c#34;bc#34;:1,c#34;cc#34;:1,c#34;dc#34;:1,c#34;ec#34;:1,c#34;fc#34;:1,c#34;gc#34;:1,c#34;hc#34;:1,c#34;ic#34;:1,c#34;jc#34;:1,c#34;ic#34;:2}" [])))))
 (json-test.raises "invalid UTF-8 encode"
   (freeze (let B (shen-jit.u8! (shen-jit.bytes 1) 0 255) (json.encode (shen-jit.bytes->string B 0 1) []))))
 (json-test.raises "infinite native number"

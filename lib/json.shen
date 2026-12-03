@@ -114,10 +114,28 @@
             (shen-jit.bytes->string Out 0
               (scan-decode (buffer.view.owner V) Start Stop Out 0 (- At Start)))))
 
+\\ The keys an object has had so far, to refuse one twice: a list of up to 8, as comparing a few keys
+\\ costs less than making a dictionary and hashing each key into it, then a dictionary.
+(define key-set
+  -> (vector-> (vector 1) 1 []))
+
 (define new-key?
-  Seen Key -> (if (trap-error (shen.<-dict Seen Key) (/. E false))
-                  false
-                  (do (shen.dict-> Seen Key true) true)))
+  Seen Key -> (new-key-in? Seen Key (<-vector Seen 1) 0))
+
+(define new-key-in?
+  _ Key [Key | _] _ -> false
+  Seen Key [_ | Keys] N -> (new-key-in? Seen Key Keys (+ N 1))
+  Seen Key [] N -> (do (vector-> Seen 1 [Key | (<-vector Seen 1)]) true) where (< N 8)
+  Seen Key [] _ -> (let Dict (keys-dict (<-vector Seen 1) (shen.dict 32))
+                        _ (vector-> Seen 1 Dict)
+                     (new-key-in? Seen Key Dict 0))
+  _ Key Dict _ -> (if (trap-error (shen.<-dict Dict Key) (/. E false))
+                      false
+                      (do (shen.dict-> Dict Key true) true)))
+
+(define keys-dict
+  [] Dict -> Dict
+  [Key | Keys] Dict -> (do (shen.dict-> Dict Key true) (keys-dict Keys Dict)))
 
 (defgrammar <ws-byte> B where (or (= B 32) (= B 10) (= B 13) (= B 9));)
 (defgrammar <ws> (* <ws-byte>);)
@@ -164,7 +182,7 @@
   "f" (require "alse" "invalid literal") := false;
   "[" (require (where (< Depth Limit)) "nesting limit") <ws> (<elements> (+ Depth 1) Limit)
     := <elements>;
-  "{" (require (where (< Depth Limit)) "nesting limit") <ws> (<members> (+ Depth 1) Limit (shen.dict 8))
+  "{" (require (where (< Depth Limit)) "nesting limit") <ws> (<members> (+ Depth 1) Limit (key-set))
     := [object | <members>];
   (text <number>) := [number <number>];)
 
@@ -329,7 +347,7 @@
   Out [object | Members] Depth Limit ->
     (let Next (container-depth Depth Limit)
          _ (buffer.append-byte! Out 123)
-      (emit-members Out Members Next Limit (shen.dict 8) false))
+      (emit-members Out Members Next Limit (key-set) false))
   Out Values Depth Limit ->
     (let Next (container-depth Depth Limit)
          _ (buffer.append-byte! Out 91)
@@ -351,9 +369,7 @@
   Out [] _ _ _ _ -> (buffer.append-byte! Out 125)
   Out [[Key Value] | Rest] Depth Limit Seen Comma ->
     (let _ (if (string? Key) true (error "json: object keys must be strings"))
-         _ (if (trap-error (shen.<-dict Seen Key) (/. X false))
-               (error "json: duplicate object key") true)
-         _ (shen.dict-> Seen Key true)
+         _ (if (new-key? Seen Key) true (error "json: duplicate object key"))
       (do (if Comma (buffer.append-byte! Out 44) Out)
           (emit-string Out Key)
           (buffer.append-byte! Out 58)

@@ -5790,6 +5790,12 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   - **Rejected: fewer appends in JSON,** a member's punctuation appended as one string where it is next to more:
     `,"` before a key, `":` after it, `":"` where a string value follows. 14.4 to 14.5 → 14.6 to 14.7 ms: an
     `append-string!` of two bytes takes as long as two `append-byte!`, 14 ns, as its copy is a call to C.
+- **An object's keys compared while it has few** (2026-12-03, Apple M3 Max at load 4.1 to 4.4, against main
+  00899884 with its `lib/`). Decoding and encoding made a dictionary of 8 for each object to refuse a key seen twice,
+  and hashed each key into it. A key set is now a list of up to 8 keys, each new one compared with those, and a
+  dictionary past that. Three rounds alternated, 6,000 objects of 4 members: encoding 13.7 to 14.0 → 11.8 to 11.9
+  ms, decoding 3.00 to 3.07 → 2.44 to 2.48; 600 objects of 40 members, where the 8 go into a dictionary: encoding
+  4.04 to 4.18 both, decoding 3.51 to 3.58 → 3.55 to 3.62.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed
