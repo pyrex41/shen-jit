@@ -30,7 +30,9 @@ def native_name(address):
         return ranges[i][2]
     return '(stubs)'
 
-tree = open(sample).read().split('Sort by top of stack')[0]
+# The call tree ends where the report's totals begin: "Total number in stack", which comes only where a
+# function is five calls deep in itself, and is not part of the tree, or "Sort by top of stack".
+tree = open(sample).read().split('Sort by top of stack')[0].split('Total number in stack')[0]
 nodes = []
 for line in tree.splitlines():
     m = re.match(r'^([\s+!:|]*)(\d+)\s+(\S+)(.*)$', line)

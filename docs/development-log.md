@@ -5739,6 +5739,27 @@ Left out, and why:
   in 0.29 s and the stack grows to 1 GiB; re-sorting the log's frontier, about one commit; and a lazy ignore memo,
   `diff-split`'s append and one skip-worktree test, which gain nothing.
 
+### Where the libraries' work goes (2026-12-03, Apple M3 Max at load 2 to 3.7, against main 37c37fdb)
+
+Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PERF_MAP`, self time by function from
+`tests/bench/profile.py`, summed over the runs:
+
+- **The kernel's test suite,** ten runs: flat. Copying 8%, then the typechecker, the kernel's compiler and the lowerer,
+  none above 6%. Nothing to aim at.
+- **`make bench-datalog`'s first program:** 87% in `element?` and `=` under `datalog.run-naive`, the plain evaluator
+  the benchmark runs beside the others, which is meant to stay simple. The joins themselves are native and small.
+- **A change map** (`tools/change-map-gather.shenmod`, 3775df53 to 7ae02b9a): the gatherer waits on its children 90%
+  of the time; they load and lower libraries, the work the kernel's suite measures.
+- **JSON,** 430 KB of objects decoded and encoded 300 times: encoding took 2.8 times as long as decoding, 8.3 against
+  2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
+- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops, under "Local Git repositories".
+- **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
+  counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%. Below.
+- **`tests/bench/profile.py` read the report's totals as part of the tree.** Where a function is five calls deep in
+  itself, `sample` adds "Total number in stack" before "Sort by top of stack", with each such function's count over
+  every level, and the script took those lines for nodes: the kernel's suite read 41% in `equal_pairs`, one run 408%,
+  where it had 3 samples of 63. The tree now ends at whichever comes first.
+
 ### Not tried yet
 
 - **True parallelism.** `thread` is real threads, one at a time; parallelism is the more advanced case, for later. It needs allocation
