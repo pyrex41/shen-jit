@@ -1280,6 +1280,26 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   - **Rejected:** `buffer.u16-be`'s byte swap as `bswap32` and a shift right by 16, for its five word operations: a
     16-bit sum 0.276 → 0.291, as the test of 32 bits and a move cost more than they save.
 
+- **Negated tests** (2026-12-03, Apple M3 Max at load 2.5 to 4.5, against the commit before, three alternating
+  rounds). `(if (not P) X Y)`, with the kernel's `not` inlined, made a Boolean of P's test, two constant stores and
+  two jumps, and tested it again. The normaliser now swaps the branches, `(if P Y X)`, in a `cond`'s clauses too,
+  and the JIT joins P's comparison or type test to the branch. Where P may give something other than a Boolean, a
+  call or a variable, the test of its value stays in `not`'s inlined body, so that "X is not a boolean" still names
+  `not` in the backtrace. A loop of 50,000,000 rounds that leaves when `(not (< I N))` holds 51.5–52.4 → 38.1–40.5 ms,
+  and one that goes on while `(not (= I N))` holds 51.5–51.7 → 38.5–39.1, as fast as the same loops written without
+  `not`, which did not move. 16 lines more of the lowerer. 24 functions of the kernel, the port and the lowerer are
+  lowered otherwise, 4,268 → 4,148 instructions: grammar rules of the reader, `define`, `defcc` and `datatype`,
+  `defstruct`'s, and the lowerer's own `norm`, `call` and `effect`. The independent workloads were 0.98 to 1.01 over
+  7 and 9 rounds, but for startup, 4 ms, at 0.88 and 0.90, and THORN set at 1.02 and 1.03: 224.7 → 227.5 ms median
+  alone over 25 runs, and 0.99 to 1.00 with the code shifted by 1, 3 or 6 unrelated definitions, as THORN runs none
+  of the functions lowered otherwise. The benchmark suite was 1.00 over five rounds each, but for `match tuple
+  (single clause, matching)` at 1.07, 15.4 ms on both alone and 1.00 to 1.01 in the suite shifted, and `vector create
+  (big)` at 1.09 once, which moves with the heap pointer's parity. Counting an `and` or an `or` as a Boolean, as each
+  tests its last operand itself, took 4 instructions more out of the same functions; rechecked at load 17, the loops
+  were 51.5–55.7 → 40.8–42.2 ms, the plain ones 40 to 42 on both.
+  - **Left as it was:** `(and A (not B))` in a test, which tests A, then follows `not`'s Boolean to the one jump the
+    JIT takes. Making `not` a test there is a jump over a jump, which "An `if` in a test" above found slower.
+
 ### Sealing and inlining
 
 - **What is sealed** (2026-11-01). First decided as in Shen/Scheme: a later `defun` of a kernel name changes open

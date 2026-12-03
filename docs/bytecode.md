@@ -598,6 +598,12 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
 - `(cond (C1 E1) ... (Cn En))` is a chain of tests. A clause whose test is the
   literal `true` ends the chain, and later clauses are dropped. If no clause
   holds, the chain executes `raise-cond`.
+- `(if (not P) X Y)`, and a `cond` clause `((not P) X)`, test P and swap the branches, with the kernel's
+  `not` inlined: P's test chooses the branch, where the Boolean `not` made of it was tested again. Where
+  P may give a value other than a Boolean, the test of that value stays in `not`'s inlined body, so that
+  "X is not a boolean" names `not` in the backtrace, as before. P always gives a Boolean where it is a
+  Boolean constant, a comparison, `=`, a type test the JIT fuses with the branch after it, an `and` or
+  an `or`, which test their last operand themselves, or a `let`, `do` or `if` whose values are all such.
 - `(trap-error X H)`: push a handler, evaluate X (never in tail position), pop
   the handler and continue. At the handler label, `exception` loads the error,
   H is evaluated and applied to it. When H is a literal `(lambda E Body)`, the

@@ -179,8 +179,7 @@
   \\ A constant test, as inline-loop leaves one: its branch.
   Scope [if true X _] -> (norm Scope X)
   Scope [if false _ Y] -> (norm Scope Y)
-  Scope [if C X Y] -> [if (norm Scope C) (norm Scope X)
-                          (norm Scope Y)]
+  Scope [if C X Y] -> (norm-if (norm Scope C) (norm Scope X) (norm Scope Y))
   Scope [and X Y] -> [and (norm Scope X) (norm Scope Y)]
   Scope [or X Y] -> [or (norm Scope X) (norm Scope Y)]
   Scope [cond | Clauses] -> (norm-cond Scope Clauses)
@@ -556,10 +555,31 @@
 (define norm-cond
   _ [] -> [prim raise-cond []]
   Scope [[true X] | _] -> (norm Scope X)
-  Scope [[C X] | Clauses] -> [if (norm Scope C) (norm Scope X)
-                                 (norm-cond Scope Clauses)]
+  Scope [[C X] | Clauses] -> (norm-if (norm Scope C) (norm Scope X) (norm-cond Scope Clauses))
   _ [Clause | _] -> (shen-jit.lower.fail "malformed cond clause" Clause)
   _ X -> (shen-jit.lower.fail "malformed cond" X))
+
+\\ (if (not P) X Y), with not inlined, is (if P Y X): the test of P chooses the branch, where the
+\\ Boolean not makes of it was tested again. Where P may give something other than a Boolean, the
+\\ test of its value keeps not's mark, so that the error names not, as it did.
+(define norm-if
+  [let A P [let V [var A] [let inlining [const not] [if [var V] [const false] [const true]]]]] X Y
+  -> [if (if (boolean-valued? P) P [let A P [let V [var A] [let inlining [const not] [var V]]]]) Y X]
+  C X Y -> [if C X Y])
+
+\\ Whether X, normalised, gives a Boolean whenever it gives a value: the primitives listed are the
+\\ tests that the JIT joins to the branch after them, and an and or an or tests its last operand itself.
+(define boolean-valued?
+  [const B] -> (boolean? B)
+  [prim P _] -> (element? P [= < > <= >= number? cons? string? absvector? shen-jit.fixnum? shen-jit.symbol?
+                             shen-jit.tagged? shen-jit.vector? shen-jit.arity? shen-jit.inlined? shen-jit.pvar?
+                             shen-jit.same? shen-jit.pointer?])
+  [and _ _] -> true
+  [or _ _] -> true
+  [let _ _ X] -> (boolean-valued? X)
+  [do _ X] -> (boolean-valued? X)
+  [if _ X Y] -> (and (boolean-valued? X) (boolean-valued? Y))
+  _ -> false)
 
 \\ Whether every closure in X is one the Prolog compiler makes, which the query
 \\ does not outlive: a lambda only as a goal for findall or call, four

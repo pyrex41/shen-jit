@@ -168,6 +168,12 @@ check eval-status "$dir/eval.out" "status 1"
     > "$dir/sealed.out" 2>&1
 check sealed-chain "$dir/sealed.out" "  in g"
 check sealed-chain-outer "$dir/sealed.out" "  in f"
+# A negated test is a test of its argument with the branches swapped: a value that is no Boolean
+# still raises as not raised it, with not's frame.
+"$SHEN" eval -e '(define cli-not X -> (if (not X) a b))' -e '(cli-not 5)' > "$dir/not.out" 2>&1
+check not-message "$dir/not.out" "shen-jit: uncaught error: 5 is not a boolean"
+check not-frame "$dir/not.out" "  in not"
+check not-frame-caller "$dir/not.out" "  in cli-not"
 # A call of a function defined later, which the kernel writes one argument at a time, when the
 # function takes fewer arguments than the call gives: its lambda form, applied after all the
 # arguments are evaluated (docs/semantics.md).
