@@ -1198,8 +1198,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   above, sealed: 11.4 → 0.87 under `(optimise +)` and 8.7 → 1.62 without it. Its callers in `lib/` compare 20- or 32-byte digests in `git`.
   `make test-buffer` runs `tests/buffer_registers.shen` with `SHEN_JIT_PATH=lib`, so that it can read the
   library's code, which an installed library does not keep.
-- **A floor for steps down** (2026-12-02, Apple M3 Max at load about 3, against the commit before, with the code
-  shifted by 0 to 6 unrelated definitions, three rounds each). A loop that counts down over a view, `(if (fx< I 0)
+- **A floor for steps down** (2026-12-02, Apple M3 Max at load about 3 and the Ryzen VM pinned to a core, against
+  the commit before, with the code shifted by 0 to 6 unrelated definitions, three rounds each). A loop that counts down over a view, `(if (fx< I 0)
   Acc (Loop V (fx- I 1) (fx+ Acc (buffer.u8 V I))))`, checked the view, its storage and its length each round:
   3.48 ns a byte, against 0.41 counting up. Its step comes before the read, and the walk that moves a check before
   the loop passed only steps up of a parameter that the head's test bounds above. A test now also gives a floor,
@@ -1212,7 +1212,9 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   `net-ipv4.sum-storage`, the checksum of IPv4, UDP and TCP, whose `(fx- Count 4)` follows `(fx>= Count 4)`:
   checksumming 1 MiB 0.166 → 0.133 ns a byte, at every shift. A test that finds I at or above a variable gives
   no floor, as the variable may be the least fixnum, which one less leaves: such a step stays checked, and raises
-  before the read, as it did. Not timed on x86-64.
+  before the read, as it did. On the Ryzen, at every shift: 4.97 → 0.87, 5.19 → 1.08 and 5.19 → 1.08, the fill
+  0.87 → 0.65 and the checksum 0.216 → 0.162; counting up did not move, and a 32-bit sum, whose code is the same
+  byte for byte, 0.569 → 0.596, as where it lies moved.
 
 ### Sealing and inlining
 
