@@ -254,6 +254,14 @@ Lowering rules, the collector and the kernel port have their own sections.
   raising code no longer counted for the loop: in the 16-bit sum the view's length went to a slot, read twice a
   round, and the sum to a register, where before the sum was stored and read each round, and the round took longer
   though it jumped once where it had jumped twice.
+- **What an error's message costs a loop** (2026-12-02, Apple M3 Max, one build, three runs, and the Ryzen VM). A loop over storage
+  whose round tests its index with `buffer.index` and raises with a message made by calls, `(error "... ~A ..." ...)`,
+  took 0.65 ns a byte, against 0.52 for one that tests `(fx< I Length)` alone and raises with a fixed message. With
+  the messages swapped, the first's tests with fixed messages took 0.65 and the second's with a message made by calls
+  0.52. The message costs nothing, as the calls that make it run only where the loop raises, after the round's path;
+  the 0.13 ns is the first's second test, `buffer.index`'s that the index is not negative, and its branch. One
+  unsigned comparison, as `buffer.below?` makes, tests both ends. On the Ryzen VM pinned to a core, at every shift of
+  0 to 6 unrelated definitions: 0.866 and 0.649, and swapped 0.866 and 0.651.
 - **`-falign-functions=32`** (2026-11-04, A/B, six rounds). An unrelated C edit moved `sj_equal` off a 32-byte
   boundary, and 32-item vector equality read 1.32 on the Ryzen VM. Ryzen VM 0.993 open and 0.990 sealed; M3 Max
   1.000 and 1.007. Not a general gain; kept for stability.
@@ -1228,7 +1236,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   check. Counting down with `(fx<= I 0)` stayed 0.58 and counting up 0.41. 16 lines more of the lowerer. The kernel's
   and the port's code is the same; 42 functions of the typed libraries and 25 of the typed test programs have an `=`
   of 0 turned round, and the numeric typed programs took 0.97 to 1.00 of their time. What is left in such a loop is
-  its step and its index, both checked each round.
+  its step and its index, both checked each round. On the Ryzen VM pinned to a core, at every shift: 5.19 → 1.30 by
+  `=` and by a pattern of 0; the 32-bit sum, its code the same, 0.569 → 0.596 again, as where it lies moved.
 - **A loop counting down tests its index once a round** (2026-12-02, Apple M3 Max at load about 3, against the commit
   before, with the code shifted by 0 to 6 unrelated definitions, five rounds each). The narrowing above took only a
   loop whose head finds I below some N. One counting down has none, but its head goes round wherever I is at or above
@@ -1241,7 +1250,9 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   the loops over storage did not move. 55 lines more of the lowerer. No function of the kernel, the port or the typed
   libraries is lowered otherwise, as none counts down over a view: it serves loops users write. A round at I less 1
   computes I − 1 three times, for the test, the step and the index, as the lowerer shares no computation between
-  them: that is most of what separates those loops from one that reads at I.
+  them: that is most of what separates those loops from one that reads at I. On the Ryzen VM pinned to a core, at
+  every shift: 0.866 → 0.650 to `(fx< I 0)`, 1.082 → 0.866 to `(fx<= I 0)`, 1.30 → 0.866 by `=` and by a pattern of
+  0, and the fill 0.652 → 0.485.
 - **A 16- or 32-bit field's index tested once a round** (2026-12-02, Apple M3 Max at load about 4, against the commit
   before, with the code shifted by 0 to 6 unrelated definitions, five rounds each). The narrowing above did not take
   a loop over `buffer.u16-be` or `buffer.u32-be`, whose `field-offset` tests `(and (fx<= Width Length) (below? I
@@ -1251,7 +1262,8 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   is negative, so that where I is below the limit the `and` holds. Summing a view's 16-bit fields 0.534 → 0.282 ns a
   byte and its 32-bit fields 0.627 → 0.570; the other loops did not move. 28 lines more of the lowerer. No function
   of the kernel, the port or the typed libraries is lowered otherwise. What is left of the 32-bit sum is
-  `shen-jit.bswap32`, which has no word form: its value is boxed and the sum is a boxed `+`.
+  `shen-jit.bswap32`, which has no word form: its value is boxed and the sum is a boxed `+`. On the Ryzen VM pinned
+  to a core, at every shift: 0.869 → 0.550 and 0.596 → 0.408.
 
 ### Sealing and inlining
 
