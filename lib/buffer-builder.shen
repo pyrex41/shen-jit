@@ -28,10 +28,12 @@
   {builder --> fixnum}
   B -> (do (builder-view B) (builder.length B)))
 
+\\ A builder's storage is a view it made with new and keeps to itself until finish, so what it reads
+\\ and writes there needs no check: only what comes from outside, the byte and the view appended, does.
 (define builder-reserve
   {builder --> view --> fixnum --> view}
   B Old Need ->
-    (let Cap (length Old)
+    (let Cap (unchecked-length Old)
       (if (fx<= Need Cap)
           Old
           (let Limit (builder.limit B)
@@ -45,12 +47,13 @@
   {builder --> view --> builder}
   B V ->
     (let Old (builder-view B)
-         N (length V)
+         From (check V)
+         N (unchecked-length From)
          At (builder.length B)
          _ (if (fx<= N (fx- (builder.limit B) At)) true (error "buffer: builder exceeds byte limit"))
          End (fx+ At N)
          Out (builder-reserve B Old End)
-         _ (copy-into! Out At V 0 N)
+         _ (unchecked-copy-into! Out At From 0 N)
       (builder.length-> B End)))
 
 (define append-byte!
@@ -63,7 +66,7 @@
          _ (if (fx< At (builder.limit B)) true (error "buffer: builder exceeds byte limit"))
          End (fx+ At 1)
          Out (builder-reserve B Old End)
-         _ (u8-> Out At Value)
+         _ (unchecked-u8-> Out At Value)
       (builder.length-> B End)))
 
 (define finish

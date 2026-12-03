@@ -100,6 +100,11 @@
 (let B (buffer.builder 2)
      _ (json-test.raises "builder rejects invalid byte" (freeze (buffer.append-byte! B 256)))
   (json-test.check "bad byte leaves builder unchanged" 0 (freeze (buffer.builder-length B))))
+(let B (buffer.builder 16)
+     _ (buffer.append! B (buffer.slice (buffer.from-string "xyzabc") 3 3))
+     _ (json-test.raises "builder appends only views" (freeze (buffer.append! B "abc")))
+  (json-test.check "builder appends a slice from where it starts" "abc"
+    (freeze (buffer.string (buffer.finish B)))))
 (json-test.check "empty builder with huge declared bound" 0
   (freeze (buffer.length (buffer.finish (buffer.builder 2305843009213693951)))))
 

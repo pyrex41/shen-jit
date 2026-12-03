@@ -5759,6 +5759,21 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   itself, `sample` adds "Total number in stack" before "Sort by top of stack", with each such function's count over
   every level, and the script took those lines for nodes: the kernel's suite read 41% in `equal_pairs`, one run 408%,
   where it had 3 samples of 63. The tree now ends at whichever comes first.
+- **A builder writes its own storage unchecked.** `append-byte!` wrote with `u8->`, `append!` with `copy-into!`,
+  and `builder-reserve` took its view's `length`, each checking a view the builder made with `new` and keeps to
+  itself until `finish`, three to four checks for each byte or view appended. They use `unchecked-length`,
+  `unchecked-u8->` and `unchecked-copy-into!` now, beside the accessors in the buffer module; the byte and the
+  appended view are still checked. Encoding the 430 KB, three rounds alternated against main's `lib/`: 8.23 to
+  8.53 → 5.54 to 5.65 ms, decoding 2.9 both. The `sqlite-http` example's list of 100 counters, 20,000 requests over
+  one kept connection, three rounds alternated: 2.96 to 3.06 → 2.50 to 2.54 s of the server's CPU, 16% less, and
+  3.76 to 3.88 → 3.29 to 3.38 s for the client. Every builder gains: JSON, HTTP's heads and bodies,
+  Git's quoting.
+  - **Primitives in the builder,** `shen-jit.u8!` and `shen-jit.copy-bytes` on the view's fields: 5.32 to 5.46 ms,
+    4% less, but the module keeps primitives in its accessors, and the builder calls those.
+  - **Rejected: `u8->`, `length` and `copy-into!` written over the unchecked three,** one definition of each
+    primitive's use. Called from untyped code, each took longer, as it read the view's start twice and passed two
+    more inlining guards: `u8->` 7.2 to 7.5 → 7.8 to 8.0 ns, `length` 4.5 to 4.7 → 4.8 to 4.9, a 64-byte
+    `copy-into!` 28.9 to 29.4 → 31.2 to 31.6, and a typed loop calling `u8->` 7.4 to 7.6 → 8.2 to 8.3.
 
 ### Not tried yet
 

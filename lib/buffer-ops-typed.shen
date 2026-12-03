@@ -38,6 +38,14 @@
                               (view.owner F) (fx+ FStart FJ) Count)
           To)))
 
+\\ Count bytes copied from J of From to I of To, both views checked and both ranges within them, for a
+\\ builder. copy-into! does the same once it has tested, written out: through this, a call took 8% longer.
+(define unchecked-copy-into!
+  {view --> fixnum --> view --> fixnum --> fixnum --> view}
+  To I From J Count ->
+    (do (shen-jit.copy-bytes (view.owner To) (fx+ (view.start To) I) (view.owner From) (fx+ (view.start From) J) Count)
+        To))
+
 \\ Flat inner loop: do not reload view records for every byte. Its call of itself is the if's
 \\ branch, a tail call, so it goes round; under and, which tests that it gives a Boolean, it would
 \\ nest a call for each byte.
