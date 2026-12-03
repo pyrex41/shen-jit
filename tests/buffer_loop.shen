@@ -38,6 +38,11 @@
   _ 0 Acc -> Acc
   V I Acc -> (buffer-loop.count-down V (fx- I 1) (fx+ Acc (buffer.u8 V (fx- I 1)))))
 
+\\ A loop that counts down past 1 reading at I - 1 and at I: a round where I - 1 is below the view's
+\\ length runs without the first read's test, which the head's passes, and keeps the second's.
+(define buffer-loop.down-pairs {buffer.view --> fixnum --> fixnum --> fixnum}
+  V I Acc -> (if (fx<= I 0) Acc (buffer-loop.down-pairs V (fx- I 1) (fx+ Acc (fx+ (buffer.u8 V (fx- I 1)) (buffer.u8 V I))))))
+
 \\ Two reads of one view a round: both checks go before the loop.
 (define buffer-loop.pairs {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.pairs V (fx+ I 1) N (fx+ Acc (fx+ (buffer.u8 V I) (buffer.u8 V 0))))))

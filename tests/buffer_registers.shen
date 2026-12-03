@@ -180,6 +180,33 @@
          (buffer-registers.error (freeze (buffer-loop.count-down Short 1 0))) (buffer-loop.count-down Short 0 5)
          (buffer-registers.error (freeze (buffer-loop.count-down Short Least 0)))])))
 
+\\ Where the index counts down, a round where it, or it less what the head's test leaves at or above 0,
+\\ is below the view's length, tested once a round, reads without its own test, nor the code that
+\\ raises; elsewhere it runs as before, and the step down is unchecked.
+(let V (buffer.from-string "abc")
+     Inner (buffer.make (shen-jit.string->bytes "xabcx") 1 4)
+     Back (buffer-registers.first-round (buffer-registers.instructions buffer-loop.back))
+     Down (buffer-registers.first-round (buffer-registers.instructions buffer-loop.count-down))
+     Pairs (buffer-registers.first-round (buffer-registers.instructions buffer-loop.down-pairs))
+  (do (buffer-registers.check "a round counting down without its test of the index"
+        [true false false true false false false true true]
+        [(buffer-registers.has? word-load8 Back) (buffer-registers.inlines? buffer.below? Back)
+         (buffer-registers.inlines? buffer.outside Back)
+         (buffer-registers.has? word-load8 Down) (buffer-registers.inlines? buffer.below? Down)
+         (buffer-registers.inlines? buffer.outside Down) (buffer-registers.has? fix- Down)
+         (buffer-registers.inlines? buffer.below? Pairs) (buffer-registers.has? word- Pairs)])
+      (buffer-registers.check "read down, within a view inside its storage"
+        [294 294 392 294 294 392]
+        [(buffer-loop.back V 2 0) (buffer-loop.count-down V 3 0) (buffer-loop.down-pairs V 2 0)
+         (buffer-loop.back Inner 2 0) (buffer-loop.count-down Inner 3 0) (buffer-loop.down-pairs Inner 2 0)])
+      (buffer-registers.check "past the end, from the start or a round later"
+        ["buffer: range 3 + 1 exceeds 3 bytes" "buffer: range 3 + 1 exceeds 3 bytes" "buffer: range 3 + 1 exceeds 3 bytes"
+         "buffer: range 3 + 1 exceeds 3 bytes"]
+        [(buffer-registers.error (freeze (buffer-loop.back Inner 3 0)))
+         (buffer-registers.error (freeze (buffer-loop.count-down Inner 4 0)))
+         (buffer-registers.error (freeze (buffer-loop.down-pairs Inner 3 0)))
+         (buffer-registers.error (freeze (buffer-loop.down-pairs V 4 0)))])))
+
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]
     [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))

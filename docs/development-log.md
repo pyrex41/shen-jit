@@ -1229,6 +1229,20 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
   and the port's code is the same; 42 functions of the typed libraries and 25 of the typed test programs have an `=`
   of 0 turned round, and the numeric typed programs took 0.97 to 1.00 of their time. What is left in such a loop is
   its step and its index, both checked each round.
+- **A loop counting down tests its index once a round** (2026-12-02, Apple M3 Max at load about 3, against the commit
+  before, with the code shifted by 0 to 6 unrelated definitions, five rounds each). The narrowing above took only a
+  loop whose head finds I below some N. One counting down has none, but its head goes round wherever I is at or above
+  some constant C that is not negative: 0 for `(fx< I 0)`, 1 for `(fx<= I 0)` and `(= I 0)`. Where its round tests I
+  less C below some L, as a read at `(fx- I 1)` does where C is 1, the lowerer now computes before the loop the least
+  of the greatest fixnum and each L, as unsigned words, and tests I less C, a word, below that: where it is, I is at
+  or above C, so the head goes round, and steps down by up to C are unchecked. Summing a view counting down to
+  `(fx< I 0)` 0.513 → 0.439 ns a byte, to `(fx<= I 0)` 0.582 → 0.526, to 0 by `=` 0.857 → 0.521 and by a pattern of
+  0 0.855 → 0.529; a fill counting down 0.501 → 0.407. Counting up, down to a variable, the 16- and 32-bit sums and
+  the loops over storage did not move. 55 lines more of the lowerer. No function of the kernel, the port or the typed
+  libraries is lowered otherwise, as none counts down over a view: it serves loops users write. A round at I less 1
+  computes I − 1 three times,
+  for the test, the step and the index, as the lowerer shares no computation between them: that is most of what
+  separates those loops from one that reads at I.
 
 ### Sealing and inlining
 

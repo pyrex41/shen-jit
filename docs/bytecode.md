@@ -555,6 +555,13 @@ shifts, `bswap32`, `clz` and `ctz`. The others are calls to C.
     branch runs with those tests taken to hold and their errors left out; where it is not, the body runs
     as it was, which raises where a test of I fails, after whatever came before it in that round, and goes
     round or leaves as before. A round then tests its index once, however I steps.
+  - Where that test instead goes round wherever I is at or above a constant C that is not negative, the
+    least such, as `(fx< I 0)`, `(fx<= I 0)` and `(= I 0)` do where they fail, with C 0, 1 and 1, and the
+    branch tests I less C below some L in the same way, as a read at `(fx- I 1)` does where C is 1, the
+    loop is narrowed by I less C, with the greatest fixnum for N: where I less C, as a word, is below the
+    register, as unsigned words, I is at or above C, so the head's test goes round, and a step of I down by
+    up to C is `word-` (above). A test of I less another constant stays, as a loop that counts down
+    reading at `(fx- I 1)` and at I keeps the second's.
   - A loop inlined (below) is a `loop` of its own inside the caller's code. A parameter that its calls of
     itself pass on as it is, given `true` or `false` there, is that constant in its body, so that a test of it
     goes, in loops inlined into it too; `(if true X Y)` is X. Its parameters go to

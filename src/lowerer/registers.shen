@@ -209,16 +209,20 @@
 
 \\ Where the test at the head finds I below N, and the branch that goes round tests that I is below
 \\ some L, as unsigned words, as an access to bytes does, raising where it is not, with N and each L
-\\ the same each round: [Lim I N Ls], else []. Lim, computed before the loop, is the least of N and
-\\ each L, unsigned, where N is above 0, else 0: where I is below it, none of those tests can fail,
-\\ and the round runs without them (narrowed).
+\\ the same each round: [Lim I N Ls 0], else []. Lim, computed before the loop, is the least of N
+\\ and each L, unsigned, where N is above 0, else 0: where I is below it, none of those tests can
+\\ fail, and the round runs without them (narrowed). Where the test goes round wherever I is at or
+\\ above C, 0 or a constant above it (head-floor), and the branch tests I less C below some L:
+\\ [Lim I G Ls C], G the greatest fixnum, which keeps Lim natural, so that the round runs without
+\\ those tests where I less C is below Lim, as unsigned words.
 (define narrowing
   Env C Truth Inv Branch
   -> (let Pair (head-pair [] C Truth)
-          Ls (if (and (cons? Pair) (cons? (word-of Env (hd Pair))) (inv-operand? Inv (second Pair)))
-                 (index-checks (hd Pair) Inv [] Branch [])
+          Head (if (cons? Pair) [(hd Pair) 0 (second Pair)] (head-floor [] C Truth))
+          Ls (if (and (cons? Head) (cons? (word-of Env (hd Head))) (inv-operand? Inv (nth 3 Head)))
+                 (at-offset (second Head) (index-checks (hd Head) Inv [] Branch []))
                  [])
-       (if (cons? Ls) [(shen-jit.lower.fresh limit) (hd Pair) (second Pair) Ls] [])))
+       (if (cons? Ls) [(shen-jit.lower.fresh limit) (hd Head) (nth 3 Head) Ls (second Head)] [])))
 
 \\ [I E] where C, through the lets of inlining, holds as Truth says where variable I is below E.
 (define head-pair
@@ -230,48 +234,108 @@
       where (or (and Truth (= Op >)) (and (not Truth) (= Op <=)))
   _ _ _ -> [])
 
-\\ Ls with each L among Inv that a test in X finds I below, where its else branch raises: outside
-\\ loops inlined in X and closures, whose variables change.
+\\ [I K G] where C, through the lets of inlining, holds as Truth says wherever variable I is at or
+\\ above K, not negative, the least such: where I is at or above the constant E, or above it or not
+\\ equal to it, E + 1, or 0 where that is negative. G is the greatest fixnum.
+(define head-floor
+  As [let inlining _ C] Truth -> (head-floor As C Truth)
+  As [let X [var Y] C] Truth -> (head-floor [[X | (alias-root Y As)] | As] C Truth)
+  As [prim Op [[var I] [const E]]] Truth -> (floor-at As I E (floor-past Op Truth))
+  As [prim Op [[const E] [var I]]] Truth -> (floor-at As I E (floor-past (mirrored Op) Truth))
+  _ _ _ -> [])
+
+\\ What I being Op of E as Truth says gives past E: 0 where it gives I at or above E, 1 where above or
+\\ not equal, else none.
+(define floor-past
+  Op Truth -> 0 where (or (and Truth (= Op >=)) (and (not Truth) (= Op <)))
+  Op Truth -> 1 where (or (and Truth (= Op >)) (and (not Truth) (= Op <=)) (and (not Truth) (= Op =)))
+  _ _ -> none)
+
+(define mirrored
+  < -> >
+  > -> <
+  <= -> >=
+  >= -> <=
+  Op -> Op)
+
+(define floor-at
+  As I E D -> [(alias-root I As) (if (> (+ E D) 0) (+ E D) 0) [const 2305843009213693951]]
+      where (and (number? D) (integer? E) (shen-jit.fixnum? E))
+  _ _ _ _ -> [])
+
+\\ The Ls of Found, each [C L], whose C is Off.
+(define at-offset
+  _ [] -> []
+  Off [[Off L] | Found] -> [[Off L] | (at-offset Off Found)]
+  Off [_ | Found] -> (at-offset Off Found))
+
+\\ Ls with each [C L] that a test in X finds I less C below, for L among Inv, where its else branch
+\\ raises: outside loops inlined in X and closures, whose variables change.
 (define index-checks
   I Inv As [if T X Y] Ls
   -> (let L (index-check I As T)
-          Found (if (and (element? L Inv) (not (element? L Ls)) (raises? Y)) [L | Ls] Ls)
+          Found (if (and (cons? L) (element? (second L) Inv) (not (element? L Ls)) (raises? Y)) [L | Ls] Ls)
        (index-checks I Inv As Y (index-checks I Inv As X Found)))
   _ _ _ [const _] Ls -> Ls
   _ _ _ [let shen-jit.lower.loop _ _] Ls -> Ls
   _ _ _ [lambda _ _] Ls -> Ls
-  I Inv As [let X V Body] Ls -> (index-checks I Inv [[X | (bound-as As X V)] | As] Body (index-checks I Inv As V Ls))
+  I Inv As [let X V Body] Ls -> (index-checks I Inv [[X | (index-bound As X V)] | As] Body (index-checks I Inv As V Ls))
   I Inv As [X | Xs] Ls -> (index-checks I Inv As Xs (index-checks I Inv As X Ls))
   _ _ _ _ Ls -> Ls)
 
-\\ L where T, through the lets of inlining, tests that I is below L as unsigned words, as
-\\ buffer.below? does, else [].
+\\ [C L] where T, through the lets of inlining, tests that I less C, 0 or a constant above it, is
+\\ below L as unsigned words, as buffer.below? does, else [].
 (define index-check
   I As [let inlining _ T] -> (index-check I As T)
   I As [let X [var Y] T] -> (index-check I [[X | (alias-root Y As)] | As] T)
+  I As [let X V T] -> (let Less (less-of As V)
+                        (if (and (cons? Less) (= (second Less) I)) (index-check I [[X | Less] | As] T) []))
   I As [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var A] [const _]]]
                                            [prim shen-jit.word-op [[const wof] [var L] [const _]]]]]
-  -> (alias-root L As) where (= (alias-root A As) I)
+  -> (indexed-at I (alias-root A As) (alias-root L As))
   _ _ _ -> [])
 
-\\ A loop's body, narrowed where its record says so (narrowing): where I is below Lim, the branch
-\\ that goes round without its tests that I is below one of Ls; else the body as it was.
+(define indexed-at
+  I I L -> [0 L]
+  I [less I C] L -> [C L]
+  _ _ _ -> [])
+
+\\ What a let binds X to in As, as bound-as says, or [less Y C] where V is variable Y less a constant
+\\ C above 0, through the lets of inlining, as an index of I - 1 is.
+(define index-bound
+  As X V -> (let Less (less-of As V) (if (cons? Less) Less (bound-as As X V))))
+
+(define less-of
+  As [let inlining _ V] -> (less-of As V)
+  As [let X [var Y] V] -> (less-of [[X | (alias-root Y As)] | As] V)
+  As [prim - [[var Y] [const C]]] -> [less (alias-root Y As) C]
+      where (and (integer? C) (> C 0) (shen-jit.fixnum? C))
+  _ _ -> [])
+
+\\ A loop's body, narrowed where its record says so (narrowing): where I less C is below Lim, the
+\\ branch that goes round without its tests that I less C is below one of Ls; else the body as it was.
 (define narrowed
   [_ _ _ _ _ _ []] Body -> Body
   Hoisted [let inlining G Body] -> [let inlining G (narrowed Hoisted Body)]
-  [_ _ Truth _ _ _ [Lim I _ Ls]] [if C X Y]
-  -> [if [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] [var I] [const 0]]]
+  [_ _ Truth _ _ _ [Lim I _ Ls C]] [if Test X Y]
+  -> [if [prim shen-jit.word-op [[const wu<] (offset-word I C)
                                              [prim shen-jit.word-op [[const wof] [var Lim] [const 0]]]]]
          (unchecked I Ls [] (if Truth X Y))
-         [if C X Y]])
+         [if Test X Y]])
 
-\\ X with each test that I is below one of Ls taken to hold.
+\\ I less C, as a word.
+(define offset-word
+  I 0 -> [prim shen-jit.word-op [[const wof] [var I] [const 0]]]
+  I C -> [prim shen-jit.word-op [[const w-] [prim shen-jit.word-op [[const wof] [var I] [const 0]]]
+                                            [prim shen-jit.word-op [[const wof] [const C] [const 0]]]]])
+
+\\ X with each test that I less C is below L, [C L] one of Ls, taken to hold.
 (define unchecked
   I Ls As [if T X Y] -> (unchecked I Ls As X) where (element? (index-check I As T) Ls)
   _ _ _ [const K] -> [const K]
   _ _ _ [let shen-jit.lower.loop Info Body] -> [let shen-jit.lower.loop Info Body]
   _ _ _ [lambda X Body] -> [lambda X Body]
-  I Ls As [let X V Body] -> [let X (unchecked I Ls As V) (unchecked I Ls [[X | (bound-as As X V)] | As] Body)]
+  I Ls As [let X V Body] -> [let X (unchecked I Ls As V) (unchecked I Ls [[X | (index-bound As X V)] | As] Body)]
   I Ls As [X | Xs] -> [(unchecked I Ls As X) | (unchecked I Ls As Xs)]
   _ _ _ X -> X)
 
@@ -391,7 +455,12 @@
 \\ so that I below R is below N and each L, and R is not negative.
 (define place-limit
   _ Env [] _ _ -> Env
-  B Env [Lim _ N Ls] R Top
+  B Env [Lim _ [const N] Ls _] R Top
+  -> (do (if (> N 0)
+             (do (emit B [word-move R [const (constant B N)]]) (least B Env Ls R Top))
+             skip)
+         [[[natural R] | true] [Lim word R] | Env])
+  B Env [Lim _ N Ls _] R Top
   -> (let Done (new-label B)
           ON (shen-jit.lower.word B Env N Top)
        (do (emit B [word-unless< [const (constant B 0)] ON Done])
@@ -402,8 +471,8 @@
 
 (define least
   _ _ [] _ _ -> skip
-  B Env [L | Ls] R Top -> (let Next (new-label B)
-                              OL (shen-jit.lower.word B Env [var L] Top)
+  B Env [[_ L] | Ls] R Top -> (let Next (new-label B)
+                                  OL (shen-jit.lower.word B Env [var L] Top)
                            (do (emit B [word-unless-u< OL R Next])
                                (emit B [word-move R OL])
                                (emit B [label Next])
@@ -1903,6 +1972,14 @@
       where (or (and Truth (= Op >=)) (and (not Truth) (= Op <)))
   Env [prim Op [E P]] Truth -> (lowest-of Env P E 0)
       where (or (and Truth (= Op <=)) (and (not Truth) (= Op >)))
+  \\ P less C below a natural E as unsigned words, as in a narrowed round, finds P at or above C.
+  Env [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const wof] P [const _]]]
+                                          [prim shen-jit.word-op [[const wof] E [const _]]]]] true
+  -> (lowest-of Env P [const 0] 0) where (known? natural Env E)
+  Env [prim shen-jit.word-op [[const wu<] [prim shen-jit.word-op [[const w-] [prim shen-jit.word-op [[const wof] P [const _]]]
+                                                                             [prim shen-jit.word-op [[const wof] [const C] [const _]]]]]
+                                          [prim shen-jit.word-op [[const wof] E [const _]]]]] true
+  -> (lowest-of Env P [const C] 0) where (known? natural Env E)
   _ _ _ -> [])
 
 (define lowest-of
