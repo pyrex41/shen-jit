@@ -5752,7 +5752,7 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   of the time; they load and lower libraries, the work the kernel's suite measures.
 - **JSON,** 430 KB of objects decoded and encoded 300 times: encoding took 2.8 times as long as decoding, 8.3 against
   2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
-- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: under "Local Git repositories", with a file added or deleted whole searched no more, the diff of 300 commits takes two fifths of the time.
+- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: under "Local Git repositories", with a file added or deleted whole searched no more and only the lines both sides have searched, the diff of 300 commits takes an eighth of the time.
 - **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
   counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%, a tenth of
   a small response's. Below.
@@ -9267,6 +9267,16 @@ relation of one tuple a key or rule that makes a string, as interned values must
   The output changes in 498 of 126,176 lines, which take another of the diffs of the same length, mostly over blank
   lines and repeated headings: it still changes 106,275 lines, as `git diff --minimal` does, and applied to
   `HEAD~300` it gives `HEAD`'s tree.
+- **The search runs over the lines both sides have** (2026-12-03, Apple M3 Max at load 4 to 5, against main
+  691c99f9). A line that one side has and the other lacks is changed in every diff of the two, and lengthens the
+  search: over the 245 files of `HEAD~300..HEAD` changed on both sides, the sum of D² would fall to 1.3% without
+  such lines, and the development log alone, D 6,014 → 561, took 240 of the diff's 430 ms. As Git's `xdiff` does,
+  `line-blocks` marks which side has each line's code, searches the kept lines alone, and maps the blocks back,
+  every other line changed between the matches: the log's search 239 → 2.7 ms, `src/runtime/jit.c`'s 22 → 1.3.
+  `shen-git diff HEAD~300 HEAD`, seven runs alternated: 450 to 460 → 130 ms, the search gone from its profile,
+  which reading objects and lines now leads. It is as minimal as before, as no line one side lacks can be in a
+  common subsequence: 106,297 lines changed, as `git diff --minimal` changes, and applied to `HEAD~300` it gives
+  `HEAD`'s tree. Another of the diffs of the same length shows in 2,212 lines of its 126,000.
 
 ## Benchmark results
 

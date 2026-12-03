@@ -115,6 +115,61 @@
                     (let Code (<-vector Next 1)
                       (do (vector-> Next 1 (+ Code 1)) (remember D S Code) Code)))))
 
+\\ The changed blocks [X0 X1 Y0 Y1] of A and B, coded with Codes numbers. A line that one side has
+\\ and the other lacks is changed in every diff of the two, so, as in Git, the search runs over the
+\\ lines both have, and what it matches is mapped back, every other line changed around it: of a
+\\ diff of the development log across 300 commits, the search's D 6,014 is 561 so.
+(define line-blocks
+  A B Codes ->
+    (let Marks (mark-lines B 2 (mark-lines A 1 (fill-vector (n-zeros Codes []) (vector Codes) 1) (limit A))
+                           (limit B))
+         LA (kept-lines A Marks (limit A) [])
+         LB (kept-lines B Marks (limit B) [])
+         KA (line-vector LA)
+         KB (line-vector LB)
+      (if (and (= (limit KA) (limit A)) (= (limit KB) (limit B)))
+          (path-blocks A B (diff-path A B 0 0 (limit A) (limit B)) [] [])
+          (let RA (kept-codes A LA)
+               RB (kept-codes B LB)
+               Kept (path-blocks RA RB (diff-path RA RB 0 0 (limit RA) (limit RB)) [] [])
+            (whole-blocks KA KB Kept 0 0 0 0 (+ (limit A) 1) (+ (limit B) 1) [])))))
+
+(define n-zeros
+  0 Acc -> Acc
+  N Acc -> (n-zeros (- N 1) [0 | Acc]))
+
+\\ Marks holds, for each code, 1 if A has it, 2 if B has it, and 3 if both do.
+(define mark-lines
+  _ _ Marks 0 -> Marks
+  V Bit Marks I -> (let At (+ (<-vector V I) 1)
+                     (do (vector-> Marks At (shen-jit.bit-or (<-vector Marks At) Bit))
+                         (mark-lines V Bit Marks (- I 1)))))
+
+\\ Where V's lines that both sides have are, counting from 1.
+(define kept-lines
+  _ _ 0 Acc -> Acc
+  V Marks I Acc -> (kept-lines V Marks (- I 1)
+                     (if (= (<-vector Marks (+ (<-vector V I) 1)) 3) [I | Acc] Acc)))
+
+(define kept-codes
+  V Places -> (line-vector (map (/. I (<-vector V I)) Places)))
+
+\\ The blocks of the whole sides from those of their kept lines, KA and KB holding where each kept line
+\\ is: past each block of kept lines, those at X + 1 and Y + 1 match, at A1 and B1, and close, with
+\\ the match before, at PA and PB, a block of what lies between, if anything does.
+(define whole-blocks
+  KA KB [[X X1 Y Y1] | Kept] X Y PA PB EndA EndB Acc ->
+    (whole-blocks KA KB Kept X1 Y1 PA PB EndA EndB Acc)
+  KA KB Kept X Y PA PB EndA EndB Acc ->
+    (let A1 (<-vector KA (+ X 1))
+         B1 (<-vector KB (+ Y 1))
+      (whole-blocks KA KB Kept (+ X 1) (+ Y 1) A1 B1 EndA EndB (between PA PB A1 B1 Acc)))
+      where (< X (limit KA))
+  _ _ _ _ _ PA PB EndA EndB Acc -> (reverse (between PA PB EndA EndB Acc)))
+
+(define between
+  PA PB A1 B1 Acc -> (if (and (= A1 (+ PA 1)) (= B1 (+ PB 1))) Acc [[PA (- A1 1) PB (- B1 1)] | Acc]))
+
 \\ Myers' minimal diff in linear space: the middle snake of an optimal path splits the box from
 \\ (L, T) to (R, Bt) in two, which are diffed the same way. Positions count from 0, and a path is
 \\ its points from (L, T) to (R, Bt). As in Git, a box first sheds the lines its two ends share, and
@@ -277,8 +332,7 @@
          New (line-vector After)
          A (line-vector (map (line-code D Next) Before))
          B (line-vector (map (line-code D Next) After))
-         Blocks (path-blocks A B (diff-path A B 0 0 (limit A) (limit B)) [] [])
-      (map (show-hunk Emit Old New) (hunk-groups Blocks))))
+      (map (show-hunk Emit Old New) (hunk-groups (line-blocks A B (<-vector Next 1))))))
 
 (define patch-object
   _ [] -> (buffer.new 0)
