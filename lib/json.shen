@@ -320,19 +320,28 @@
 (define emit-string
   Out Text ->
     (let _ (buffer.append-byte! Out 34)
-      (emit-string-run Out Text 0 0 (shen-jit.bytes-length Text))))
+      (emit-string-run Out Text 0 0 (shen-jit.bytes-length Text) "c#34;")))
+
+\\ After a key, its closing quote, the colon and a string value's opening quote go out together.
+(define emit-member
+  Out Key Value _ _ ->
+    (let _ (emit-string-run Out Key 0 0 (shen-jit.bytes-length Key) "c#34;:c#34;")
+      (emit-string-run Out Value 0 0 (shen-jit.bytes-length Value) "c#34;"))
+      where (string? Value)
+  Out Key Value Depth Limit ->
+    (do (emit-string-run Out Key 0 0 (shen-jit.bytes-length Key) "c#34;:") (emit Out Value Depth Limit)))
 
 (define emit-string-run
-  Out Text Start End End ->
-    (do (buffer.append-string! Out Text Start End) (buffer.append-byte! Out 34))
-  Out Text Start At End ->
+  Out Text Start End End Close ->
+    (do (buffer.append-string! Out Text Start End) (put-text Out Close))
+  Out Text Start At End Close ->
     (let Byte (shen-jit.u8 Text At)
       (cases (or (< Byte 32) (= Byte 34) (= Byte 92))
                (do (buffer.append-string! Out Text Start At)
                    (put-text Out (escape Byte))
-                   (emit-string-run Out Text (+ At 1) (+ At 1) End))
-             (< Byte 128) (emit-string-run Out Text Start (+ At 1) End)
-             true (emit-string-run Out Text Start (+ At (scan-utf8-width Text At End)) End))))
+                   (emit-string-run Out Text (+ At 1) (+ At 1) End Close))
+             (< Byte 128) (emit-string-run Out Text Start (+ At 1) End Close)
+             true (emit-string-run Out Text Start (+ At (scan-utf8-width Text At End)) End Close))))
 
 (define container-depth
   Depth Limit -> (if (< Depth Limit) (+ Depth 1) (error "json: nesting limit")))
@@ -370,10 +379,8 @@
   Out [[Key Value] | Rest] Depth Limit Seen Comma ->
     (let _ (if (string? Key) true (error "json: object keys must be strings"))
          _ (if (new-key? Seen Key) true (error "json: duplicate object key"))
-      (do (if Comma (buffer.append-byte! Out 44) Out)
-          (emit-string Out Key)
-          (buffer.append-byte! Out 58)
-          (emit Out Value Depth Limit)
+      (do (put-text Out (if Comma ",c#34;" "c#34;"))
+          (emit-member Out Key Value Depth Limit)
           (emit-members Out Rest Depth Limit Seen true)))
   _ _ _ _ _ _ -> (error "json: object members must be [Key Value] pairs"))
 

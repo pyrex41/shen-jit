@@ -5819,6 +5819,12 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   takes the slow path, which raises as before. Two million copies: 2 and 16 bytes 6.1 to 9.5 → 2.9 to 4.7 ns, 1,024
   bytes 18.2 → 14.4; a two-byte `append-string!` 12.7 to 13.0 → 9.6 to 9.9 ns; JSON's 6,000 objects, three rounds
   alternated: encoding 11.2 to 11.5 → 10.4 to 10.6 ms, decoding level at 2.28 to 2.32.
+- **A member's punctuation in one append, after all** (2026-12-03, Apple M3 Max at load 3.5, against main c6dfee00).
+  Rejected earlier the same day, when a two-byte `append-string!` took as long as two `append-byte!`; with
+  `copy-bytes` a leaf call it takes 9.8 ns against 13.4. `,"` goes out before a key, `":` after it, or `":"` where a
+  string value follows, which then ends with its own closing quote: `emit-string-run` takes the text that closes the
+  run. The output is the same. 6,000 objects of four members, five rounds alternated: encoding 10.61 to 10.82 → 10.16
+  to 10.31 ms.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed
