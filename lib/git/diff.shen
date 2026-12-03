@@ -146,14 +146,17 @@
           (let Behind (snake-backward A B Box D D)
             (if (cons? Behind) Behind (snake-round A B Box (+ D 1)))))))
 
+\\ The loops below read and write their vectors with <-address and address->, without <-vector's and
+\\ vector->'s tests: no index is 0, as positions count from 0 and the vectors from 1, and no element is
+\\ read before it is written. Those tests took a sixth of the search's time.
 (define slide-forward
   A B X Y R Bt ->
-    (if (and (< X R) (< Y Bt) (= (<-vector A (+ X 1)) (<-vector B (+ Y 1))))
+    (if (and (< X R) (< Y Bt) (= (<-address A (+ X 1)) (<-address B (+ Y 1))))
         (slide-forward A B (+ X 1) (+ Y 1) R Bt) X))
 
 (define slide-backward
   A B X Y L T ->
-    (if (and (> X L) (> Y T) (= (<-vector A X) (<-vector B Y)))
+    (if (and (> X L) (> Y T) (= (<-address A X) (<-address B Y)))
         (slide-backward A B (- X 1) (- Y 1) L T) Y))
 
 \\ Round D's diagonals from K down by 2, until a path meets the one from the other end: the box taken
@@ -165,16 +168,16 @@
   _ _ _ _ _ _ _ _ _ _ D K -> [] where (< K (- 0 D))
   A B L T R Bt Delta VF VB Off D K ->
     (let Down (or (= K (- 0 D))
-                  (and (not (= K D)) (< (<-vector VF (+ Off (- K 1))) (<-vector VF (+ Off (+ K 1))))))
-         PX (<-vector VF (+ Off (if Down (+ K 1) (- K 1))))
+                  (and (not (= K D)) (< (<-address VF (+ Off (- K 1))) (<-address VF (+ Off (+ K 1))))))
+         PX (<-address VF (+ Off (if Down (+ K 1) (- K 1))))
          X0 (if Down PX (+ PX 1))
          Y0 (- (+ T (- X0 L)) K)
          PY (if (or (= D 0) (not (= X0 PX))) Y0 (- Y0 1))
          X (slide-forward A B X0 Y0 R Bt)
          Y (- (+ T (- X L)) K)
-         _ (vector-> VF (+ Off K) X)
+         _ (address-> VF (+ Off K) X)
          C (- K Delta)
-      (if (and (= (shen-jit.bit-and Delta 1) 1) (> C (- 0 D)) (< C D) (>= Y (<-vector VB (+ Off C))))
+      (if (and (= (shen-jit.bit-and Delta 1) 1) (> C (- 0 D)) (< C D) (>= Y (<-address VB (+ Off C))))
           [PX PY X Y]
           (snake-forward-at A B L T R Bt Delta VF VB Off D (- K 2)))))
 
@@ -185,16 +188,16 @@
   _ _ _ _ _ _ _ _ _ _ D C -> [] where (< C (- 0 D))
   A B L T R Bt Delta VF VB Off D C ->
     (let Up (or (= C (- 0 D))
-                (and (not (= C D)) (> (<-vector VB (+ Off (- C 1))) (<-vector VB (+ Off (+ C 1))))))
-         PY (<-vector VB (+ Off (if Up (+ C 1) (- C 1))))
+                (and (not (= C D)) (> (<-address VB (+ Off (- C 1))) (<-address VB (+ Off (+ C 1))))))
+         PY (<-address VB (+ Off (if Up (+ C 1) (- C 1))))
          Y0 (if Up PY (- PY 1))
          K (+ C Delta)
          X0 (+ L (+ (- Y0 T) K))
          PX (if (or (= D 0) (not (= Y0 PY))) X0 (+ X0 1))
          Y (slide-backward A B X0 Y0 L T)
          X (+ L (+ (- Y T) K))
-         _ (vector-> VB (+ Off C) Y)
-      (if (and (= (shen-jit.bit-and Delta 1) 0) (>= K (- 0 D)) (<= K D) (<= X (<-vector VF (+ Off K))))
+         _ (address-> VB (+ Off C) Y)
+      (if (and (= (shen-jit.bit-and Delta 1) 0) (>= K (- 0 D)) (<= K D) (<= X (<-address VF (+ Off K))))
           [X Y PX PY]
           (snake-backward-at A B L T R Bt Delta VF VB Off D (- C 2)))))
 

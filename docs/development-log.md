@@ -5752,7 +5752,7 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   of the time; they load and lower libraries, the work the kernel's suite measures.
 - **JSON,** 430 KB of objects decoded and encoded 300 times: encoding took 2.8 times as long as decoding, 8.3 against
   2.9 ms, `buffer.check` 13.7% of it and the builder's appends a quarter. Below.
-- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: 13% less, under "Local Git repositories".
+- **`shen-git diff HEAD~200 HEAD`:** 83% in Myers' snake loops: a quarter less, under "Local Git repositories".
 - **The `sqlite-http` example** under one client keeping its connection, a read, an increment and the list of 100
   counters in turn: the list's JSON is most of the server's work, and the `Date` header's `shen.mod` 2%, a tenth of
   a small response's. Below.
@@ -9230,6 +9230,18 @@ relation of one tuple a key or rule that makes a string, as interned values must
   which matched the box `[L T R Bt Delta VF VB Off]` on each diagonal they tried and built it again to pass on. They
   take it apart once, and `snake-forward-at` and `snake-backward-at` loop over the diagonals with its eight parts as
   arguments: 593 to 610 → 518 to 522 ms, seven runs alternated, the same 67,967 lines of output.
+- **The snakes' vectors read without `<-vector`'s tests** (2026-12-03, Apple M3 Max at load 4.5, against main
+  19e50e4b). With the box taken apart, the two snake loops were still 80% of `shen-git diff HEAD~300 HEAD`. They read
+  and write their vectors with `<-address` and `address->`, without the tests of index 0 and of an element never
+  written, which their indices never meet. The search alone over 20,000 lines coded as numbers, one in 37 changed:
+  11.4 to 12.5 → 9.5 to 10.0 ms. `shen-git diff HEAD~300 HEAD`, seven runs alternated: 967 to 985 → 846 to 859 ms,
+  and 1,110 to 1,119 before the box, the same 126,289 lines of output.
+  - **Rejected: the search as a typed module,** `git/myers`, `(typed)` and required by `git`, with the box's eight
+    parts as arguments. Its loops ran in registers, but reading the vectors, with `<-vector`'s tests, cost there what
+    it costs untyped, and the search alone took 9.4 to 9.6 ms where `numbers` loaded sealed with it, and 14.1 ms, 23%
+    more than untyped, where `buffer` had loaded `numbers` unsealed before, as a typed module's calls into a module
+    loaded unsealed are not inlined. Its first version tested Delta's parity with `fxremainder` in the loop, which the
+    JIT sends to C, and made the whole diff slower, 961 to 983 → 1,026 to 1,043 ms.
 
 ## Benchmark results
 
