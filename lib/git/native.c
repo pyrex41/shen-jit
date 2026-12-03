@@ -12,6 +12,12 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
+/* The C API this was built against, which each entry checks first: a runtime with an older table
+   has no shen_memory, and calling past its end would jump anywhere. */
+#define SAME_API(vm)                                  \
+    if ((*(vm))->version != SHEN_API_VERSION)          \
+    return shen_raise(vm, "git: incompatible Shen C API")
+
 static const unsigned char *slice(shen_vm *vm, shen_value *args, size_t *length)
 {
     size_t total;
@@ -108,6 +114,7 @@ static void digest(int width, const unsigned char *data, size_t n, unsigned char
 
 EXPORT shen_value shen_git_digest(shen_vm *vm, shen_value *args)
 {
+    SAME_API(vm);
     unsigned char out[32];
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
@@ -119,6 +126,7 @@ EXPORT shen_value shen_git_digest(shen_vm *vm, shen_value *args)
 
 EXPORT shen_value shen_git_deflate(shen_vm *vm, shen_value *args)
 {
+    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     if (!bytes || length > UINT_MAX) return shen_raise(vm, "git: invalid compression input");
@@ -133,6 +141,7 @@ EXPORT shen_value shen_git_deflate(shen_vm *vm, shen_value *args)
 }
 EXPORT shen_value shen_git_inflate(shen_vm *vm, shen_value *args)
 {
+    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     int64_t limit = shen_is_fixnum(args[3]) ? shen_fixnum(args[3]) : -1;
@@ -180,6 +189,7 @@ EXPORT shen_value shen_git_inflate(shen_vm *vm, shen_value *args)
    truncated to 32 bits, big-endian, with the mode as Git's. A missing path gives []. */
 EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
 {
+    SAME_API(vm);
     char path[4096];
     int64_t length = shen_string_copy(vm, args[0], path, sizeof path);
     if (length <= 0 || (uint64_t)length >= sizeof path || memchr(path, 0, (size_t)length))
@@ -208,6 +218,7 @@ EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
 
 EXPORT shen_value shen_git_crc32(shen_vm *vm, shen_value *args)
 {
+    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     if (!bytes || length > UINT_MAX) return shen_raise(vm, "git: invalid CRC32 input");

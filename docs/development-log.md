@@ -7751,7 +7751,9 @@ about 30 elsewhere and a 140-line header for C written for Shen. Timings are fro
 - **Not stable until 1.0,** 2026-11-05. `SHEN_API_VERSION` says when `shen.h` has changed; from 1.0 the table only grows.
 - **`shen_memory`,** 2026-12-03: what the byte primitives read, a buffer, a string or a pointer given a length, for C
   to read, so that Git's adapter inflates a mapped pack where it lies. `shen_bytes_data` gives only a buffer, which C may
-  write, and `shen_pointer` no length to check against. Appended to the table, so `SHEN_API_VERSION` is 2.
+  write, and `shen_pointer` no length to check against. Appended to the table, so `SHEN_API_VERSION` is 2. Git's
+  adapter checks it at each entry, as curl's does at open: built against 2 and loaded by a runtime of 1, it called
+  past the table's end, and the process died of SIGBUS; now that raises `git: incompatible Shen C API`.
 
 ### Errors (2026-11-04)
 

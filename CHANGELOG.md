@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 - `shen-jit.guard` declares a function a check of its argument, which a typed loop that passes that argument on each round runs once, before the loop.
 - `git.merge-bases` gives the best common ancestors of two commits, and `git.export-tree!` writes a tree's or commit's files into a directory, as an archive of it unpacks, never through a link.
 
-- `shen_memory` in the C API gives what the byte primitives read, for C to read: a buffer's bytes, a string's, or the memory of a pointer given a length, as a mapped file is. `SHEN_API_VERSION` is 2, so an adapter that checks it needs building again.
+- `shen_memory` in the C API gives what the byte primitives read, for C to read: a buffer's bytes, a string's, or the memory of a pointer given a length, as a mapped file is. `SHEN_API_VERSION` is 2, so an adapter that checks it needs building again. The `git` library's adapter checks it, as curl's does, so a runtime of another version raises rather than crashing.
 ### Changed
 
 - The libraries that come with Shen/JIT load sealed wherever they load, as the kernel's functions are, so none of their functions can be redefined, and typed code over them runs as fast whichever module loaded them first: `net/ipv4`'s checksum took 3.6 times as long where `io`, `json` or `buffer` was loaded before it.
