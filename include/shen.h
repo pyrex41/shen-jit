@@ -29,7 +29,8 @@
 
    1. A value is valid until the next call here that may allocate, unless it is in a root. Those
       calls are marked below. Other reads do not allocate, so a loop like the one above needs no
-      root. A pointer from shen_string_bytes or shen_bytes_data lasts as long as a value does.
+      root. A pointer from shen_string_bytes, shen_bytes_data or shen_memory into the heap lasts
+      as long as a value does.
    2. Never nest two allocating calls in one expression. In shen_cons(vm, shen_cons(vm, a, b), c),
       c may be read before or after the inner call. Use two statements, with the first result
       in a root.
@@ -74,7 +75,7 @@ typedef struct shen_root_box {
     const struct shen_api *api; /* the rest is the runtime's */
 } shen_root_box;
 
-#define SHEN_API_VERSION 1
+#define SHEN_API_VERSION 2
 
 #define SHEN_NIL ((shen_value)0x2)   /* [] */
 #define SHEN_FALSE ((shen_value)0xA)
@@ -135,6 +136,7 @@ struct shen_api {
     shen_value (*exception_message)(shen_vm *);
     void *(*release)(shen_vm *);
     void (*acquire)(shen_vm *, void *);
+    const unsigned char *(*memory)(shen_vm *, shen_value, size_t *);
 };
 
 /* Reading: nothing here allocates, raises or collects. */
@@ -169,6 +171,13 @@ static inline int64_t shen_string_copy(shen_vm *vm, shen_value v, char *to, size
 static inline unsigned char *shen_bytes_data(shen_vm *vm, shen_value v, size_t *length)
 {
     return (*vm)->bytes_data(vm, v, length);
+}
+/* What the byte primitives read, for C to read and never write: a byte buffer's bytes, a string's,
+   or the memory of a pointer given a length, as a mapped file is. NULL for anything else, and for
+   a pointer with no length or a dead one. */
+static inline const unsigned char *shen_memory(shen_vm *vm, shen_value v, size_t *length)
+{
+    return (*vm)->memory(vm, v, length);
 }
 /* The address in a pointer of this kind, or of any if kind is NULL. NULL for another kind, for
    anything else, and for a dead pointer. */

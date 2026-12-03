@@ -136,8 +136,10 @@ quotes a path the same way, and also for spaces, as status does, when `QuoteSpac
 ## Format support
 
 - Reads ordinary, bare, linked, and alternate-object repositories. Reads loose objects, pack versions
-  2 and 3 with index version 2, and offset and reference deltas. A pack is read once and kept, and is
-  checked against the checksum its index records; delta bases are kept by offset, up to 16 MiB.
+  2 and 3 with index version 2, and offset and reference deltas. Packs and their indexes are mapped,
+  so only the pages an object lies in are read, and unmapped once nothing reaches them. A pack is
+  checked against the checksum its index records; an index's own checksum is not checked, as Git does
+  not when it reads one. Delta bases are kept by offset, up to 16 MiB.
 - Repack writes one version 2 pack and index of full objects, without delta compression. An object of
   an old pack that the new one leaves out is written loose first, so nothing is lost; then the old
   packs, except those with a `.keep` file, and the loose copies of what the new pack holds are removed.

@@ -7749,6 +7749,9 @@ about 30 elsewhere and a 140-line header for C written for Shen. Timings are fro
   every value in scope. A read of the wrong type gives `SHEN_NONE` or NULL.
 - **Misuse ends the process by `_Exit(70)`,** 2026-11-05: `abort` means a crash report on macOS and perhaps a dialog on Windows.
 - **Not stable until 1.0,** 2026-11-05. `SHEN_API_VERSION` says when `shen.h` has changed; from 1.0 the table only grows.
+- **`shen_memory`,** 2026-12-03: what the byte primitives read, a buffer, a string or a pointer given a length, for C
+  to read, so that Git's adapter inflates a mapped pack where it lies. `shen_bytes_data` gives only a buffer, which C may
+  write, and `shen_pointer` no length to check against. Appended to the table, so `SHEN_API_VERSION` is 2.
 
 ### Errors (2026-11-04)
 
@@ -9298,6 +9301,21 @@ relation of one tuple a key or rule that makes a string, as interned values must
   which reading objects and lines now leads. It is as minimal as before, as no line one side lacks can be in a
   common subsequence: 106,297 lines changed, as `git diff --minimal` changes, and applied to `HEAD~300` it gives
   `HEAD`'s tree. Another of the diffs of the same length shows in 2,212 lines of its 126,000.
+- **Packs mapped, not read** (2026-12-03, Apple M3 Max at load 3.4 to 3.5, against main 6de5c002 with its `lib/`
+  and runtime). A pack was read whole the first time one of its objects was needed, and every pack index read and
+  its SHA-1 checked: of this repository's 32 packs, `status` and the diff of one commit read 12, 23 MB, `log` 17,
+  26 MB, and each all 32 indexes, 744 KB. Both are now mapped by `mmap.read`, under a handle that unmaps them once
+  nothing reaches them, so that only the pages an object lies in are read, and an index's own checksum is not
+  checked, as Git does not when it reads one. The adapter reads mapped bytes through `shen_memory`, new in the C
+  API. Ten runs of each command, three rounds alternated: the diff of one commit 36.1 to 36.8 → 27.6 to 28.2 ms,
+  `status` 61.0 to 62.2 → 51.3 to 53.4, `log` 28.8 to 30.9 → 20.7 to 22.6, `ls-tree -r` 20.6 to 23.3 → 11.3 to
+  13.2, the diff of 300 commits 124 to 127 → 115 to 116, `show` 8 to 10 both. In one process, the diff of one
+  commit with a repository opened anew 22.6 → 18.3 ms, and 4.0 with its objects cached: the rest is inflating,
+  applying deltas, and the check of each loose object's SHA-1, which a test asks for.
+  - **Rejected: packs before loose files.** Each object read looks for a loose file first, by `lstat`: 1,661 of
+    them in the diff of 300 commits, which the runtime's profiler put at a third of it; Git looks in its packs
+    first. 130 → 126 ms for those 300 commits, and for one commit in one process 22.4 → 23.0: `SHEN_JIT_PROFILE`'s
+    samples land where system calls return, and the `lstat`s cost little.
 
 ## Benchmark results
 

@@ -28,6 +28,7 @@
 (define-foreign-procedure pointer-of-kind t "pointer_of_kind" 2)
 (define-foreign-procedure make-all t "make_all" 0)
 (define-foreign-procedure copy-string t "copy_string" 1)
+(define-foreign-procedure memory-text t "memory_text" 1)
 (define-foreign-procedure vector-set-out-of-range t "vector_set_out_of_range" 1)
 (define-foreign-procedure vector-set-first t "vector_set_first" 2)
 (define-foreign-procedure huge-vector t "huge_vector" 0)
@@ -122,6 +123,14 @@
               (freeze (pointer-of-kind (shen-jit.pointer-kill (shen-jit.bytes->pointer (c-test.eight) 0 thing)) "thing")))
 
 (c-test.check "a string made from one in the heap" "abcdefgh" (freeze (copy-string (cn "abcd" "efgh"))))
+(c-test.check "the memory of a string" "abcdefgh" (freeze (memory-text (cn "abcd" "efgh"))))
+(c-test.check "of a buffer" "AB" (freeze (memory-text (shen-jit.u8! (shen-jit.u8! (shen-jit.bytes 2) 0 65) 1 66))))
+(c-test.check "of a pointer with a length" "a thi"
+              (freeze (memory-text (shen-jit.pointer-sized (nth 9 (value made)) 5))))
+(c-test.check "none of one without" [] (freeze (memory-text (nth 9 (value made)))))
+(c-test.check "nor of a dead one" []
+              (freeze (memory-text (shen-jit.pointer-kill (shen-jit.pointer-sized (nth 9 (value made)) 5)))))
+(c-test.check "nor of a number" [] (freeze (memory-text 7)))
 (c-test.check "a store out of range" false (freeze (vector-set-out-of-range (c-test.vector567))))
 (c-test.check "a store into a vector" true (freeze (vector-set-first (absvector 2) [x])))
 (c-test.check "but not into a shared one" false (freeze (vector-set-first (isolate.share (absvector 2)) [x])))

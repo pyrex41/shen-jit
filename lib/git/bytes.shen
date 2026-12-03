@@ -1,7 +1,9 @@
 (shen.x.namespace git
   (use bytes)
   (use fs)
+  (use handle)
   (use io)
+  (use mmap)
   (use buffer)
   (use option)
   (use result)
@@ -65,6 +67,11 @@
 
 (define read-view
   Path Limit -> (unwrap (io.read-file Path Limit)))
+
+\\ A file as memory, read only and touched only where it is read, as Git reads packs and their
+\\ indexes; unmapped once nothing reaches it.
+(define map-view
+  Path -> (buffer.wrap (handle.wrap (mmap.read Path) (/. M (mmap.close M)))))
 
 (define read-optional
   Path Limit ->

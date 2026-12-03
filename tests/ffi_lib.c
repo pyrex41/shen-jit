@@ -368,6 +368,14 @@ shen_value copy_string(shen_vm *vm, shen_value *args)
     return shen_make_string(vm, s, n);
 }
 
+/* What shen_memory reads of args[0], as a string, or [] where it reads nothing. */
+shen_value memory_text(shen_vm *vm, shen_value *args)
+{
+    size_t n;
+    const unsigned char *m = shen_memory(vm, args[0], &n);
+    return m ? shen_make_string(vm, (const char *)m, n) : SHEN_NIL;
+}
+
 /* A store of args[1] at element 0 of args[0], and whether it was made. */
 shen_value vector_set_first(shen_vm *vm, shen_value *args)
 {

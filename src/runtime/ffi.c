@@ -782,6 +782,18 @@ static unsigned char *api_bytes_data(shen_vm *sv, shen_value v, size_t *length)
     return (unsigned char *)string_bytes(v);
 }
 
+static const unsigned char *api_memory(shen_vm *sv, shen_value v, size_t *length)
+{
+    READ(v, "shen_memory was given");
+    char *base;
+    size_t n;
+    if (!memory_of(v, &base, &n) || (obj_type(v) == T_POINTER && n == 0))
+        return NULL;
+    if (length)
+        *length = n;
+    return (const unsigned char *)base;
+}
+
 static void *api_pointer(shen_vm *sv, shen_value v, const char *kind)
 {
     READ(v, "shen_pointer was given");
@@ -1066,6 +1078,7 @@ static const struct shen_api api_table = {
     .raise = api_raise, .raise_value = api_raise_value,
     .exception = api_exception, .exception_message = api_exception_message,
     .release = api_release, .acquire = api_acquire,
+    .memory = api_memory,
 };
 
 const struct shen_api *ffi_api(void) { return &api_table; }

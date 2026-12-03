@@ -178,12 +178,14 @@ It links against nothing: `shen_vm` is a pointer to a table of functions, which 
 - **Memory:** nothing malloc'd by one side is freed by the other, and no `FILE *` crosses.
 
 **Reads never allocate or raise.** One of the wrong type gives `SHEN_NONE`, or NULL, or as `shen.h` says.
+`shen_memory` gives what the byte primitives read, for C to read and never write: a buffer's bytes, a
+string's, or the memory of a pointer given a length, as a mapped file is.
 
 | Area | Functions in `include/shen.h` |
 | --- | --- |
 | Constants | `SHEN_NIL`, `SHEN_FALSE`, `SHEN_TRUE`, `SHEN_ERROR`, `SHEN_NONE`, `SHEN_API_VERSION` |
 | Predicates | `shen_is_fixnum`, `shen_is_string`, `shen_is_pair`, `shen_is_vector`, `shen_is_symbol`, `shen_is_float`, `shen_is_bytes`, `shen_is_procedure`, `shen_fits_fixnum` |
-| Reading | `shen_fixnum`, `shen_number`, `shen_head`, `shen_tail`, `shen_vector_length`, `shen_vector_ref`, `shen_symbol_name`, `shen_string_bytes`, `shen_string_copy`, `shen_bytes_data`, `shen_pointer`, `shen_global`, `shen_function` |
+| Reading | `shen_fixnum`, `shen_number`, `shen_head`, `shen_tail`, `shen_vector_length`, `shen_vector_ref`, `shen_symbol_name`, `shen_string_bytes`, `shen_string_copy`, `shen_bytes_data`, `shen_memory`, `shen_pointer`, `shen_global`, `shen_function` |
 | Making & writing | `shen_make_fixnum`, `shen_make_bool`, `shen_make_float`, `shen_make_string`, `shen_make_bytes`, `shen_cons`, `shen_make_vector`, `shen_intern`, `shen_make_pointer`, `shen_vector_set` |
 | Roots | `shen_root`, `shen_unroot`, `shen_root_new`, `shen_root_get`, `shen_root_set`, `shen_root_delete` |
 | Calling & errors | `shen_call`, `shen_raise`, `shen_raise_value`, `shen_exception`, `shen_exception_message` |
@@ -235,4 +237,4 @@ Isolates call foreign functions from several threads at once, so those must be s
 takes a lock around the cache of those loaded.
 
 **A later collector.** C reads through calls, allocates through calls, and writes only through `shen_vector_set` and `shen_root_set`, which is where a write barrier would go, and holds nothing across an allocation except in roots. The header names no tag, header bit or layout but
-the fixnum encoding and a few constants. The one assumption left is that the heap does not move while C makes no API call, which `shen_bytes_data` and `shen_string_bytes` need and any stop-the-world collector gives.
+the fixnum encoding and a few constants. The one assumption left is that the heap does not move while C makes no API call, which `shen_bytes_data`, `shen_string_bytes` and `shen_memory` need and any stop-the-world collector gives.

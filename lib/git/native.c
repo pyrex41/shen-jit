@@ -15,7 +15,7 @@
 static const unsigned char *slice(shen_vm *vm, shen_value *args, size_t *length)
 {
     size_t total;
-    unsigned char *bytes = shen_bytes_data(vm, args[0], &total);
+    const unsigned char *bytes = shen_memory(vm, args[0], &total);
     if (!bytes || !shen_is_fixnum(args[1]) || !shen_is_fixnum(args[2])) return NULL;
     int64_t start = shen_fixnum(args[1]), count = shen_fixnum(args[2]);
     if (start < 0 || count < 0 || (uint64_t)start > total || (uint64_t)count > total - start)

@@ -18,11 +18,15 @@
              _ (ensure (>= N Last) "invalid pack fanout table")
           (fans V (+ At 4) End N))))
 
-\\ Index version 2: header, fanout, IDs, CRCs, offsets, large offsets, then the pack's checksum.
+\\ Index version 2: header, fanout, IDs, CRCs, offsets, large offsets, then the pack's checksum,
+\\ and the index's own, which is not checked, as Git does not when it reads one: hashing every
+\\ index took a tenth of the diff of a commit.
 (define index-open
   Repo Path ->
     (let Width (repo.width Repo)
-         V (verify-digest Width (read-view Path (pack-limit)) "pack index")
+         Raw (map-view Path)
+         _ (ensure (>= (buffer.length Raw) Width) "truncated pack index")
+         V (buffer.slice Raw 0 (- (buffer.length Raw) Width))
          End (- (buffer.length V) Width)
          Start (+ (pack-index-header.size) 1024)
          _ (ensure (and (>= End Start) (= (pack-index-header.signature V 0) (pack-index-signature))
@@ -94,8 +98,9 @@
 \\ The pack's own checksum, which its index records, stands for its contents, as in Git.
 (define pack-load
   Repo I ->
-    (let Raw (read-view (pack-index.path I) (pack-limit))
+    (let Raw (map-view (pack-index.path I))
          Size (buffer.length Raw)
+         _ (ensure (<= Size (pack-limit)) "pack exceeds size limit")
          Width (repo.width Repo)
          _ (ensure (>= Size (+ (pack-header.size) Width)) "truncated pack")
          _ (ensure (buffer.equal? (pack-index.checksum I) (buffer.slice Raw (- Size Width) Width))
