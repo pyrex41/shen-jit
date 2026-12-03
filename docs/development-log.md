@@ -5774,6 +5774,18 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
     primitive's use. Called from untyped code, each took longer, as it read the view's start twice and passed two
     more inlining guards: `u8->` 7.2 to 7.5 → 7.8 to 8.0 ns, `length` 4.5 to 4.7 → 4.8 to 4.9, a 64-byte
     `copy-into!` 28.9 to 29.4 → 31.2 to 31.6, and a typed loop calling `u8->` 7.4 to 7.6 → 8.2 to 8.3.
+- **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
+  a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
+  None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed
+  pointer's length is 0. Typed code's types prove the first. `make`, `wrap` and `slice` could test the storage once,
+  as neither a view nor the length of bytes or a pointer changes but on closing, and `check` test only the view and a
+  closed pointer. From untyped code, `u8->` 7.2 to 8.0 → 6.0 to 6.3 ns, `length` 4.6 to 4.8 → 3.3 to 3.7,
+  `cursor.read` 11.2 to 12.2 → 10.1 to 10.5, a 64-byte `copy-into!` 29 to 31 → 27.5 to 28.3; JSON, the `sqlite-http`
+  list (2.46 to 2.52 s of the server's CPU both) and `shen-git log`, `status` and `ls-tree -r` did not move. And typed
+  loops over views lost their registers: the lowerer gives a typed definition an inline body only where its code
+  computes in registers (`inline-of`), which `check` did through its test of the length alone, so the loop called
+  `buffer.u8` again. Dropping only the string test kept them, and gained nothing. Taking it would need such a body
+  for every typed definition that only tests and raises, for a gain no workload shows.
 
 ### Not tried yet
 
