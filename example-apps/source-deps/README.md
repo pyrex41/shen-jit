@@ -114,7 +114,8 @@ report contains the ordinary graph records, then a `query` record and sorted
 answers per selector; query and answer records add zero-based `query_index`.
 Repeated queries are preserved. Empty query lists and empty runs of queries are
 valid. Reach/impact still mean one or more edges, including the root only when
-a cycle reaches it.
+a cycle reaches it. A query line that is not JSON is reported at its byte in
+the file.
 
 The program that runs the batch owns matching, names and result assembly. It shares the graph once, so that every
 isolate reads it by pointer, and each runs the same BFS as the sequential path, with its own visited set and queue,

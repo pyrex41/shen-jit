@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 - `shen-jit.copy-bytes` of no bytes raises where its destination is not a byte buffer, or its source neither one nor a string, inside a loop that reads a buffer too, where it gave the destination back.
 - Typed code loaded sealed under `(optimise +)` no longer fails to load with "integer overflow" where a test or a step reaches the edge of the fixnums, as `(fx> I 2305843009213693951)` does, which 0.13 loaded.
 - A child process started in a group of its own, as `process.run` and pipelines start each child by default, no longer keeps running when its program is stopped by Ctrl-C, a hang-up or SIGTERM: on POSIX the library passes those signals on to each group it made, then they end the program as before. `make change-history`'s map, a process of its own with up to 15 minutes and a 4 GB heap, kept running after Ctrl-C stopped the server.
+- The `source-deps` example decodes each query of a batch where it lies in the file, rather than copying it into a string and back, so a query that is not JSON is reported at its byte in the file, where it was at its byte in a line it did not name.
 - The downloader, `tools/curl-fetch.shen`, writes into a temporary file that replaces its destination only once the whole transfer has succeeded, through `fs.with-replacement`, so a transfer cut short leaves the last download where it left part of a file. It needs the `fs` adapter too: `make curl fs`.
 
 ## [0.14] - 2026-12-03

@@ -62,7 +62,7 @@
           (if (or (>= Count 4096) (> (buffer.length View) 65536))
               (error "batch query limit exceeded")
               (query-lines Bytes (io.min End (+ LF 1)) End (+ Count 1)
-                [(query-record (json.parse (buffer.string View) [])) | Reversed])))))
+                [(query-record (json.decode View [])) | Reversed])))))
 
 (define source-deps.read-queries
   Input ->
