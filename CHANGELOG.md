@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - A definition calling `shen-jit.copy-bytes` a dozen times or more no longer crashes the JIT as it compiles it.
+- `shen-jit.copy-bytes` of no bytes raises where its destination is not a byte buffer, or its source neither one nor a string, inside a loop that reads a buffer too, where it gave the destination back.
 
 ## [0.14] - 2026-12-03
 

@@ -819,6 +819,12 @@ has them."
 (error "shen-jit.copy-bytes: " (shen-jit.copy-bytes (shen-jit.bytes 2) 0 (shen-jit.bytes 2) 0 -1))
 (error "bytes: " (shen-jit.copy-bytes "ab" 0 (shen-jit.bytes 2) 0 1))
 (value "b" (shen-jit.bytes->string (shen-jit.copy-bytes (shen-jit.bytes 1) 0 "ab" 1 1) 0 1))
+(value t.cb-w (defun t.cb-w (M S N) (if (= N 0) (shen-jit.copy-bytes M 0 S 0 0) (do (shen-jit.u8 M 0) (t.cb-w M S (- N 1))))))
+(value t.cb-r (defun t.cb-r (D M N) (if (= N 0) (shen-jit.copy-bytes D 0 M 0 0) (do (shen-jit.u8 M 0) (t.cb-r D M (- N 1))))))
+(error "bytes: " (t.cb-w 42 (shen-jit.bytes 4) 0))
+(error "bytes: " (t.cb-w "abc" (shen-jit.bytes 4) 0))
+(error "bytes: " (t.cb-r (shen-jit.bytes 4) 42 0))
+(value 4 (shen-jit.bytes-length (t.cb-w (shen-jit.bytes 4) "abcd" 0)))
 (value t.copies (defun t.copies (B S) (do (shen-jit.copy-bytes B 0 S 0 1) (do (shen-jit.copy-bytes B 1 S 1 1) (do (shen-jit.copy-bytes B 2 S 2 1) (do (shen-jit.copy-bytes B 3 S 3 1) (do (shen-jit.copy-bytes B 4 S 4 1) (do (shen-jit.copy-bytes B 5 S 5 1) (do (shen-jit.copy-bytes B 6 S 6 1) (do (shen-jit.copy-bytes B 7 S 7 1) (do (shen-jit.copy-bytes B 8 S 8 1) (do (shen-jit.copy-bytes B 9 S 9 1) (do (shen-jit.copy-bytes B 10 S 10 1) (do (shen-jit.copy-bytes B 11 S 11 1) B))))))))))))))
 (value "abcdefghijkl" (shen-jit.bytes->string (t.copies (shen-jit.bytes 12) "abcdefghijkl") 0 12))
 "= compares contents, as for strings, and hash agrees."

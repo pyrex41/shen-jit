@@ -526,6 +526,14 @@ Lowering rules, the collector and the kernel port have their own sections.
   3.3 million `buffer.u32-be` reads, 25.4 against 18.4 ms; the TCP lossy run 187.0–187.7 against 172.6–173.2 ms,
   its UDP echo 24.8 against 23.0. `make bench` and `make bench-independent` were not run, as nothing they time
   uses these primitives. `popcount` stays in C, as SLJIT has no instruction for it.
+- **`copy-bytes` finds both bases itself** (2026-12-04, Apple M3 Max at load 7, against the commit before). From an
+  outside agent's review. A loop that reads a buffer keeps its base and lengths in registers, the lengths 0 for
+  anything but bytes, which sends every index to the slow path, as none is below 0. `copy-bytes` took that base too,
+  but its test is that the start and the count reach no further than the length, which a count of 0 at 0 passes, so
+  a copy of nothing into 42 or a string gave the destination back where C raises "bytes: 42 is not a byte buffer".
+  A kept length may also be cut to the loop's widest access, which only sent more to C. It now finds each base as
+  outside such a loop. JSON's 6,000 objects, five rounds alternated: encoding level, 4.24 to 4.41 ms against 4.26 to
+  4.38.
 
 ### Not tried yet
 

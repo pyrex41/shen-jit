@@ -3383,8 +3383,10 @@ static void emit_prim(Emit *e, const uint32_t *p)
         /* Memory to write and memory to read, at fixnum starts with room for a fixnum count:
            memmove moves the bytes as a leaf, without the dispatcher. Anything else takes the
            slow path, which raises. The base of the memory read clobbers R0, R2 and R3 alone, so
-           the count stays in R4 and the address written to in R1. */
-        slow = emit_memory_base(e, arg[0], SLOW_PRIM, true, true);
+           the count stays in R4 and the address written to in R1. Neither base is the one kept in
+           registers: a count of 0 at 0 fits the length 0 kept for anything but bytes, which C
+           refuses, and a kept length may be cut to the accesses of the loop. */
+        slow = emit_memory_base(e, arg[0], SLOW_PRIM, true, false);
         sljit_emit_op1(c, SLJIT_MOV, R1, OPND(e, arg[1]));
         sljit_emit_op1(c, SLJIT_MOV, R4, OPND(e, arg[4]));
         sljit_emit_op2(c, SLJIT_OR, R3, R1, R4);
@@ -3395,7 +3397,7 @@ static void emit_prim(Emit *e, const uint32_t *p)
         sljit_emit_op2(c, SLJIT_ADD, R3, R1, R4);
         slow->from[2] = sljit_emit_cmp(c, SLJIT_GREATER, R3, R2);
         sljit_emit_op2(c, SLJIT_ADD, R1, R0, R1);
-        Slow *read = emit_memory_base(e, arg[2], SLOW_PRIM, false, true);
+        Slow *read = emit_memory_base(e, arg[2], SLOW_PRIM, false, false);
         sljit_emit_op1(c, SLJIT_MOV, R3, OPND(e, arg[3]));
         sljit_emit_op2u(c, SLJIT_AND | SLJIT_SET_Z, R3, IMM(3));
         read->from[1] = sljit_emit_jump(c, SLJIT_NOT_ZERO);
