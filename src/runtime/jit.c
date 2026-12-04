@@ -588,6 +588,8 @@ typedef enum { SLOW_PRIM, SLOW_ALLOC, SLOW_BOOLEAN, SLOW_NOT_PROC, SLOW_GROW, SL
                SLOW_RETURN, SLOW_POINTER, SLOW_NOT_NUMBER, SLOW_NOT_INTEGER, SLOW_TOO_BIG, SLOW_MEMORY,
                SLOW_OVERFLOW, SLOW_FOREIGN, SLOW_DIVIDE, SLOW_FIT, SLOW_SHIFT, SLOW_PUSH_HANDLER } SlowKind;
 
+enum { SLOW_BLOCK = 64 };
+
 typedef struct Slow {
     SlowKind kind;
     struct sljit_jump *from[5];
@@ -634,8 +636,10 @@ typedef struct {
         uint32_t label;
     } *fixups;
     size_t nfixups;
-    Slow *slow;
-    size_t nslow;
+    /* Slow paths in blocks of SLOW_BLOCK, which never move, as slow paths point at each other:
+       slow path i is slow[i / SLOW_BLOCK][i % SLOW_BLOCK]. */
+    Slow **slow;
+    size_t nslow, slow_blocks;
     V code;                    /* the code object being compiled */
     struct sljit_label *body;  /* after the entry checks */
     struct {
@@ -653,7 +657,7 @@ typedef struct {
         struct sljit_label *ret;
         uint32_t chain;
     } *raises;
-    size_t nraises;
+    size_t nraises, raises_cap;
     /* The last result kept in a register: before an instruction, CACHE holds slot `cached`, which every
        operand read of that slot uses; an instruction sets `post` to the slot
        CACHE holds after it. Slots are still written, so a slow path can read
@@ -963,9 +967,23 @@ static uint32_t inline_chain(Emit *e)
     return e->chain;
 }
 
+static Slow *slow_at(Emit *e, size_t i)
+{
+    return &e->slow[i / SLOW_BLOCK][i % SLOW_BLOCK];
+}
+
+/* An instruction makes as many as it needs, copy-bytes four, so they are not counted ahead. */
 static Slow *slow_path(Emit *e, SlowKind kind, struct sljit_jump *from)
 {
-    Slow *s = &e->slow[e->nslow++];
+    if (e->nslow == e->slow_blocks * SLOW_BLOCK) {
+        Slow **blocks = realloc(e->slow, (e->slow_blocks + 1) * sizeof *blocks);
+        if (blocks)
+            e->slow = blocks;
+        if (!blocks || !(blocks[e->slow_blocks] = malloc(SLOW_BLOCK * sizeof **blocks)))
+            fatal("out of memory");
+        e->slow_blocks++;
+    }
+    Slow *s = slow_at(e, e->nslow++);
     *s = (Slow){kind, {from}, NULL, NULL, 0, UINT32_MAX, NONE, NONE, NULL, inline_chain(e), NULL, NULL, false, 0, 0, {NONE, NONE}};
     return s;
 }
@@ -1719,6 +1737,14 @@ static void call_c_raising(Emit *e, const Slow *s, sljit_s32 arg_types, void *fn
     if (site) {
         struct sljit_label *ret = sljit_emit_label(c);
         sljit_set_label(site, ret);
+        if (e->nraises == e->raises_cap) {
+            size_t cap = e->raises_cap ? 2 * e->raises_cap : 16;
+            void *raises = realloc(e->raises, cap * sizeof *e->raises);
+            if (!raises)
+                fatal("out of memory");
+            e->raises = raises;
+            e->raises_cap = cap;
+        }
         e->raises[e->nraises].ret = ret;
         e->raises[e->nraises++].chain = s->chain;
         sljit_emit_op1(c, SLJIT_MOV, VMF(site), IMM(0));
@@ -3932,7 +3958,7 @@ static void emit_slow_paths(Emit *e)
 {
     struct sljit_compiler *c = e->c;
     for (size_t i = 0; i < e->nslow; i++) {
-        Slow *s = &e->slow[i];
+        Slow *s = slow_at(e, i);
         struct sljit_label *here = s->start = sljit_emit_label(c);
         for (int j = 0; j < 5; j++)
             if (s->from[j])
@@ -4347,13 +4373,11 @@ static void *compile_code(VM *vm, V code)
     e.calls = calloc(ninsns + 1, sizeof *e.calls);
     e.selfs = calloc(ninsns + 1, sizeof *e.selfs);
     e.guards = calloc(ninsns + 1, sizeof *e.guards);
-    e.raises = calloc(2 * ninsns + 2, sizeof *e.raises);
-    e.slow = calloc(2 * ninsns + 2, sizeof *e.slow);
     e.at_label = calloc(nlabels + 1, sizeof *e.at_label);
     struct sljit_compiler *c = e.c;
     void *native = NULL, *generated = NULL;
-    if (!c || !e.labels || !e.fixups || !e.slow || !e.calls || !label_pos || !e.at_label || !e.handlers ||
-        !e.selfs || !e.guards || !e.raises)
+    if (!c || !e.labels || !e.fixups || !e.calls || !label_pos || !e.at_label || !e.handlers || !e.selfs ||
+        !e.guards)
         goto done;
     sljit_set_context(c, 0, ARG_TYPES, SCRATCHES, SAVEDS, LOCALS);
 
@@ -4688,7 +4712,7 @@ static void *compile_code(VM *vm, V code)
            state before it; going back after a slow path continues from the
            state after it. Other slow paths raise, or come before a call. */
         for (size_t k = first_slow; k < e.nslow; k++) {
-            Slow *s = &e.slow[k];
+            Slow *s = slow_at(&e, k);
             if (s->kind == SLOW_ALLOC) {
                 s->restore = pre;
                 s->kept[0] = kept_pre[0];
@@ -4754,6 +4778,8 @@ done:
     free(e.labels);
     free(e.fixups);
     free(e.calls);
+    for (size_t i = 0; i < e.slow_blocks; i++)
+        free(e.slow[i]);
     free(e.slow);
     free(e.at_label);
     free(e.handlers);

@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A definition calling `shen-jit.copy-bytes` a dozen times or more no longer crashes the JIT as it compiles it.
+
 ## [0.14] - 2026-12-03
 
 ### Added

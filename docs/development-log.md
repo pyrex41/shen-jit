@@ -497,6 +497,13 @@ Lowering rules, the collector and the kernel port have their own sections.
   load bound an earlier forward call to a definition that was then unsealed and replaced, as after a failed module
   load, where its first call would have found the new one. A slot still unbound when its load ends now stays that
   load's; `tests/cli.sh` has the case.
+- **Slow paths not counted ahead** (2026-12-04). From an outside agent's review. A compilation took room for two slow
+  paths an instruction, and `copy-bytes` makes four, one for each operand's type and one for each that may be a
+  pointer with a length, so a definition of a dozen copies wrote past the array: it aborted, or failed later with an
+  error that had nothing to do with it. Slow paths go in blocks of 64 now, which never move, as slow paths point at
+  each other, and an instruction makes as many as it needs; the return addresses of raises in inlined bodies, which
+  nothing points at, are an array that grows. `tests/kl/eval-cases.kl` defines one of twelve copies. The jumps to
+  labels, 6 an instruction, still fit: a string equality branch makes the most, 6.
 
 ### Prolog and byte-buffer primitives
 
