@@ -37,6 +37,17 @@ def run(args, **kwargs):
     return result
 
 
+def process_state(pid):
+    """PID's state, which starts with Z for a zombie, or '' where there is none: read from /proc on Linux,
+    where a container may have no ps, and from ps elsewhere."""
+    if sys.platform.startswith('linux'):
+        try:
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1][0]
+        except FileNotFoundError:
+            return ''
+    return subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+
+
 def checks(result):
     lines = re.findall(r'^\d+ passed, 0 failed$', result.stdout, re.M)
     assert lines and 'FAIL ' not in result.stdout, result.stdout[-7000:]
@@ -65,13 +76,7 @@ def oracle(root, data):
     if os.name != 'nt':
         assert (root / 'raw-argument.bin').read_bytes() == struct.pack('<II', 1, 1) + b'\xff'
         pid = struct.unpack('<I', (root / 'descendant.pid').read_bytes())[0]
-        if sys.platform.startswith('linux'):
-            try:
-                state = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1][0]
-            except FileNotFoundError:
-                state = ''
-        else:
-            state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+        state = process_state(pid)
         assert not state or state.startswith('Z'), f'descendant still running: {pid} {state}'
     else:
         import ctypes
@@ -153,11 +158,7 @@ def saved_image(executable, args, root):
 
 def alive(pid):
     """Whether PID runs: an orphan's zombie counts as ended, as a container's first process may not reap it."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    state = process_state(pid)
     return bool(state) and not state.startswith('Z')
 
 
