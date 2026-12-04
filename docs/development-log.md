@@ -815,6 +815,11 @@ So that isolates can call them, the two kinds of definition that stayed in the h
   runtime takes are safe: `save-executable` sets each before anything can collect, and `*hush*` and `*argv*` have
   values in every image, as a closed build keeps them. `check-roots` cannot see this kind: the slot is in the VM, not
   the heap, and the symbol is what goes, as under "Rejected: symbols as values that cannot go" above.
+- **And `*argv*`'s** (2026-12-04). From an outside agent's review. The entry above was wrong about `*argv*`: no image
+  gives it a value before a script runs, so a closed program that never reads it keeps the symbol without one, and a
+  collection while `run` makes the list of arguments could drop it with its number, the list then written into a
+  free slot. Nothing showed it, as a closed build numbers every global its program reads or sets, so none takes a
+  number at run time; still, `run` now gives a program's `*argv*` `[]` first, which the list replaces.
 - **Two crashes in the table's growth,** found by reading the collector (2026-11-10). `table_grow` read the table's size,
   allocated the new one, and copied that many slots. A collection in the allocation shrinks the table when fewer than a
   quarter of its slots hold live symbols, so after most of its symbols died the copy read past it. Stress hid this: when every

@@ -415,7 +415,9 @@ static int run(int argc, char **argv)
        Below them on the stack, where they stay rooted, are *hush* and *argv*
        as the image had them: -q and script set them for this run only, so a
        saved image gets them back. */
-    /* Symbols never move, and these have values, so nothing drops them or their slots. */
+    /* Symbols never move, and these have values, so nothing drops them or their slots. *argv* has
+       none in a closed program that does not read it, so a program's gets one before the strings
+       below allocate, which may collect; the list of them replaces it. */
     V *hush = global_slot_new(vm, intern_cstr(vm, "*hush*"));
     V *argv_slot = global_slot_new(vm, intern_cstr(vm, "*argv*"));
     if (!hush || !argv_slot)
@@ -427,6 +429,8 @@ static int run(int argc, char **argv)
     args[0] = *hush;
     args[1] = *argv_slot;
     args[2] = V_NIL;
+    if (program)
+        *argv_slot = V_NIL;
     vm->top = args + 3;
     for (int i = argc - 1; i >= 0; i--) {
         if (i > 0 && i < first)
