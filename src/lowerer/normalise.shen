@@ -534,10 +534,8 @@
 \\ Integers whose sum, difference or product is an integer in every implementation.
 (define small-integers?
   A B -> (and (integer? A) (integer? B)
-              (< (shen-jit.lower.abs A) 1000000000) (< (shen-jit.lower.abs B) 1000000000)))
-
-(define shen-jit.lower.abs
-  X -> (if (< X 0) (- 0 X) X))
+              (> A -1000000000) (< A 1000000000)
+              (> B -1000000000) (< B 1000000000)))
 
 (define proper?
   [] -> true
