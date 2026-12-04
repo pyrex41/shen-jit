@@ -95,7 +95,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | `lib/egraph.shen`, `lib/egraph/smt.shen` | `make test-egraph` |
 | `lib/ffi.shen` | `make test-ffi test-libs` |
 | A library others load: `buffer`, `bytes`, `result`, `io`, `io/file`, `grammar`, `json`, `memory`, `socket`, `deadline`, `clock` or `fs` | `make test-libs` (about 80 s) |
-| `datalog`, `http`, `http/*`, `process`, `process/io`, `tree-sitter`, `curl`, `parallel`, `hyperloglog` | `make test-datalog`, `test-http`, `test-process`, `test-tree-sitter`, `test-curl`, `test-parallel`, `test-hyperloglog` |
+| `datalog`, `http`, `http/*`, `process`, `process/io`, `tree-sitter`, `curl`, `parallel`, `hyperloglog` | `make test-datalog`, `test-http`, `test-process`, `test-tree-sitter`, `test-curl`, `test-parallel`, `test-hyperloglog` (and `test-prop` for `hyperloglog`) |
 | `frame`; `cursor`; `layout`; `mmap`, `handle`, `sqlite` | `make test-io`; `test-buffer`; `test-layout test-io`; `test-ffi`, and `test-http` for `sqlite` |
 | `net/udp`, `net/tcp`, and their shared link or IPv4 code | `make test-net-udp test-net-tcp` |
 | `net/interface` | `make test-net-interface` for shared ingress, UDP queue overflow and ICMP echo fixtures |

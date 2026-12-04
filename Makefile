@@ -143,7 +143,7 @@ test-prop: $(BUILD)/shen-jit
 	  -e '(load "tests/prop_typed.shen")' \
 	  -e '(if (prop-typed.all) (output "prop typed ok~%") (error "prop typed failed"))' < /dev/null | \
 	  grep -qx 'prop typed ok'
-	$(BUILD)/shen-jit eval -m prop -m prop/smt -m json -m buffer -m option -m word \
+	$(BUILD)/shen-jit eval -m prop -m prop/smt -m json -m buffer -m option -m word -m bytes -m hyperloglog \
 	  -l lib/git/diff.shen -l tests/lib_prop.shen < /dev/null | \
 	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 
@@ -496,7 +496,7 @@ test-closed: $(BUILD)/shen-jit $(FFI_TEST_LIB)
 test-typed: $(BUILD)/shen-jit
 	sh tests/declarations.sh $(SHEN_JIT)
 	$(BUILD)/shen-jit eval -l tests/typed.shen | $(FFI_RESULT)
-	$(BUILD)/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen < /dev/null | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m prop -m numbers -m buffer -m word -m floats -m words -l tests/lower_prop.shen < /dev/null | $(FFI_RESULT)
 
 .PHONY: test-typed
 

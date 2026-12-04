@@ -1328,7 +1328,7 @@ Run `make deps-tree-sitter` once for the optional binding's pinned native test d
 | `make test-typed` | Typed programs: `numbers`, `floats`, `word` and `words`, and typed definitions compiled with their types, values in registers among them, generated ones compared with their untyped compilation |
 | `make test-bignum` | Bignums, also against Python's where there is Python 3, with typing, an image, isolates and a closed program; needs GMP's library, and skips what does without it |
 | `make test-smt` | `smt` and `refine`: formulas against every value of a box, proofs tried where they do not hold, generated functions whose conditions are tested as they run, refused programs, and typed and closed programs; `make test-smt-z3` compares formulas with Z3, if it is there |
-| `make test-prop` | `prop` and `prop/smt`: generators, edge-value biasing, choice-stream shrinking, SMT seeding, typed clients and library oracles (`json`, `buffer`, `word`, `git/diff`) |
+| `make test-prop` | `prop` and `prop/smt`: generators, edge-value biasing, choice-stream shrinking, SMT seeding, typed clients and library oracles (`json`, `buffer`, `word`, `bytes`, `hyperloglog`, `git/diff`) |
 | `make test-egraph` | `egraph` and `egraph/smt`: congruence closure, saturation, analyses, extraction, SMT rule verification, typed clients and property cross-tests |
 | `make test-parallel` | `parallel.map` over isolates: order, balance, errors, what crosses and shared arguments |
 | `make test-kernel` | The kernel's test suite, the extension tests, the contract examples and `tests/cli.sh` |

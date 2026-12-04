@@ -1,8 +1,9 @@
 \\ Compiler-equivalence property tests over lib/prop.shen.
-\\ Generates small typed functions (expressions, float registers, counting loops, narrowed view loops,
-\\ and cached-memory copy-bytes loops), compiles each both sealed + annotated under (tc +) + (optimise +)
-\\ and unoptimized/boxed, and asserts the same value or the same error on edge-biased inputs.
-\\   build/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen
+\\ Generates small typed functions (expressions, div/shift/bit ops, float registers, word registers,
+\\ counting loops, narrowed view loops, floats/words array loops, and cached-memory copy-bytes loops),
+\\ compiles each both sealed + annotated under (tc +) + (optimise +) and unoptimized/boxed, and
+\\ asserts the same value or the same error on edge-biased inputs.
+\\   build/shen-jit eval -m prop -m numbers -m buffer -m word -m floats -m words -l tests/lower_prop.shen
 
 (set lp.*passed* 0)
 (set lp.*failed* 0)
@@ -23,6 +24,9 @@
 (set lp.*vend* (intern "End"))
 (set lp.*vdst* (intern "Dst"))
 (set lp.*vs* (intern "S"))
+(set lp.*vk* (intern "K"))
+(set lp.*vw* (intern "W"))
+(set lp.*vf* (intern "F"))
 
 (define lp.next-id
   -> (let N (+ 1 (value lp.*seq*))
@@ -482,6 +486,235 @@
         (and (lp.same-outcome? R1 R2)
              (= (lp.bytes-to-list Dst1 0 (shen-jit.bytes-length Dst1))
                 (lp.bytes-to-list Dst2 0 (shen-jit.bytes-length Dst2))))))))
+
+(define lp.same-list?
+  [] [] -> true
+  [A | As] [B | Bs] -> (and (lp.same-val? A B) (lp.same-list? As Bs))
+  _ _ -> false)
+
+\\ ---------------------------------------------------------------------------
+\\ 5b. Fixnum division, remainder, bit-or, bit-not, shift-left, and shift-right.
+
+(define lp.fx-div-expr-gen
+  0 -> (prop.frequency [(@p 3 (prop.constant (value lp.*vx*)))
+                        (@p 3 (prop.constant (value lp.*vy*)))
+                        (@p 2 (lp.elements [0 1 -1 2 3 7 63 (value lp.*min-fixnum*) (value lp.*max-fixnum*)]))])
+  D -> (let Sub (lp.fx-div-expr-gen (- D 1))
+         (prop.bind (prop.fixnum-range 0 8) (/. Tag (lp.fx-div-expr-by-tag Tag Sub)))))
+
+(define lp.fx-div-expr-by-tag
+  0 _   -> (prop.constant (value lp.*vx*))
+  1 _   -> (prop.constant (value lp.*vy*))
+  2 _   -> (lp.elements [0 1 -1 2 7 63 (value lp.*min-fixnum*) (value lp.*max-fixnum*)])
+  3 Sub -> (lp.bin fxquotient Sub (lp.elements [1 -1 2 -2 7 0]))
+  4 Sub -> (lp.bin fxremainder Sub (lp.elements [1 -1 2 -2 7 0]))
+  5 Sub -> (lp.bin shen-jit.bit-or Sub Sub)
+  6 Sub -> (prop.map (/. E [shen-jit.bit-not E]) Sub)
+  7 Sub -> (lp.bin shen-jit.shift-left Sub (lp.elements [0 1 2 7 61 62]))
+  _ Sub -> (lp.bin shen-jit.shift-right Sub (lp.elements [0 1 2 7 61 62])))
+
+(lp.check-prop "typed fixnum div/rem/bit/shift expressions match boxed reference"
+  (prop.check-seed "typed fixnum div/shift" 607 50
+    (prop.tuple [(lp.fx-div-expr-gen 2) (lp.fx-inputs-gen)])
+    (/. Case
+      (let Body (hd Case)
+           Inputs (append [[0 1] [7 -2] [-7 3]
+                           [(value lp.*min-fixnum*) -1]
+                           [(value lp.*min-fixnum*) 2]
+                           [(value lp.*max-fixnum*) 1]]
+                          (hd (tl Case)))
+           Pair (lp.compile-typed-pair [fixnum --> fixnum --> fixnum]
+                  (/. Name [(value lp.*vx*) (value lp.*vy*) -> Body]))
+           Opt (fst Pair)
+           Ref (snd Pair)
+        (lp.all-pairs?
+          (/. XY (lp.same-outcome? (lp.run2 Opt (hd XY) (hd (tl XY)))
+                                   (lp.run2 Ref (hd XY) (hd (tl XY)))))
+          Inputs)))))
+
+\\ ---------------------------------------------------------------------------
+\\ 5c. 64-bit word register arithmetic, shifts, rotations, and signed/unsigned comparisons.
+
+(define lp.word-const-gen
+  -> (lp.elements [[word.of 0] [word.of 1] [word.of -1] [word.of 7]
+                   [word.shl [word.of 1] 63]
+                   [word.of (value lp.*max-fixnum*)]
+                   [word.of (value lp.*min-fixnum*)]]))
+
+(define lp.word-cmp-gen
+  D -> (let Sub (lp.word-expr-gen D)
+         (prop.bind (prop.fixnum-range 0 5) (/. Tag (lp.word-cmp-by-tag Tag Sub)))))
+
+(define lp.word-cmp-by-tag
+  0 Sub -> (lp.bin word.<   Sub Sub)
+  1 Sub -> (lp.bin word.<=  Sub Sub)
+  2 Sub -> (lp.bin word.u<  Sub Sub)
+  3 Sub -> (lp.bin word.u<= Sub Sub)
+  4 Sub -> (lp.bin =        Sub Sub)
+  _ _   -> (prop.map (/. C [not C]) (lp.word-cmp-gen 0)))
+
+(define lp.word-expr-gen
+  0 -> (prop.frequency [(@p 3 (prop.constant (value lp.*va*)))
+                        (@p 3 (prop.constant (value lp.*vb*)))
+                        (@p 2 (lp.word-const-gen))])
+  D -> (let Sub (lp.word-expr-gen (- D 1))
+         (prop.bind (prop.fixnum-range 0 13) (/. Tag (lp.word-expr-by-tag Tag (- D 1) Sub)))))
+
+(define lp.word-expr-by-tag
+  0  _ _   -> (prop.constant (value lp.*va*))
+  1  _ _   -> (prop.constant (value lp.*vb*))
+  2  _ _   -> (lp.word-const-gen)
+  3  _ Sub -> (lp.bin word.+ Sub Sub)
+  4  _ Sub -> (lp.bin word.- Sub Sub)
+  5  _ Sub -> (lp.bin word.* Sub Sub)
+  6  _ Sub -> (lp.bin word.bit-and Sub Sub)
+  7  _ Sub -> (lp.bin word.bit-or Sub Sub)
+  8  _ Sub -> (lp.bin word.bit-xor Sub Sub)
+  9  _ Sub -> (prop.map (/. E [word.bit-not E]) Sub)
+  10 _ Sub -> (lp.bin word.shl Sub (prop.constant (value lp.*vk*)))
+  11 _ Sub -> (lp.bin word.shr Sub (prop.constant (value lp.*vk*)))
+  12 _ Sub -> (lp.bin word.sar Sub (prop.constant (value lp.*vk*)))
+  _  D Sub -> (prop.bind (prop.fixnum-range 0 2) (/. K (lp.word-extra-by-tag K D Sub))))
+
+(define lp.word-extra-by-tag
+  0 _ Sub -> (lp.bin word.rotl Sub (prop.constant (value lp.*vk*)))
+  1 _ Sub -> (lp.bin word.rotr Sub (prop.constant (value lp.*vk*)))
+  _ D Sub -> (prop.map (/. T [if (hd T) (nth 2 T) (nth 3 T)])
+               (prop.tuple [(lp.word-cmp-gen D) Sub Sub])))
+
+(define lp.word-val-gen
+  -> (prop.frequency
+       [(@p 1 (lp.elements [(word.of 0) (word.of 1) (word.of -1)
+                            (word.shl (word.of 1) 63)
+                            (word.of (value lp.*max-fixnum*))
+                            (word.of (value lp.*min-fixnum*))]))
+        (@p 3 (prop.map (fn word.of) (prop.fixnum)))]))
+
+(lp.check-prop "typed 64-bit word register expressions match boxed reference"
+  (prop.check-seed "typed word expressions" 608 40
+    (prop.tuple [(lp.word-expr-gen 2)
+                 (prop.list-of-length 5
+                   (prop.tuple [(lp.word-val-gen) (lp.word-val-gen) (lp.elements [0 1 7 63 64 -1])]))])
+    (/. Case
+      (let Body (hd Case)
+           Inputs (append [[(word.of 0) (word.of -1) 1]
+                           [(word.shl (word.of 1) 63) (word.of 1) 63]
+                           [(word.of (value lp.*max-fixnum*)) (word.of (value lp.*min-fixnum*)) 0]]
+                          (hd (tl Case)))
+           Pair (lp.compile-typed-pair [word.t --> word.t --> fixnum --> word.t]
+                  (/. Name [(value lp.*va*) (value lp.*vb*) (value lp.*vk*) -> Body]))
+           Opt (fst Pair)
+           Ref (snd Pair)
+        (lp.all-pairs?
+          (/. T (lp.same-outcome? (lp.run3 Opt (nth 1 T) (nth 2 T) (nth 3 T))
+                                  (lp.run3 Ref (nth 1 T) (nth 2 T) (nth 3 T))))
+          Inputs)))))
+
+\\ ---------------------------------------------------------------------------
+\\ 5d. Typed floats.t array read and write loops.
+
+(define lp.floats-gen
+  -> (prop.map (fn floats.of-list) (prop.list 16 (prop.float))))
+
+(define lp.clone-floats
+  F -> (floats.of-list (floats.to-list F)))
+
+(lp.check-prop "typed floats.t read/write loops match boxed reference"
+  (prop.check-seed "typed floats array loops" 609 40
+    (prop.tuple [(lp.floats-gen)
+                 (prop.fixnum-range 1 3)
+                 (prop.fixnum-range -1 3)
+                 (prop.fixnum-range -1 2)
+                 (prop.float)])
+    (/. Case
+      (let Src (nth 1 Case)
+           Step (nth 2 Case)
+           EndBias (nth 3 Case)
+           StartOff (nth 4 Case)
+           Scale (nth 5 Case)
+           N (floats.length Src)
+           Lim (lp.max0 (+ N EndBias))
+           F1 (lp.clone-floats Src)
+           F2 (lp.clone-floats Src)
+           VF (value lp.*vf*)
+           VI (value lp.*vi*)
+           VEnd (value lp.*vend*)
+           VAcc (value lp.*vacc*)
+           ReadPair (lp.compile-typed-pair [floats.t --> fixnum --> fixnum --> float --> float]
+                      (/. Name [VF VI VEnd VAcc ->
+                                 [if [fx>= VI VEnd]
+                                     VAcc
+                                     [Name VF [fx+ VI Step] VEnd [fl+ VAcc [floats.get VF VI]]]]]))
+           WritePair (lp.compile-typed-pair [floats.t --> fixnum --> fixnum --> float --> float]
+                       (/. Name [VF VI VEnd VAcc ->
+                                  [if [fx>= VI VEnd]
+                                      VAcc
+                                      [let X [fl+ [floats.get VF VI] VAcc]
+                                        [do [floats.set VF VI X]
+                                            [Name VF [fx+ VI Step] VEnd X]]]]]))
+           R1 (lp.run4 (fst ReadPair) Src 0 N (shen-jit.float 0))
+           R2 (lp.run4 (snd ReadPair) Src 0 N (shen-jit.float 0))
+           R3 (lp.run4 (fst ReadPair) Src StartOff Lim (shen-jit.float 0))
+           R4 (lp.run4 (snd ReadPair) Src StartOff Lim (shen-jit.float 0))
+           W1 (lp.run4 (fst WritePair) F1 0 Lim Scale)
+           W2 (lp.run4 (snd WritePair) F2 0 Lim Scale)
+        (and (lp.same-outcome? R1 R2)
+             (lp.same-outcome? R3 R4)
+             (lp.same-outcome? W1 W2)
+             (lp.same-list? (floats.to-list F1) (floats.to-list F2)))))))
+
+\\ ---------------------------------------------------------------------------
+\\ 5e. Typed words.t array read and write loops.
+
+(define lp.words-gen
+  -> (prop.map (fn words.of-list) (prop.list 16 (lp.word-val-gen))))
+
+(define lp.clone-words
+  W -> (words.of-list (words.to-list W)))
+
+(lp.check-prop "typed words.t read/write loops match boxed reference"
+  (prop.check-seed "typed words array loops" 610 40
+    (prop.tuple [(lp.words-gen)
+                 (prop.fixnum-range 1 3)
+                 (prop.fixnum-range -1 3)
+                 (prop.fixnum-range -1 2)
+                 (lp.word-val-gen)])
+    (/. Case
+      (let Src (nth 1 Case)
+           Step (nth 2 Case)
+           EndBias (nth 3 Case)
+           StartOff (nth 4 Case)
+           Init (nth 5 Case)
+           N (words.length Src)
+           Lim (lp.max0 (+ N EndBias))
+           W1 (lp.clone-words Src)
+           W2 (lp.clone-words Src)
+           VW (value lp.*vw*)
+           VI (value lp.*vi*)
+           VEnd (value lp.*vend*)
+           VAcc (value lp.*vacc*)
+           ReadPair (lp.compile-typed-pair [words.t --> fixnum --> fixnum --> word.t --> word.t]
+                      (/. Name [VW VI VEnd VAcc ->
+                                 [if [fx>= VI VEnd]
+                                     VAcc
+                                     [Name VW [fx+ VI Step] VEnd [word.bit-xor VAcc [words.get VW VI]]]]]))
+           WritePair (lp.compile-typed-pair [words.t --> fixnum --> fixnum --> word.t --> word.t]
+                       (/. Name [VW VI VEnd VAcc ->
+                                  [if [fx>= VI VEnd]
+                                      VAcc
+                                      [let X [word.+ [words.get VW VI] VAcc]
+                                        [do [words.set VW VI [word.rotl X 5]]
+                                            [Name VW [fx+ VI Step] VEnd X]]]]]))
+           R1 (lp.run4 (fst ReadPair) Src 0 N Init)
+           R2 (lp.run4 (snd ReadPair) Src 0 N Init)
+           R3 (lp.run4 (fst ReadPair) Src StartOff Lim Init)
+           R4 (lp.run4 (snd ReadPair) Src StartOff Lim Init)
+           U1 (lp.run4 (fst WritePair) W1 0 Lim Init)
+           U2 (lp.run4 (snd WritePair) W2 0 Lim Init)
+        (and (lp.same-outcome? R1 R2)
+             (lp.same-outcome? R3 R4)
+             (lp.same-outcome? U1 U2)
+             (= (words.to-list W1) (words.to-list W2)))))))
 
 \\ ---------------------------------------------------------------------------
 \\ 6. Direct regression checks: MIN_FIXNUM constant folding in normalise.shen and
