@@ -8,6 +8,10 @@ exactly, so 8 and 8.0 differ here even though = treats them as equal."
 (error "division by zero" (/ 1 0))
 (error "integer overflow" (+ 2305843009213693951 1))
 (error "integer overflow" (* 2305843009213693951 2))
+"The lowerer folds sums, differences and products of constants within a billion of 0, a range it
+tests without negating a constant, as the smallest fixnum's negation overflows."
+(value -2305843009213693952 (+ -2305843009213693952 0))
+(value -2305843009213693952 (- -2305843009213693952 0))
 (value 2 (shen-jit.truncate 2.7))
 (value -2 (shen-jit.truncate -2.7))
 (value 7 (shen-jit.truncate 7))

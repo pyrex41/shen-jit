@@ -139,46 +139,4 @@
   (opt.rewrite-safe [[<= 0 "len"]] (opt.guards-ok (value opt-test.*sign-first*))
                     (opt.guards-ok (value opt-test.*end-first*)) [= "at" 0] [= "at" 0]))
 
-\\ 6. Verified e-graph exploration (opt.explore): proves every rule under Assumptions before saturating.
-(define opt-test.sum-costs
-  [] -> 0
-  [X | Xs] -> (+ X (opt-test.sum-costs Xs)))
-
-\\ Cost model: multiplication costs 5, addition/subtraction cost 2, leaves cost 1.
-(define opt-test.inst-cost
-  _ [] -> 1
-  Op ChildCosts -> (+ (if (= Op *) 5 2) (opt-test.sum-costs ChildCosts)))
-
-(let Assumps [[<= 0 "start"] [<= "start" "end"] [= "len" [- "end" "start"]]]
-     Rules [(egraph.rule "len-fold" [- "end" "start"] "len")
-            (egraph.rule "add-zero" [+ ?x 0] ?x)
-            (egraph.rule "mul-2-add" [* ?x 2] [+ ?x ?x])
-            (egraph.rule "sub-cancel" [- [+ ?x ?y] ?y] ?x)]
-     Res (opt.explore Assumps [+ [* [- [+ "end" 4] 4] 2] 0] Rules 10 500 (fn opt-test.inst-cost))
-     Res2 (opt.explore Assumps [+ [- "end" "start"] 0] Rules 10 500 (fn opt-test.inst-cost))
-  (do
-    (opt-test.check "explore succeeds on proved rules" ok (hd Res))
-    (opt-test.check "explore strength-reduces (* (- (+ end 4) 4) 2) + 0 to (+ end end)"
-      [+ "end" "end"] (nth 2 Res))
-    (opt-test.check "explore folds contextual (- end start) + 0 to len"
-      [ok "len"] [(hd Res2) (nth 2 Res2)])))
-
-(let Assumps [[<= 0 "x"]]
-     BadRules [(egraph.rule "add-zero" [+ ?x 0] ?x)
-               (egraph.rule "bogus-sub" [- ?x ?y] [- ?y ?x])]
-     Res (opt.explore Assumps [- "x" 1] BadRules 10 500 (fn egraph.ast-size))
-     Bad (nth 2 Res)
-     First (hd Bad)
-     Verdict (nth 2 First)
-  (do
-    (opt-test.check "explore rejects unproved rules" rejected (hd Res))
-    (opt-test.check "explore names only the unproved rule" "bogus-sub" (hd First))
-    (opt-test.check "explore returns counterexample verdict" counterexample (hd Verdict))
-    (opt-test.check "explore counterexample refutes bogus-sub" true
-      (smt.check-model (append Assumps [[not [= [- ?x ?y] [- ?y ?x]]]]) (nth 2 Verdict)))))
-
-(opt-test.check "explore detects vacuous assumptions" vacuous
-  (opt.explore [[<= "start" "end"] [< "end" "start"]] "start"
-               [(egraph.rule "id" ?x ?x)] 5 100 (fn egraph.ast-size)))
-
 (output "~A checks, ~A failed~%" (value opt-test.*passed*) (value opt-test.*failed*))

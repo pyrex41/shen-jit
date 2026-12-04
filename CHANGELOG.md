@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A sum or difference of constants where one is the smallest fixnum, which code built by a macro or for `eval` can hold, no longer fails to compile with "integer overflow".
 - A definition calling `shen-jit.copy-bytes` a dozen times or more no longer crashes the JIT as it compiles it.
 - `shen-jit.copy-bytes` of no bytes raises where its destination is not a byte buffer, or its source neither one nor a string, inside a loop that reads a buffer too, where it gave the destination back.
 - Typed code loaded sealed under `(optimise +)` no longer fails to load with "integer overflow" where a test or a step reaches the edge of the fixnums, as `(fx> I 2305843009213693951)` does, which 0.13 loaded.

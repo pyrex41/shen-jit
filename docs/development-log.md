@@ -7864,6 +7864,35 @@ The two facts that conditions on the network code lacked.
 - **Left as it is: the root of a union.** `union!` keeps the smaller id and puts the other class's nodes and parents
   in front, so merging a large class into a smaller id is quadratic: a chain of 8000 unions takes 0.051 s that way
   and 0.0016 s the other. Saturation mostly merges a new, small class into an old one, the cheap way.
+- **Used in the project's own tests.** `tests/lower_prop.shen` compiles generated typed functions (fixnum and float
+  expressions, counting loops, loops that read and write views, `shen-jit.copy-bytes` in sealed loops) and compares
+  each with its untyped compilation; `tests/lib_prop.shen` checks `json`, `buffer`, `word` and git's diff against
+  oracles; `tests/egraph_prop.shen` checks `simplify` and rule checking against an evaluator.
+  - It found that the lowerer's fold of constant sums, differences and products bounded them by an absolute value,
+    `(- 0 X)`, which overflows for the smallest fixnum: `(+ -2305843009213693952 0)` failed to compile with "integer
+    overflow". The range is now tested without negating; eval-kl cases hold it.
+  - Reviewed: `lower_prop` called each function by the symbol a variable held, which raised "not a function" on both
+    sides, and took any two errors to agree, so none of its 1,220 comparisons compared a value. It calls through
+    `function` now and compares the errors' text, a property fails where fewer than a quarter of its runs return a
+    value, and a planted difference, each expression against itself plus 1, must fail and shrink to a leaf. Its NaN
+    test, `(not (= X X))`, never held, as `=` is true for a NaN and itself: with real calls, `(fl+ A A)` failed on a
+    NaN that both sides returned. Fixed, the ten checks pass, and still do at twenty times the trials. It runs in
+    `test-typed`, which `test-core` holds, where the lowerer's changes are tested.
+- **Rejected: exploring rewrites with an e-graph in `tools/check-opt.shen`.** `opt.explore` proved each rule an
+  equality over unbounded integers, then saturated and extracted. A rewrite of the lowerer's must also raise where the
+  code it replaces raises: it accepted `(- (+ x 4) 4)` to `x`, which `opt.rewrite-safe` refutes with fixnums in
+  [-m, m-1], m = 1 and x = 0. Nothing called it, so it was removed.
+  - Made sound, it would keep little. Rules that raise in exactly the states the terms they replace raise in, agree
+    where both return and keep every variable keep each class's terms alike, so no analysis of classes is needed;
+    but what passes is commutativity, `x + 0` and `x * 2` to `x + x`, which a person sees at once. Associativity,
+    cancellation, `x * 0` to 0 and distribution, the rules that make saturation pay, all change where fixnum code
+    raises.
+  - What would make it useful: those rules guarded by a proof from `smt` that what they rewrite stays in range under
+    the program's invariants, such as `0 <= start <= end < m`, and a cost drawn from the code the JIT makes, not a
+    count of nodes. It would propose forms of typed loop arithmetic (offsets, `end - start`, an index times a width)
+    that hoist or drop a check, the one kind of question `check-opt` has had, each so far a single rewrite a person
+    found and `rewrite-safe` checked. Its cost is a query per match, which associativity and commutativity make by
+    the thousand. Worth building when the typed optimiser rewrites loop arithmetic under invariants.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

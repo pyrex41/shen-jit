@@ -3,9 +3,8 @@
 
 (shen.x.namespace opt
   (use smt)
-  (use egraph)
-  (externals [counterexample no-lost-raise no-new-raise none ok proved rejected same-when-ok unknown vacuous])
-  (export equiv explore fixnum-safe guards-ok implies implies-within in-range max-valid min-valid preserves
+  (externals [counterexample no-lost-raise no-new-raise none proved same-when-ok unknown vacuous])
+  (export equiv fixnum-safe guards-ok implies implies-within in-range max-valid min-valid preserves
     rewrite-safe same same-raise)
 
 (define verdict
@@ -180,31 +179,5 @@
        (cases (= Res proved) (if (= Mid Lo) Mid (min-valid-h Assumptions MakeGoal Lo (- Mid 1) Mid))
               (= (hd Res) unknown) Res
               true (if (= Mid Hi) Best (min-valid-h Assumptions MakeGoal (+ Mid 1) Hi Best)))))
-
-\\ Explore equivalent forms of Term under Assumptions using lib/egraph.shen.
-\\ Every rule in Rules (created with egraph.rule) is first proved equivalent under Assumptions
-\\ via smt before saturation: contradictory assumptions return vacuous, unresolved feasibility
-\\ returns [unknown Reason], and any unproved rule causes [rejected [[Name Verdict] ...]] with
-\\ no rewrite applied. When every rule is proved, saturates an e-graph and returns [ok Best Sat].
-(define explore
-  Assumptions Term Rules MaxIters MaxNodes CostFn
-  -> (let Feas (check-assumptions Assumptions)
-       (cases (= Feas vacuous) vacuous
-              (not (= Feas ok)) Feas
-              true (let Bad (check-rules Assumptions Rules)
-                     (if (cons? Bad)
-                         [rejected Bad]
-                         (let G (egraph.new)
-                              Root (egraph.add G Term)
-                              Sat (egraph.saturate! G Rules MaxIters MaxNodes)
-                              Best (egraph.extract G Root CostFn)
-                           [ok Best Sat]))))))
-
-(define check-rules
-  _ [] -> []
-  Assumptions [Rule | Rest]
-  -> (let V (implies-raw Assumptions [= (egraph.rule-lhs Rule) (egraph.rule-rhs Rule)])
-          Tail (check-rules Assumptions Rest)
-       (if (= V proved) Tail [[(egraph.rule-name Rule) V] | Tail])))
 
 )

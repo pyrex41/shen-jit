@@ -1,11 +1,13 @@
 \\ Compiler-equivalence property tests over lib/prop.shen.
 \\ Generates small typed functions (expressions, float registers, counting loops, narrowed view loops,
 \\ and cached-memory copy-bytes loops), compiles each both sealed + annotated under (tc +) + (optimise +)
-\\ and unoptimized/boxed, and asserts identical value-or-error on edge-biased inputs.
+\\ and unoptimized/boxed, and asserts the same value or the same error on edge-biased inputs.
 \\   build/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen
 
 (set lp.*passed* 0)
 (set lp.*failed* 0)
+(set lp.*compared* 0)
+(set lp.*returned* 0)
 (set lp.*seq* 0)
 
 (set lp.*max-fixnum* 2305843009213693951)
@@ -35,15 +37,26 @@
                            (do (output "FAIL ~A: expected ~S, got ~S~%" Name Expected Got)
                                (set lp.*failed* (+ 1 (value lp.*failed*))))))
 
+\\ A property passes only if at least a quarter of the runs it compared returned a value on both
+\\ sides, so that a harness whose every run raises, as a call that cannot reach the function does,
+\\ fails instead of comparing errors alone.
 (define lp.check-prop
-  Name Res -> (if (prop.passed? Res)
-                  (set lp.*passed* (+ 1 (value lp.*passed*)))
-                  (do (output "FAIL ~A~%~A~%" Name (prop.format Res))
-                      (set lp.*failed* (+ 1 (value lp.*failed*))))))
+  Name Res -> (let Compared (value lp.*compared*)
+                   Returned (value lp.*returned*)
+                   _ (set lp.*compared* 0)
+                   _ (set lp.*returned* 0)
+                (cases (not (prop.passed? Res))
+                         (do (output "FAIL ~A~%~A~%" Name (prop.format Res))
+                             (set lp.*failed* (+ 1 (value lp.*failed*))))
+                       (< (* 4 Returned) Compared)
+                         (do (output "FAIL ~A: only ~A of ~A runs returned a value~%" Name Returned Compared)
+                             (set lp.*failed* (+ 1 (value lp.*failed*))))
+                       true (set lp.*passed* (+ 1 (value lp.*passed*))))))
 
-\\ Exact value comparison: distinguishes fixnums from floats, handles NaN and -0.0.
+\\ Exact value comparison: distinguishes fixnums from floats, handles NaN and -0.0. A NaN is the
+\\ number neither below nor at or above 0: = cannot tell, as it is true for a NaN and itself.
 (define lp.nan?
-  X -> (and (number? X) (not (= X X))))
+  X -> (and (number? X) (not (or (< X 0) (>= X 0)))))
 
 (define lp.same-val?
   A B -> (cases (and (lp.nan? A) (lp.nan? B)) true
@@ -56,32 +69,40 @@
                            true))
                 true (= A B)))
 
+\\ Both sides run in the same runtime, so where both raise they raise the same error.
 (define lp.same-outcome?
-  [ok A] [ok B] -> (lp.same-val? A B)
-  [err _] [err _] -> true
+  [ok A] [ok B] -> (do (set lp.*compared* (+ 1 (value lp.*compared*)))
+                       (set lp.*returned* (+ 1 (value lp.*returned*)))
+                       (lp.same-val? A B))
+  [err E] [err E] -> (do (set lp.*compared* (+ 1 (value lp.*compared*))) true)
   _ _ -> false)
 
+\\ F is a function's name: a symbol is no function, so each call goes through function.
 (define lp.run1
-  F X -> (trap-error [ok (F X)] (/. E [err (error-to-string E)])))
+  F X -> (trap-error [ok ((function F) X)] (/. E [err (error-to-string E)])))
 
 (define lp.run2
-  F X Y -> (trap-error [ok (F X Y)] (/. E [err (error-to-string E)])))
+  F X Y -> (trap-error [ok ((function F) X Y)] (/. E [err (error-to-string E)])))
 
 (define lp.run3
-  F X Y Z -> (trap-error [ok (F X Y Z)] (/. E [err (error-to-string E)])))
+  F X Y Z -> (trap-error [ok ((function F) X Y Z)] (/. E [err (error-to-string E)])))
 
 (define lp.run4
-  F A B C D -> (trap-error [ok (F A B C D)] (/. E [err (error-to-string E)])))
+  F A B C D -> (trap-error [ok ((function F) A B C D)] (/. E [err (error-to-string E)])))
 
 \\ Compile a typed function (sealed + optimise + tc+) and an unannotated/unsealed reference.
 \\ TypeSig is the list inside { ... }, e.g. [fixnum --> fixnum --> fixnum].
 \\ MakeClauses takes the function name symbol and returns the clause list [P1 P2 -> Body ...].
 (define lp.compile-typed-pair
-  TypeSig MakeClauses
+  TypeSig MakeClauses -> (lp.compile-typed-pair-with TypeSig MakeClauses MakeClauses))
+
+\\ The same with the reference's clauses made apart, to plant a difference.
+(define lp.compile-typed-pair-with
+  TypeSig MakeOpt MakeRef
   -> (let Opt (lp.fresh-sym "lp.opt.")
           Ref (lp.fresh-sym "lp.ref.")
-          OptDef [define Opt | (append [{ | (append TypeSig [}])] (MakeClauses Opt))]
-          RefDef [define Ref | (MakeClauses Ref)]
+          OptDef [define Opt | (append [{ | (append TypeSig [}])] (MakeOpt Opt))]
+          RefDef [define Ref | (MakeRef Ref)]
           _ (shen-jit.finally
               (freeze (do (tc +)
                           (optimise +)
@@ -491,15 +512,21 @@
       (lp.has-op? fix+ Opt))))
 
 \\ ---------------------------------------------------------------------------
-\\ 7. Verify that a planted compiler mismatch shrinks cleanly to a small AST.
+\\ 7. A planted difference: each expression compiled typed against itself plus 1, compared as the
+\\    properties above compare, must fail, and shrink to a leaf, where the two first differ.
 
-(let R (prop.check-seed "planted mismatch shrinks" 707 60
+(let R (prop.check-seed "planted difference" 707 60
          (lp.fx-expr-gen 2)
-         (/. Expr (not (and (cons? Expr) (= (hd Expr) fx*)))))
+         (/. Body (let VX (value lp.*vx*)
+                       VY (value lp.*vy*)
+                       Pair (lp.compile-typed-pair-with [fixnum --> fixnum --> fixnum]
+                              (/. Name [VX VY -> Body])
+                              (/. Name [VX VY -> [fx+ Body 1]]))
+                    (lp.same-outcome? (lp.run2 (fst Pair) 1 2) (lp.run2 (snd Pair) 1 2)))))
+     _ (set lp.*compared* 0)
+     _ (set lp.*returned* 0)
   (do
-    (lp.check "planted mismatch fails" true (prop.failed? R))
-    (lp.check "shrunk mismatch is a minimal fx* expression" true
-      (let S (prop.shrunk R)
-        (and (cons? S) (= (hd S) fx*) (not (cons? (nth 2 S))) (not (cons? (nth 3 S))))))))
+    (lp.check "planted difference fails" true (prop.failed? R))
+    (lp.check "planted difference shrinks to a leaf" false (cons? (prop.shrunk R)))))
 
-(output "~A passed, ~A failed~%" (value lp.*passed*) (value lp.*failed*))
+(output "~A passed, ~A failed (typed against untyped)~%" (value lp.*passed*) (value lp.*failed*))

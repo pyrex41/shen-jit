@@ -143,8 +143,6 @@ test-prop: $(BUILD)/shen-jit
 	  -e '(load "tests/prop_typed.shen")' \
 	  -e '(if (prop-typed.all) (output "prop typed ok~%") (error "prop typed failed"))' < /dev/null | \
 	  grep -qx 'prop typed ok'
-	$(BUILD)/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen < /dev/null | \
-	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 	$(BUILD)/shen-jit eval -m prop -m prop/smt -m json -m buffer -m option -m word \
 	  -l lib/git/diff.shen -l tests/lib_prop.shen < /dev/null | \
 	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
@@ -493,10 +491,12 @@ test-closed: $(BUILD)/shen-jit $(FFI_TEST_LIB)
 .PHONY: test-modules test-closed
 
 # Numbers by kind (lib/numbers.shen), a datatype rule concluding a difference, and typed definitions
-# compiled with their types (docs/modules.md, Typed programs).
+# compiled with their types (docs/modules.md, Typed programs), also generated ones, which must agree
+# with their untyped compilation (tests/lower_prop.shen, over lib/prop.shen).
 test-typed: $(BUILD)/shen-jit
 	sh tests/declarations.sh $(SHEN_JIT)
 	$(BUILD)/shen-jit eval -l tests/typed.shen | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen < /dev/null | $(FFI_RESULT)
 
 .PHONY: test-typed
 
