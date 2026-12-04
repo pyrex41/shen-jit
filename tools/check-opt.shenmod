@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name check-opt)
-  (requires smt)
+  (requires smt egraph)
   (sources tc- "check-opt.shen"))

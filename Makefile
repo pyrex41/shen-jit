@@ -143,6 +143,11 @@ test-prop: $(BUILD)/shen-jit
 	  -e '(load "tests/prop_typed.shen")' \
 	  -e '(if (prop-typed.all) (output "prop typed ok~%") (error "prop typed failed"))' < /dev/null | \
 	  grep -qx 'prop typed ok'
+	$(BUILD)/shen-jit eval -m prop -m numbers -m buffer -l tests/lower_prop.shen < /dev/null | \
+	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
+	$(BUILD)/shen-jit eval -m prop -m prop/smt -m json -m buffer -m option -m word \
+	  -l lib/git/diff.shen -l tests/lib_prop.shen < /dev/null | \
+	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 
 # E-graphs and equality saturation with SMT rule verification (lib/egraph.shen, lib/egraph/smt.shen).
 .PHONY: test-egraph
@@ -153,6 +158,8 @@ test-egraph: $(BUILD)/shen-jit
 	  -e '(load "tests/egraph_typed.shen")' \
 	  -e '(if (egraph-typed.all) (output "egraph typed ok~%") (error "egraph typed failed"))' < /dev/null | \
 	  grep -qx 'egraph typed ok'
+	$(BUILD)/shen-jit eval -m egraph -m egraph/smt -m prop -l tests/egraph_prop.shen < /dev/null | \
+	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 
 .PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map change-history test-change-map
 tree-sitter: $(TREE_SITTER_ADAPTER)
