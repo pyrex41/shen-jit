@@ -1,7 +1,7 @@
 #!/bin/sh
 # Values held across a collection, checked over C syntax (tools/check-roots.shen).
-#   sh tools/check-roots.sh SHEN sources   src/runtime, include/shen.h and the C over it (each file that
-#       names shen_vm) against tools/check-roots-known.txt (make check-roots)
+#   sh tools/check-roots.sh SHEN sources [ADAPTER GRAMMAR]   src/runtime, include/shen.h and the C over it
+#       (each file that names shen_vm) against tools/check-roots-known.txt (make check-roots, test-tree-sitter)
 #   sh tools/check-roots.sh SHEN fixture [ADAPTER GRAMMAR]   tests/check_roots_fixture.c (test-tree-sitter)
 # It takes the Tree-sitter adapter and C grammar from tools/tree-sitter-c.sh, built once into
 # build/tree-sitter-c from make deps-tree-sitter's sources, unless given them.

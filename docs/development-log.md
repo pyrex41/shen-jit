@@ -791,6 +791,24 @@ So that isolates can call them, the two kinds of definition that stayed in the h
     and the call graph already knows which of those collect, so the list cannot drift from `ffi.c`.
   - **Rejected: a root of one element rooting a whole array.** It would remove `stream_event`'s flag, and hide an array
     rooted in part; one listed flag is cheaper.
+- **Labels, #if arms and calling conventions** (2026-12-04, Apple M3 Max). The check stopped a function's walk at its
+  first `return` or `goto`, so the 4 labels that follow a `return` (`image.c`'s and `isolate.c`'s `fail:`, `curl.c`'s
+  `failed:`, `process.c`'s `memory:`) were never read, and the others only from the statement before them. A label now
+  starts from that statement and from each `goto` to it, and the walk goes on past a `return` or `goto` to the next
+  label. A `goto` back, or one to a label the walk does not reach, skips its function, as no other pass follows it;
+  none does today. `WINAPI`, `CALLBACK` and the other calling conventions are read as spaces, as attribute macros
+  are. A function that still does not parse and holds a conditional is read once for each choice of its conditions,
+  true or false, with the directives and the arms not taken read as spaces: from its first line, or from the `#if`
+  whose arm it starts in, to the next line that starts with `}` with every conditional closed. Its functions there
+  are checked under each choice, at most six conditions, each set of lines once. Of the 13 skipped functions, 9 now
+  parse, among them `fs.c`'s `if`, which error recovery had made of `shen_fs_rename`'s arms; the other 4 stay listed,
+  read by hand. No new flag over the tree; 997 functions checked, each counted once. With a root taken out of `fs.c`'s
+  `reply` and of `process.c`'s `error_result`, and a collecting call put after `curl.c`'s `failed:`, it flags all
+  three, which the old check missed, and the old check fails the 6 new fixture cases. `test-tree-sitter` now runs the
+  check over the tree as well as its fixture, so a new flag fails CI. `make check-roots` takes 0.30 s, from 0.24 s:
+  the variants, 13 parses of copies of three files, take 0.04 s, and loading the larger module the rest.
+  - **Rejected: choosing a whole file's conditions at once.** It needs no lines for each function, but `fs.c` tests
+    four conditions, so up to 16 parses of it, each checking all its functions again, against 7 here.
 - **The adapter and grammar built once** (2026-12-01, Apple M3 Max). `tools/check-roots.sh` compiled the Tree-sitter
   adapter and the C grammar into a temporary directory on each run, which took most of its time. `tools/tree-sitter-c.sh`
   now builds them once into `build/tree-sitter-c`, and again only where the sources, the compiler or its flags change,

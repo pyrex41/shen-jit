@@ -1,4 +1,5 @@
-/* Cases for tools/check-roots.shen: it must flag exactly the functions named bad_*. Parsed, not compiled. */
+/* Cases for tools/check-roots.shen: it must flag exactly the functions named bad_*, and skip exactly those
+   named skip_*. Parsed, not compiled. */
 
 #define SPECIAL(n) ((V)(n))
 #define V_NIL SPECIAL(0)
@@ -50,6 +51,50 @@ V good_ifdef(VM *vm, V x)
 V good_loop_redefined(VM *vm) { for (int i = 0; i < n; i++) { V y = make_pair(vm, 1, 2); use(y); make_pair(vm, 1, 2); } return 0; }
 V good_break(VM *vm, V x) { for (;;) { use(x); make_pair(vm, 1, 2); break; } return 0; }
 V good_rooted_loop(VM *vm, V x) { vm_root(vm, &x); while (c) { use(x); make_pair(vm, 1, 2); } vm_unroot(vm, 1); return 0; }
+
+/* A label is reached from the statement before it and from each goto to it, past a return. */
+V bad_goto(VM *vm, V x) { if (c) { make_pair(vm, 1, 2); goto out; } use(x); return x; out: use(x); return 0; }
+V bad_goto_merge(VM *vm, V x) { if (c) { make_pair(vm, 1, 2); goto out; } use(x); out: use(x); return x; }
+V good_goto(VM *vm, V x) { if (c) goto out; make_pair(vm, 1, 2); return 0; out: use(x); return x; }
+V skip_goto_back(VM *vm, V x) { again: use(x); make_pair(vm, 1, 2); if (c) goto again; return 0; }
+V skip_goto_unreached(VM *vm, V x) { if (c) goto out; return x; { out: use(x); } return 0; }
+
+/* Windows' calling conventions are read as spaces; a function that parses only once its #if arms are
+   chosen is read under each choice of their conditions. */
+static V WINAPI bad_winapi(VM *vm, V x) { make_pair(vm, 1, 2); return x; }
+V bad_ifdef_chain(VM *vm, V x)
+{
+    if (a)
+        use(x);
+#ifdef W
+    else if (b)
+        make_pair(vm, 1, 2);
+#endif
+    else
+        x = 0;
+    return x;
+}
+V bad_ifdef_initializer(VM *vm, V x)
+{
+    struct pair p = {
+#ifdef W
+        1,
+#else
+        2,
+#endif
+        0};
+    make_pair(vm, 1, 2);
+    return x;
+}
+#ifdef W
+static V WINAPI bad_ifdef_header(LPVOID x)
+#else
+static V bad_ifdef_header(V x)
+#endif
+{
+    make_pair(0, 1, 2);
+    return x;
+}
 
 /* The C API: include/shen.h's functions call through the runtime's table. */
 #define SHEN_NIL ((shen_value)0x2)

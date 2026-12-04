@@ -83,7 +83,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | What changed | What to run |
 | --- | --- |
 | The runtime, the JIT, the lowerer, the port, `vendor/` or the generated files | `make test-core` (about 20 s) |
-| C in `src/runtime` that allocates, or holds a heap value or a new symbol across a call, or C over `include/shen.h` that holds a `shen_value` across one | Also `make check-roots` (seconds; needs `make deps-tree-sitter` once): a new flag is a value read after a call that may collect without a root; root it, or list it with its reason in `tools/check-roots-known.txt` |
+| C in `src/runtime` that allocates, or holds a heap value or a new symbol across a call, or C over `include/shen.h` that holds a `shen_value` across one | Also `make check-roots` (seconds; needs `make deps-tree-sitter` once; `test-tree-sitter` runs it too): a new flag is a value read after a call that may collect without a root; root it, or list it with its reason in `tools/check-roots-known.txt` |
 | `src/runtime/closed.c`, or what it reads: the instructions, or a primitive that takes a name | `make test-closed` |
 | The C API (`include/shen.h`, `src/runtime/ffi.c`), images or isolates, which libraries and their adapters use too | `make test-core test-libs` |
 | `lib/native.shen` | `make test-native test-datalog test-bytes test-hyperloglog` |
@@ -103,7 +103,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | `net/tun`, `net/ethernet` | `make test-net-tun test-net-tap` in an isolated Linux network namespace with `/dev/net/tun`, `iproute2`, `ping`, and Python 3 |
 | `git` (`lib/git/`) or `example-apps/shen-git` | `make test-shen-git`, and `make test-fs` when `lib/fs.*` changes |
 | An application in `example-apps/` | `test-http` for `sqlite-http`, `test-datalog` for `depends` and `source-deps`, `test-tree-sitter` for `source-facts` |
-| `tools/change-map*`, `tools/change-history.*`, `tools/check-roots.shen` | `make test-change-map` (about 6 s) |
+| `tools/change-map*`, `tools/change-history.*`, `tools/check-roots.shen` | `make test-change-map` (about 6 s), and `make check-roots` with `sh tools/check-roots.sh build/shen-jit fixture` for `check-roots` |
 | A test, `Makefile`, `tools/` or CI | What the edit touches |
 | Documentation only | `make check-docs`; `make guide` if a rendered page's layout changed, and the examples you changed |
 

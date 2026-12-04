@@ -51,3 +51,5 @@ if ! command -v "$python" > /dev/null; then python=python; fi
 "$python" tests/source_context.py "$SHEN" "$adapter" "$grammar" "$fs_adapter" "$process_adapter"
 "$python" tests/source_reference.py "$SHEN" "$adapter" "$grammar" "$fs_adapter" "$process_adapter"
 sh tools/check-roots.sh "$SHEN" fixture "$adapter" "$grammar"
+sh tools/check-roots.sh "$SHEN" sources "$adapter" "$grammar" > "$dir/roots.out" 2>&1
+grep -a '^-- ' "$dir/roots.out"

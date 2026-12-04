@@ -7,7 +7,7 @@
 \\ (check-roots.main Grammar Mode Paths Known) parses each C file in Paths with Tree-sitter and prints
 \\ every flag. Mode "sources" fails on a flag or a skipped function that the file Known does not list, or
 \\ on an entry of Known that no longer shows; mode "fixture" fails unless exactly the functions named
-\\ bad_* are flagged. It ends the process with status 0 or 1.
+\\ bad_* are flagged and exactly those named skip_* skipped. It ends the process with status 0 or 1.
 \\
 \\ The rules, over each function's syntax:
 \\ - Tracked: parameters and locals of type V or shen_value, and pointers given ptr(...), vm_alloc,
@@ -25,14 +25,19 @@
 \\ - Order: statements in sequence, a call after its arguments, an assignment's target after its right
 \\   side. Each arm of if, switch, ?: and #if/#ifdef/#else starts from the state before it; an arm that
 \\   returns, goes to, or calls fatal/abort/exit/longjmp ends there. A loop's body is taken twice, the
-\\   second time from where the first ends, for the edge back. A label is reached only from the statement
-\\   before it, not from a goto: what follows a label that a goto reaches is read by hand.
+\\   second time from where the first ends, for the edge back. A label starts from the statement before
+\\   it and from each goto to it, so the walk goes on past a return or goto to the next label. A goto
+\\   back, to a label before it, or to a label the walk does not reach skips its function.
 \\ - vm_root(vm, &x) and shen_root(vm, &x) root x until vm_unroot or shen_unroot pops it.
 \\ - A flag: the value given to x last, read after a call that may collect while x was not rooted; or
 \\   read in one operand of a call or of an assignment while another operand may collect, as C leaves
 \\   their order open.
-\\ A macro defined as an attribute alone, such as EXPORT, is read as spaces. A function whose syntax still
-\\ does not parse without the preprocessor is skipped and reported.
+\\ A macro defined as an attribute alone, such as EXPORT, and Windows' calling conventions, such as WINAPI,
+\\ are read as spaces. A function that still does not parse, as where an #ifdef arm splits an else-if
+\\ chain or an initializer, is read once for each choice of its #if, #ifdef and #elif conditions, true or
+\\ false, with the arms not taken and the directives read as spaces, so that lines keep their places.
+\\ Where one choice still does not parse, as where a macro makes the syntax, the function is skipped and
+\\ reported, with the reason.
 \\
 \\ A state is [Vars Roots]: Vars holds [Name Kind DefinedAt Pending], Pending [] or [Callee Line];
 \\ Roots is a stack of names. A statement gives [State Breaks], State none where control leaves.
@@ -584,11 +589,12 @@
 (define stmt
   St N -> (stmt-kind St N (node-kind N)))
 
+\\ Where control has left, a statement is not reached, unless it is a label, which a goto may reach.
 (define stmts
   St [] Breaks -> [St Breaks]
+  none [N | Ns] Breaks -> (stmts none Ns Breaks) where (not (= (node-kind N) "labeled_statement"))
   St [N | Ns] Breaks -> (let R (stmt St N)
-                          (if (= (hd R) none) [none (append Breaks (hd (tl R)))]
-                              (stmts (hd R) Ns (append Breaks (hd (tl R)))))))
+                          (stmts (hd R) Ns (append Breaks (hd (tl R))))))
 
 (define noreturn-call?
   N -> (and (= (node-kind N) "call_expression") (element? (callee N) ["fatal" "abort" "exit" "longjmp" "_exit"])))
@@ -597,7 +603,8 @@
   St N "compound_statement" -> (stmts St (named-children N) [])
   St N K -> (preproc St N K) where (element? K ["preproc_if" "preproc_ifdef" "preproc_elif" "preproc_else"])
   St N "declaration" -> [(declaration St N) []]
-  St N K -> (do (exprs St (named-children N)) [none []]) where (element? K ["return_statement" "goto_statement"])
+  St N "goto_statement" -> (do (goto-from St N) [none []])
+  St N "return_statement" -> (do (exprs St (named-children N)) [none []])
   St N "break_statement" -> [none [St]]
   St N "continue_statement" -> (do (if (cons? (value *continues*))
                                        (set *continues* [[St | (hd (value *continues*))] | (tl (value *continues*))])
@@ -616,9 +623,43 @@
                            [(merge-states [(hd A) (hd B)]) (append (hd (tl A)) (hd (tl B)))])
   St N K -> (loop-stmt St N K) where (element? K ["while_statement" "for_statement" "do_statement"])
   St N "switch_statement" -> (switch-stmt St N)
-  St N "labeled_statement" -> (let Inner (remove-kind "statement_identifier" (named-children N))
-                                (if (empty? Inner) [St []] (stmt St (last-of Inner))))
+  St N "labeled_statement" -> (let Label (node-text (node-field N "label"))
+                                    _ (set *labels-passed* [Label | (value *labels-passed*)])
+                                    In (merge-states [St | (gotos-to Label (value *gotos*))])
+                                    Inner (remove-kind "statement_identifier" (named-children N))
+                                (cases (= In none) [none []]
+                                       (empty? Inner) [In []]
+                                       true (stmt In (last-of Inner))))
   St N _ -> [(exprs St (named-children N)) []])
+
+\\ A goto keeps its state for its label, which the walk reaches later, as gotos here go forward. A goto
+\\ back would need another pass: it skips its function instead, to be read by hand.
+(define goto-from
+  St N -> (let Label (node-text (node-field N "label"))
+               At (assoc Label (label-starts (value *definition*)))
+            (do (if (or (empty? At) (< (hd (tl At)) (treesitter.start-byte (current-tree) N)))
+                    (set *goto-skip* "a goto back, which the check does not follow")
+                    true)
+                (set *gotos* [[Label St] | (value *gotos*)]))))
+
+\\ [Label Byte] for each label of a function, found only where it has a goto.
+(define label-starts
+  Definition -> (mapcan (/. D (if (= (node-kind D) "labeled_statement")
+                                  [[(node-text (node-field D "label")) (treesitter.start-byte (current-tree) D)]]
+                                  []))
+                        (descendants Definition)))
+
+(define gotos-to
+  _ [] -> []
+  Label [[Label St] | Gs] -> [St | (gotos-to Label Gs)]
+  Label [_ | Gs] -> (gotos-to Label Gs))
+
+\\ After the walk: a goto to a label it did not reach, as one in code after a return, skips its function.
+(define unreached-labels
+  [] -> true
+  [[Label _] | Gs] -> (do (set *goto-skip* "a goto to a label the check does not reach") (unreached-labels Gs))
+    where (not (element? Label (value *labels-passed*)))
+  [_ | Gs] -> (unreached-labels Gs))
 
 (define remove-kind
   _ [] -> []
@@ -692,8 +733,13 @@
     (do (set *types* [])
         (set *continues* [])
         (set *back-edge* 0)
+        (set *gotos* [])
+        (set *labels-passed* [])
+        (set *goto-skip* "")
+        (set *definition* Definition)
         (stmt [(parameters (named-children (node-field Declarator "parameters"))) []]
-              (node-field Definition "body"))))
+              (node-field Definition "body"))
+        (unreached-labels (value *gotos*))))
 
 (define parameters
   [] -> []
@@ -716,6 +762,16 @@
   Language Path (:ok Input) -> (parsed Path (without-attributes Language Path Input (tree-of Path (parse Language Input))))
   _ Path _ -> (error "check-roots: cannot read ~A" Path))
 
+\\ The file's tree, and one for each choice of the conditions of a function that does not parse.
+(define read-trees
+  Language Path -> (read-variants Language Path (io.read-file Path 16777216)))
+
+(define read-variants
+  Language Path (:ok Input) ->
+    (with-variants Language Input
+                   (parsed Path (without-attributes Language Path Input (tree-of Path (parse Language Input)))))
+  _ Path _ -> (error "check-roots: cannot read ~A" Path))
+
 (define parse
   Language Input -> (treesitter.parse Language Input [[input-limit 16777216] [node-limit 4194304] [timeout 60000]]))
 
@@ -724,11 +780,12 @@
   Path (:err E) -> (error "check-roots: ~A: ~A" Path (treesitter.error-message E)))
 
 \\ A macro defined as an attribute alone, as EXPORT is, as __attribute__((visibility("default"))) or as
-\\ __declspec(dllexport), does not parse before a function without the preprocessor: its uses are read
-\\ as spaces, which keeps every other byte and line where it was.
+\\ __declspec(dllexport), does not parse before a function without the preprocessor, nor do Windows'
+\\ calling conventions, which its headers define: their uses are read as spaces, which keeps every
+\\ other byte and line where it was.
 (define without-attributes
   Language Path Input T -> (do (set *tree* T)
-                               (let Uses (attribute-uses (attribute-macros))
+                               (let Uses (attribute-uses (append (attribute-macros) (calling-conventions)))
                                  (if (empty? Uses) T
                                      (do (map (/. U (blank Input (treesitter.start-byte T U) (treesitter.end-byte T U))) Uses)
                                          (tree-of Path (parse Language Input)))))))
@@ -739,6 +796,9 @@
                               (any? (/. P (starts-with? P (trim-both (node-text V)))) ["__attribute__" "__declspec"]))
                          [(node-text N)] [])))
              (nodes-of-kind "preproc_def")))
+
+(define calling-conventions
+  -> ["WINAPI" "CALLBACK" "APIENTRY" "__stdcall" "__cdecl" "__fastcall"])
 
 (define attribute-uses
   [] -> []
@@ -757,6 +817,191 @@
   _ I End -> true where (>= I End)
   Input I End -> (do (buffer.u8-> Input I 32) (blank Input (+ I 1) End)))
 
+\\ #if arms
+
+\\ A function that does not parse, as where an #ifdef arm splits an else-if chain or an initializer,
+\\ may parse once its arms are chosen. Its lines run from its first, or from the #if before it whose arm
+\\ it starts in, to the next line that starts with } where every conditional is closed, with no
+\\ function that parses between. For each choice of their conditions, true or false, a copy of the file
+\\ with the directives and the arms not taken read as spaces is parsed again, and its functions that
+\\ start in those lines take the place of those the file gave there; each choice that leaves the same
+\\ lines is read once. A condition is the name #ifdef or #ifndef tests, or the text of #if or #elif. At
+\\ most six: past that, the function stays as it is. Functions come in the order of the file.
+(define with-variants
+  Language Input [Path T Fns] ->
+    (let _ (in-tree [Path T Fns])
+         Bad (lines-where T true Fns)
+      (if (empty? Bad) [[Path T Fns]]
+          (let Starts (line-starts Input)
+               Regions (regions Input Starts (lines-where T false Fns) Bad [])
+               Variants (mapcan (/. R (region-variants Language Path Input Starts R)) Regions)
+               _ (in-tree [Path T Fns])
+            [[Path T (functions-in (map (fn hd) Variants) false Fns)] | (map (fn tl) Variants)]))))
+
+(define lines-where
+  _ _ [] -> []
+  T Error [F | Fs] -> [(node-line (hd (tl F))) | (lines-where T Error Fs)]
+    where (= Error (treesitter.has-error? T (hd (tl F))))
+  T Error [_ | Fs] -> (lines-where T Error Fs))
+
+\\ The functions that start in one of Regions, or, Inside false, in none.
+(define functions-in
+  _ _ [] -> []
+  Regions Inside [F | Fs] -> (let L (node-line (hd (tl F)))
+                               (if (= Inside (any? (/. R (and (>= L (hd R)) (<= L (hd (tl R))))) Regions))
+                                   [F | (functions-in Regions Inside Fs)]
+                                   (functions-in Regions Inside Fs))))
+
+\\ A vector of where each line starts, from line 1, and one past the last byte.
+(define line-starts
+  Input -> (let N (buffer.length Input)
+                Starts (reverse [N | (starts-from Input 0 N [0])])
+             (fill-vector (vector (length Starts)) 1 Starts)))
+
+(define starts-from
+  _ I N Starts -> Starts where (>= I N)
+  Input I N Starts -> (starts-from Input (+ I 1) N (if (= (buffer.u8 Input I) 10) [(+ I 1) | Starts] Starts)))
+
+(define fill-vector
+  V _ [] -> V
+  V I [X | Xs] -> (do (vector-> V I X) (fill-vector V (+ I 1) Xs)))
+
+(define line-count
+  Starts -> (- (limit Starts) 1))
+
+\\ Line L's bytes, without its line feed.
+(define line-end
+  Starts L -> (let Next (<-vector Starts (+ L 1))
+                (if (= L (line-count Starts)) Next (- Next 1))))
+
+\\ [Keyword Condition] for a line that is a directive, else [].
+(define directive
+  Input Starts L -> (let S (<-vector Starts L)
+                         T (trim-left (buffer.string (buffer.slice Input S (- (line-end Starts L) S))))
+                      (if (starts-with? "#" T)
+                          (let W (word-split (trim-left (tlstr T)) "")
+                            [(hd W) (trim-both (hd (tl W)))])
+                          [])))
+
+(define line-starts-with?
+  Input Starts L Byte -> (and (< (<-vector Starts L) (line-end Starts L))
+                              (= (buffer.u8 Input (<-vector Starts L)) Byte)))
+
+(define word-split
+  S Word -> [Word S] where (or (= S "") (not (ident-char? (pos S 0))))
+  S Word -> (word-split (tlstr S) (cn Word (pos S 0))))
+
+(define ident-char?
+  C -> (let N (string->n C)
+         (or (and (>= N 48) (<= N 57)) (and (>= N 65) (<= N 90)) (and (>= N 97) (<= N 122)) (= N 95))))
+
+(define opens?
+  K -> (element? K ["if" "ifdef" "ifndef"]))
+
+(define continues?
+  K -> (element? K ["elif" "else"]))
+
+\\ [Name Value]: what a condition tests, and the value that makes it hold.
+(define condition
+  "ifdef" Text -> [(hd (word-split Text "")) true]
+  "ifndef" Text -> [(hd (word-split Text "")) false]
+  _ Text -> [Text true])
+
+\\ [First Last] for each function that does not parse, unless an earlier one holds its first line.
+(define regions
+  _ _ _ [] Found -> (reverse Found)
+  Input Starts Stops [L | Ls] Found -> (regions Input Starts Stops Ls Found)
+    where (any? (/. R (and (>= L (hd R)) (<= L (hd (tl R))))) Found)
+  Input Starts Stops [L | Ls] Found ->
+    (let R (region-from Input Starts Stops L L 0 false)
+         R2 (if (= R open) (let First (region-start Input Starts Stops (- L 1) 0)
+                             (if (= First none) [] (region-from Input Starts Stops First First 0 false)))
+                R)
+      (regions Input Starts Stops Ls (if (cons? R2) [R2 | Found] Found))))
+
+\\ Down from First: [First Last], or [] where there is no conditional, or a function that parses or a
+\\ line continued comes first, or open where a conditional closes that the lines did not open.
+(define region-from
+  _ Starts _ _ L _ _ -> [] where (> L (line-count Starts))
+  Input Starts Stops First L Depth Any ->
+    (let D (directive Input Starts L)
+         K (if (empty? D) "" (hd D))
+      (cases (and (not (= L First)) (element? L Stops)) []
+             (and (empty? D) (= Depth 0) (line-starts-with? Input Starts L 125)) (if Any [First L] [])
+             (not (or (opens? K) (continues? K) (= K "endif"))) (region-from Input Starts Stops First (+ L 1) Depth Any)
+             (starts-with? "c#92;" (reverse-string (hd (tl D)))) []
+             (opens? K) (region-from Input Starts Stops First (+ L 1) (+ Depth 1) true)
+             (= Depth 0) open
+             (= K "endif") (region-from Input Starts Stops First (+ L 1) (- Depth 1) true)
+             true (region-from Input Starts Stops First (+ L 1) Depth true))))
+
+\\ Up from L to the #if whose arm the function starts in, or none.
+(define region-start
+  _ _ _ L _ -> none where (< L 1)
+  Input Starts Stops L Depth ->
+    (let D (directive Input Starts L)
+         K (if (empty? D) "" (hd D))
+      (cases (or (element? L Stops) (and (empty? D) (line-starts-with? Input Starts L 125))) none
+             (= K "endif") (region-start Input Starts Stops (- L 1) (+ Depth 1))
+             (and (opens? K) (= Depth 0)) L
+             (opens? K) (region-start Input Starts Stops (- L 1) (- Depth 1))
+             true (region-start Input Starts Stops (- L 1) Depth))))
+
+\\ [Region Path Tree Functions] for each distinct choice of the region's conditions.
+(define region-variants
+  Language Path Input Starts [First Last] ->
+    (let Lines (map (/. L [L (directive Input Starts L)]) (range-of First Last))
+         Names (distinct (mapcan (/. L (let D (hd (tl L))
+                                         (if (and (cons? D) (or (opens? (hd D)) (= (hd D) "elif")))
+                                             [(hd (condition (hd D) (hd (tl D))))]
+                                             [])))
+                                 Lines)
+                         [])
+      (if (> (length Names) 6) []
+          (map (/. Blanks (variant Language Path Input Starts [First Last] Blanks))
+               (distinct (map (/. Choice (arms-not-taken Lines [] true Choice [])) (choices Names)) [])))))
+
+(define range-of
+  First Last -> [] where (> First Last)
+  First Last -> [First | (range-of (+ First 1) Last)])
+
+(define distinct
+  [] Seen -> (reverse Seen)
+  [X | Xs] Seen -> (distinct Xs (if (element? X Seen) Seen [X | Seen])))
+
+(define choices
+  [] -> [[]]
+  [N | Ns] -> (let Rest (choices Ns)
+                (append (map (/. C [[N true] | C]) Rest) (map (/. C [[N false] | C]) Rest))))
+
+\\ The lines to read as spaces: every conditional, and every line in an arm not taken. A frame is
+\\ [Outer Taken]: whether the lines around the conditional are taken, and whether an arm was.
+(define arms-not-taken
+  [] _ _ _ Out -> (reverse Out)
+  [[L [K Text]] | Ls] Frames Active Choice Out ->
+    (cases (opens? K) (let V (holds? K Text Choice)
+                        (arms-not-taken Ls [[Active V] | Frames] (and Active V) Choice [L | Out]))
+           (continues? K) (let F (hd Frames)
+                                V (or (= K "else") (holds? K Text Choice))
+                            (arms-not-taken Ls [[(hd F) (or (hd (tl F)) V)] | (tl Frames)]
+                                            (and (hd F) (not (hd (tl F))) V) Choice [L | Out]))
+           (= K "endif") (arms-not-taken Ls (tl Frames) (hd (hd Frames)) Choice [L | Out])
+           true (arms-not-taken Ls Frames Active Choice (if Active Out [L | Out])))
+  [[L _] | Ls] Frames Active Choice Out -> (arms-not-taken Ls Frames Active Choice (if Active Out [L | Out])))
+
+(define holds?
+  K Text Choice -> (let C (condition K Text)
+                     (= (hd (tl C)) (hd (tl (assoc (hd C) Choice))))))
+
+(define variant
+  Language Path Input Starts [First Last] Blanks ->
+    (let N (buffer.length Input)
+         Copy (buffer.copy-into! (buffer.new N) 0 Input 0 N)
+         _ (map (/. L (blank Copy (<-vector Starts L) (line-end Starts L))) Blanks)
+         Tv (tree-of Path (parse Language Copy))
+         _ (set *tree* Tv)
+      [[First Last] Path Tv (functions-in [[First Last]] true (functions-of))]))
+
 (define language-of
   _ (:ok Language) -> Language
   Grammar _ -> (error "check-roots: cannot load the C grammar ~A" Grammar))
@@ -764,14 +1009,26 @@
 (define parsed
   Path T -> (do (set *tree* T) [Path T (functions-of)]))
 
+\\ A function read under more than one choice of its conditions is checked under each; it is skipped if
+\\ any skips it.
 (define check-tree
   [Path T Fns] -> (do (in-tree [Path T Fns])
                       (map (/. F (do (set *function* (hd F))
                                      (if (treesitter.has-error? T (hd (tl F)))
-                                         (set *skipped* (adjoin [(basename Path) (hd F)] (value *skipped*)))
+                                         (add-skip Path (hd F) "a syntax error")
                                          (do (check-function (hd (tl F)) (hd (tl (tl F))))
-                                             (set *checked* (+ 1 (value *checked*)))))))
+                                             (if (= (value *goto-skip*) "")
+                                                 (set *checked* (adjoin [(basename Path) (hd F)] (value *checked*)))
+                                                 (add-skip Path (hd F) (value *goto-skip*)))))))
                            Fns)))
+
+\\ [File Function Reason], once for each function.
+(define add-skip
+  Path Name Reason -> (if (element? [(basename Path) Name] (skip-keys (value *skipped*))) true
+                          (set *skipped* [[(basename Path) Name Reason] | (value *skipped*)])))
+
+(define skip-keys
+  Skips -> (map (/. S [(hd S) (hd (tl S))]) Skips))
 
 \\ One flag for each value given, at its earliest read.
 (define one-each
@@ -818,18 +1075,19 @@
   Grammar Mode Paths Known ->
     (let Language (language-of Grammar (treesitter.load-language "C" [Grammar] "tree_sitter_c"))
          _ (distinct-basenames Paths [])
-         Trees (map (/. P (read-tree Language P)) Paths)
+         Trees (mapcan (/. P (read-trees Language P)) Paths)
          _ (find-api Trees)
          _ (find-collecting Trees)
          _ (find-immovable Trees)
          _ (set *flags* [])
          _ (set *skipped* [])
-         _ (set *checked* 0)
+         _ (set *checked* [])
          _ (map (fn check-tree) Trees)
          Flags (one-each (reverse (value *flags*)) [])
+         Skips (skip-keys (value *skipped*))
          _ (map (/. F (output "~A~%" (describe F))) Flags)
-         _ (output "-- ~A flags; ~A functions checked, ~A skipped for syntax errors; ~A functions may collect~%"
-                   (length Flags) (value *checked*) (length (value *skipped*))
+         _ (output "-- ~A flags; ~A functions checked, ~A skipped; ~A functions may collect~%"
+                   (length Flags) (length (difference (value *checked*) Skips)) (length Skips)
                    (- (value *collect-count*) 1))
       (shen-jit.exit (if (= Mode "fixture") (fixture-result Trees Flags) (known-result Flags Known)))))
 
@@ -842,10 +1100,15 @@
 (define fixture-result
   Trees Flags ->
     (let Flagged (map (/. F (nth 2 F)) Flags)
-         Names (mapcan (/. T (map (fn hd) (nth 3 T))) Trees)
+         Names (distinct (mapcan (/. T (map (fn hd) (nth 3 T))) Trees) [])
          Missed (remove-if-flagged Flagged (filter-bad Names))
          Extra (remove-bad Flagged)
-         Wrong (append (map (/. N [N "not flagged"]) Missed) (map (/. N [N "flagged"]) Extra))
+         Skipped (map (/. S (hd (tl S))) (value *skipped*))
+         Wrong (append (map (/. N [N "not flagged"]) Missed) (map (/. N [N "flagged"]) Extra)
+                       (mapcan (/. N (cases (and (starts-with? "skip_" N) (not (element? N Skipped))) [[N "not skipped"]]
+                                            (and (not (starts-with? "skip_" N)) (element? N Skipped)) [[N "skipped"]]
+                                            true []))
+                               Names))
          _ (map (/. W (output "FAIL ~A: ~A~%" (hd W) (hd (tl W)))) Wrong)
          _ (output "~A passed, ~A failed (check-roots fixture)~%" (- (length Names) (length Wrong)) (length Wrong))
       (if (empty? Wrong) 0 1)))
@@ -872,15 +1135,16 @@
          KnownSkips (mapcan (/. E (if (= (hd E) "skip") [(tl E)] [])) Entries)
          Keys (map (fn flag-key) Flags)
          New (append (mapcan (/. F (if (element? (flag-key F) KnownFlags) [] [(describe F)])) Flags)
-                     (mapcan (/. S (if (element? S KnownSkips) []
-                                       [(make-string "~A:~A: skipped for a syntax error" (hd S) (hd (tl S)))]))
+                     (mapcan (/. S (if (element? [(hd S) (hd (tl S))] KnownSkips) []
+                                       [(make-string "~A:~A: skipped for ~A" (hd S) (hd (tl S)) (hd (tl (tl S))))]))
                              (value *skipped*)))
          Gone (append (mapcan (/. K (if (element? K Keys) [] [(cn "flag " (join-words K))])) KnownFlags)
-                      (mapcan (/. S (if (element? S (value *skipped*)) [] [(cn "skip " (join-words S))])) KnownSkips))
+                      (mapcan (/. S (if (element? S (skip-keys (value *skipped*))) [] [(cn "skip " (join-words S))]))
+                              KnownSkips))
          _ (map (/. L (output "NEW ~A~%" L)) New)
          _ (map (/. L (output "GONE ~A: listed in ~A but no longer found; remove it~%" L Known)) Gone)
          _ (if (empty? New) true
-               (output "A new flag is a value from the heap read after a call that may collect, without a root, as the rules above see it: root it, or list it with the reason it is safe. A new skip is a function the check cannot parse: read it by hand.~%"))
+               (output "A new flag is a value from the heap read after a call that may collect, without a root, as the rules above see it: root it, or list it with the reason it is safe. A new skip is a function the check cannot read whole: read it by hand.~%"))
       (if (and (empty? New) (empty? Gone)) 0 1)))
 
 \\ Facts of functions, for tools/change-map-gather.shen

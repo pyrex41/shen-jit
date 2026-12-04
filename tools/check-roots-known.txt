@@ -18,12 +18,3 @@ skip ffi.c call_double: read by hand; calls C with raw words and doubles, no She
 skip ffi.c call_word: read by hand; calls C with raw words and doubles, no Shen value
 skip jit.c emit_prim: read by hand; emits code, holds no Shen value, and calls nothing that may collect
 skip ops.h insn_length: read by hand; arithmetic on bytecode words
-skip win32.c on_console_event: read by hand; calls the interrupt handler and cancels a read
-skip curl.c init_global_once: read by hand; a Windows calling convention, CALLBACK; initializes libcurl, no Shen value
-skip ffi_lib.c deleter: read by hand; a Windows calling convention, WINAPI; deletes root boxes on another thread, no Shen value
-skip fs.c native_error: read by hand; a conditional inside an initializer; makes an Error, no Shen value
-skip fs.c reply: read by hand; a conditional inside an else-if chain; roots payload and out before anything allocates
-skip fs.c shen_fs_rename: read by hand; a conditional inside an else-if chain; holds only args, which the runtime roots
-skip fs.c if: not a function, but an arm of shen_fs_rename's conditionals, misread without the preprocessor
-skip process.c native_error: read by hand; a conditional inside an initializer; makes an Error, no Shen value
-skip process.c error_result: read by hand; a conditional inside an else-if chain; roots out before the string is made
