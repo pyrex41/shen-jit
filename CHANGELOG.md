@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.15] - 2026-12-04
+
 ### Added
 
 - `prop`, property tests over generated values that shrink by the choices that made them, with `prop/smt` drawing inputs that satisfy formulas, and `egraph`, e-graphs with bounded equality saturation and extraction, with `egraph/smt` checking rewrite rules over linear integers.
@@ -952,7 +954,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - Initial release
 
-[Unreleased]: https://github.com/tizoc/shen-jit/compare/v0.14...HEAD
+[Unreleased]: https://github.com/tizoc/shen-jit/compare/v0.15...HEAD
+[0.15]: https://github.com/tizoc/shen-jit/compare/v0.14...v0.15
 [0.14]: https://github.com/tizoc/shen-jit/compare/v0.13...v0.14
 [0.13]: https://github.com/tizoc/shen-jit/compare/v0.12...v0.13
 [0.12]: https://github.com/tizoc/shen-jit/compare/v0.11...v0.12
