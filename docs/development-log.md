@@ -7510,6 +7510,30 @@ operation has one report, so typed clients can use `result.let-ok` throughout. K
 alone would require a value for launch failures. Putting the reports in `io.error` would make a general I/O
 type carry process-specific data. The process and Tree-sitter application tests cover the new shape.
 
+### Signals passed on to a child's group (2026-12-04, Apple M3 Max)
+
+- **The problem.** A child started with `[group true]` is in a process group of its own, so the Ctrl-C and hang-up
+  that a terminal sends to its program's group never reach it, and neither does a SIGTERM sent to the program. The
+  program ended at once, as scripts take those signals, and the child kept running. `process.run` and pipelines group
+  each child by default, so this was any script waiting on a child; `make change-history` left its map's process, with
+  up to 15 minutes and a 4 GB heap, running after Ctrl-C stopped the server.
+- **Done.** The POSIX adapter keeps the groups it made and has not reaped in a table of 1,024 slots, and installs,
+  before its first group, a handler for SIGHUP, SIGINT and SIGTERM that sends the signal to each of them, then calls
+  the handler it replaced, or restores the default and raises the signal again, so the program still ends by it. A
+  signal ignored when the first group is made stays ignored and is not passed on. A child that runs Shen/JIT passes it
+  on to its own groups in turn. About 65 lines of C. A group leaves the table before its leader is reaped, so a signal
+  cannot reach a reused group ID. At the REPL, whose handler is there first, Ctrl-C reaches the groups and then
+  interrupts the input, as for a child in the terminal's group.
+- **Checked.** `tests/process.py` starts a grouped child, sends each signal to the program alone, and expects the
+  program to end by it and the child to be gone; a SIGHUP the program ignores leaves both running. Against main's
+  adapter the first check fails: "a grouped child outlived its parent's SIGHUP". `make test-process` takes 5 s.
+- **Rejected: scripts catching Ctrl-C and SIGTERM as the REPL catches Ctrl-C,** so that scopes would clean up. Every
+  loop of every script would then test for an interrupt, as compiled code does once the REPL catches Ctrl-C, for the
+  few programs that hold a grouped child. **Rejected: Linux's `PR_SET_PDEATHSIG`,** which needs code
+  between `fork` and `exec`, where the adapter uses `posix_spawn`, and which macOS does not have. **Left as it is:
+  Windows,** where a new process group does not receive the console's Ctrl-C. A console control handler could end the
+  jobs, untested here and without a client there.
+
 ### Formulas over the integers (2026-11-23, Apple M3 Max at load 2 to 4, Z3 5.3.1)
 
 - **Built:** `lib/smt.shen`, which tells whether formulas over the integers can hold together: 550 lines of code with the check of its

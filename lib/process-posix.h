@@ -5,6 +5,77 @@
 #endif
 static pthread_mutex_t spawn_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* A child in a group of its own gets neither the signals a terminal sends to its parent's group nor
+   those a supervisor sends to the parent. SIGHUP, SIGINT and SIGTERM reaching this process go on to
+   each group the adapter made and has not reaped, then do what they did before: by default, end this
+   process. A child running Shen/JIT passes them on to its own groups in turn. */
+#define GROUP_SLOTS 1024
+static _Atomic pid_t groups[GROUP_SLOTS];
+static const int forwarded[3] = {SIGHUP, SIGINT, SIGTERM};
+static struct sigaction previous[3];
+static bool forwarding; /* under spawn_lock */
+
+static void forward_signal(int sig, siginfo_t *info, void *context)
+{
+    int saved = errno;
+    for (size_t i = 0; i < GROUP_SLOTS; i++) {
+        pid_t group = atomic_load(&groups[i]);
+        if (group > 0)
+            kill(-group, sig);
+    }
+    for (size_t i = 0; i < 3; i++) {
+        if (forwarded[i] != sig)
+            continue;
+        if (previous[i].sa_flags & SA_SIGINFO)
+            previous[i].sa_sigaction(sig, info, context);
+        else if (previous[i].sa_handler == SIG_DFL) {
+            /* Blocked while this handler runs, the signal is delivered again once it returns. */
+            struct sigaction defaults = {0};
+            defaults.sa_handler = SIG_DFL;
+            sigaction(sig, &defaults, NULL);
+            raise(sig);
+        } else if (previous[i].sa_handler != SIG_IGN)
+            previous[i].sa_handler(sig);
+    }
+    errno = saved;
+}
+
+/* Once, before the first group: a signal this process ignores stays ignored, and is not passed on. */
+static void forward_install(void)
+{
+    if (forwarding)
+        return;
+    forwarding = true;
+    for (size_t i = 0; i < 3; i++) {
+        if (sigaction(forwarded[i], NULL, &previous[i]) < 0 ||
+            (!(previous[i].sa_flags & SA_SIGINFO) && previous[i].sa_handler == SIG_IGN))
+            continue;
+        struct sigaction ours = {0};
+        ours.sa_sigaction = forward_signal;
+        ours.sa_mask = previous[i].sa_mask;
+        ours.sa_flags = (previous[i].sa_flags & ~SA_RESETHAND) | SA_SIGINFO;
+        sigaction(forwarded[i], &ours, NULL);
+    }
+}
+
+static void group_add(pid_t group)
+{
+    for (size_t i = 0; i < GROUP_SLOTS; i++) {
+        pid_t empty = 0;
+        if (atomic_compare_exchange_strong(&groups[i], &empty, group))
+            return;
+    }
+}
+
+static void group_remove(pid_t group)
+{
+    for (size_t i = 0; i < GROUP_SLOTS; i++) {
+        pid_t member = group;
+        if (atomic_compare_exchange_strong(&groups[i], &member, 0))
+            return;
+    }
+}
+
 static int64_t native_last_error(void)
 {
     return errno;
@@ -230,8 +301,10 @@ static void spawn_native(Spawn *s, Child *c, Error *e)
 #ifdef __APPLE__
     flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
 #endif
-    if (s->group)
+    if (s->group) {
         flags |= POSIX_SPAWN_SETPGROUP;
+        forward_install();
+    }
     if (!action_error(e, posix_spawnattr_setflags(&attr, flags)) ||
         !action_error(e, posix_spawnattr_setsigmask(&attr, &mask)) ||
         !action_error(e, posix_spawnattr_setsigdefault(&attr, &defaults)) ||
@@ -275,7 +348,8 @@ static void spawn_native(Spawn *s, Child *c, Error *e)
     if (!close_actions(&actions, e))
         goto done;
 #endif
-    action_error(e, spawn_program(s, c, cwd, &actions, &attr));
+    if (action_error(e, spawn_program(s, c, cwd, &actions, &attr)) && s->group)
+        group_add(c->pid);
 done:
     if (e->domain && s->streams[0].from)
         fcntl(s->streams[0].from->handle, F_SETFL, O_NONBLOCK);
@@ -344,6 +418,8 @@ static void child_close(Child *c, Error *e)
 {
     /* Closing releases ownership; termination is explicit. Keep the leader reserved until now
        so a group signal after its exit cannot hit a reused process-group ID. */
+    if (c->group)
+        group_remove(c->pid);
     int status;
     pid_t rc;
     do {

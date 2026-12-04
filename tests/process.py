@@ -4,10 +4,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = b"a\0\r\n\x1a\xff"
@@ -149,6 +151,63 @@ def saved_image(executable, args, root):
     print('3 passed, 0 failed', flush=True)
 
 
+def alive(pid):
+    """Whether PID runs: an orphan's zombie counts as ended, as a container's first process may not reap it."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith('Z')
+
+
+def forwarded_signals(args, helper, root):
+    """A child in a group of its own gets the SIGHUP, SIGINT and SIGTERM that reach its parent, which
+    still ends by the signal; a signal the parent ignores stays ignored, and is not passed on."""
+    if os.name == 'nt':
+        return
+    def start(name, ignore=None):
+        pid_file = root / f'forward-{name}.pid'
+        program = ('(let Child (fixture.success (process.spawn ' + string(helper) + ' ["hold" "30000"] [[group true]])) '
+                   '_ (io.write-file ' + string(pid_file) + ' (buffer.from-string (str (process.pid Child)))) '
+                   '(process.wait Child 60000))')
+        parent = subprocess.Popen(args + ['-e', program], cwd=ROOT, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                  preexec_fn=(lambda: signal.signal(ignore, signal.SIG_IGN)) if ignore else None)
+        for _ in range(600):
+            if pid_file.exists() and pid_file.read_text():
+                return parent, int(pid_file.read_text())
+            assert parent.poll() is None, parent.communicate()[1][-3000:]
+            time.sleep(0.05)
+        parent.kill()
+        raise AssertionError('the parent did not start its child')
+    def ended(parent, child, sig):
+        try:
+            assert parent.wait(timeout=10) == -sig, (parent.returncode, parent.communicate()[1][-3000:])
+            for _ in range(100):
+                if not alive(child):
+                    return
+                time.sleep(0.05)
+            raise AssertionError(f'a grouped child outlived its parent\'s {signal.Signals(sig).name}')
+        finally:
+            parent.kill()
+            if alive(child):
+                os.kill(child, signal.SIGKILL)
+    passed = 0
+    for sig in [signal.SIGHUP, signal.SIGINT, signal.SIGTERM]:
+        parent, child = start(sig.name)
+        os.kill(parent.pid, sig)
+        ended(parent, child, sig)
+        passed += 1
+    parent, child = start('ignored', signal.SIGHUP)
+    os.kill(parent.pid, signal.SIGHUP)
+    time.sleep(0.5)
+    assert parent.poll() is None and alive(child), 'an ignored SIGHUP ended the parent or its child'
+    os.kill(parent.pid, signal.SIGTERM)
+    ended(parent, child, signal.SIGTERM)
+    print(f'{passed + 1} passed, 0 failed (signals passed on to grouped children)', flush=True)
+
+
 def main():
     executable, adapter, helper, fs_adapter = (Path(arg).resolve() for arg in sys.argv[1:5])
     # Windows CI may put its system temporary directory on another drive.
@@ -187,6 +246,7 @@ def main():
         print('2 passed, 0 failed', flush=True)
         saved_image(executable, args, root)
         filter_application(executable, args, helper, root)
+        forwarded_signals(args, helper, root)
         documentation(args, helper, root)
 
 

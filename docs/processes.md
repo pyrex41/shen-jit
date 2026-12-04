@@ -103,7 +103,16 @@ bytes and status snapshots survive images and GC.
 Closing does not implicitly terminate background descendants. A group/job controls the target of
 termination requests; release it only when that control is no longer needed. POSIX descendants can
 escape by changing their group/session, so grouping is not process-tree confinement. Main-program
-exit is not a substitute for explicit cleanup. One task owns a child's communication/wait/close;
+exit is not a substitute for explicit cleanup.
+
+A POSIX group leaves the process group of the program that made it, which receives a terminal's
+Ctrl-C and hang-up. So the library passes on what would have reached the child there: SIGHUP, SIGINT
+and SIGTERM that reach the program go first to each group it made and has not closed, up to 1,024
+at once, then do what they did before. By default the program still ends by the signal, and at the
+REPL Ctrl-C still interrupts the input. A signal the program ignores, as `nohup` ignores SIGHUP,
+stays ignored and is not passed on. A child running Shen/JIT passes them on to its own groups in turn.
+On Windows a new process group does not receive the console's Ctrl-C, and a job outlives the program
+that made it. One task owns a child's communication/wait/close;
 other tasks can request cooperative cancellation through the predicate below.
 
 ## Pipe endpoints
