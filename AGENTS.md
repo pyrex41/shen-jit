@@ -86,7 +86,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | C in `src/runtime` that allocates, or holds a heap value or a new symbol across a call, or C over `include/shen.h` that holds a `shen_value` across one | Also `make check-roots` (seconds; needs `make deps-tree-sitter` once; `test-tree-sitter` runs it too): a new flag is a value read after a call that may collect without a root; root it, or list it with its reason in `tools/check-roots-known.txt` |
 | `src/runtime/closed.c`, or what it reads: the instructions, or a primitive that takes a name | `make test-closed` |
 | The C API (`include/shen.h`, `src/runtime/ffi.c`), images or isolates, which libraries and their adapters use too | `make test-core test-libs` |
-| `lib/native.shen` | `make test-native test-datalog test-bytes test-hyperloglog` |
+| `lib/native.shen` | `make test-native test-datalog test-bytes test-hyperloglog test-prop`, whose oracles run `bytes`' native routines |
 | `lib/numbers.shen`, which `buffer`, `memory` and `socket` require | `make test-typed test-libs` |
 | `lib/floats.shen`, `lib/word.shen`, `lib/words.shen` | `make test-typed`, and `make test-prop` for `word` |
 | `lib/bignum.shen`, `lib/bignum-typed.shen` | `make test-bignum` |

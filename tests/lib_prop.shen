@@ -549,11 +549,26 @@
        (prop.frequency [(@p 6 (prop.fixnum-range 48 57))
                         (@p 1 (libp.elements [47 58 45 32 97]))])))
 
+\\ A number written out, after up to two zeros, with a limit one below it, at it or one above it, up to
+\\ the greatest fixnum: random digits fall at their limit almost never, none of 150 cases did.
+(define libp.dec-at-limit-gen
+  -> (prop.bind
+       (prop.tuple [(prop.frequency
+                      [(@p 1 (libp.elements [0 9 10 99 100 1000000 2305843009213693950 2305843009213693951]))
+                       (@p 2 (prop.fixnum-range 0 1000000000))])
+                    (prop.fixnum-range 0 2)])
+       (/. VZ (let V (hd VZ)
+                   Digits (append (libp.repeat-byte (nth 2 VZ) 48) (libp.string-bytes (str V)))
+                (prop.map (/. D [Digits (if (and (= D 1) (= V 2305843009213693951)) V (+ V D))])
+                          (libp.elements [-1 0 1]))))))
+
 (libp.check-prop "bytes.decimal matches overflow-safe decimal oracle"
   (prop.check-seed "bytes.decimal oracle" 5104 150
-    (prop.tuple [(libp.dec-bytes-gen)
-                 (prop.frequency [(@p 1 (libp.elements [-1 0 1 9 10 99 100 1000000 2305843009213693951]))
-                                  (@p 2 (prop.fixnum-range 0 1000000))])])
+    (prop.frequency
+      [(@p 2 (prop.tuple [(libp.dec-bytes-gen)
+                          (prop.frequency [(@p 1 (libp.elements [-1 0 1 9 10 99 100 1000000 2305843009213693951]))
+                                           (@p 2 (prop.fixnum-range 0 1000000))])]))
+       (@p 1 (libp.dec-at-limit-gen))])
     (/. Case
       (let Bs (nth 1 Case)
            Limit (nth 2 Case)
