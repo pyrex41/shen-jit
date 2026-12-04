@@ -4,8 +4,8 @@
 (shen.x.namespace opt
   (use smt)
   (externals [counterexample no-lost-raise no-new-raise none proved same-when-ok unknown vacuous])
-  (export equiv fixnum-safe implies implies-within in-range max-valid min-valid preserves
-    rewrite-safe same)
+  (export equiv fixnum-safe guards-ok implies implies-within in-range max-valid min-valid preserves
+    rewrite-safe same same-raise)
 
 (define verdict
   R -> proved where (smt.unsat? R)
@@ -93,8 +93,7 @@
 \\   1. no-new-raise:  Assumptions & OldOk => NewOk  (never raises where OldCond returned normally)
 \\   2. no-lost-raise: Assumptions & NewOk => OldOk  (never returns normally where OldCond raised)
 \\   3. same-when-ok:  Assumptions & OldOk & NewOk => (OldCond <=> NewCond)
-\\ When both can raise (e.g. two guards swapped), error identity and error ordering require a
-\\ separate check before justifying the rewrite.
+\\ When both can raise (e.g. two guards swapped), same-raise checks which error each raises.
 (define rewrite-safe
   Assumptions OldOk NewOk OldCond NewCond
   -> (if (= (check-assumptions Assumptions) vacuous)
@@ -102,6 +101,37 @@
          [no-new-raise (implies (append Assumptions [OldOk]) NewOk)
           no-lost-raise (implies (append Assumptions [NewOk]) OldOk)
           same-when-ok (equiv (append Assumptions [OldOk NewOk]) OldCond NewCond)]))
+
+\\ Guards are [Cond Error] pairs that code checks in order: it raises the Error of the first whose
+\\ Cond is false, and returns normally where all hold, which is (guards-ok Guards), the OldOk or
+\\ NewOk of rewrite-safe. A Cond does not raise itself: give its overflow as a guard before it.
+(define guards-ok
+  Guards -> [and | (map (function hd) Guards)])
+
+\\ Whether two lists of guards raise the same error wherever both raise: proved, vacuous, or a
+\\ counterexample where their first failing guards give errors that differ by =, as two guards
+\\ swapped do where both fail. With rewrite-safe's no-new-raise and no-lost-raise, a rewrite then
+\\ raises the same error in the same states.
+(define same-raise
+  Assumptions OldGuards NewGuards
+  -> (let Feas (check-assumptions Assumptions)
+          Both [or | (differing (raises OldGuards []) (raises NewGuards []))]
+       (if (= Feas vacuous)
+           vacuous
+           (with-feasibility Feas (verdict (smt.check (append Assumptions [Both])))))))
+
+\\ Each guard with the formula under which it is the first to fail.
+(define raises
+  [] _ -> []
+  [[Cond Error] | Rest] Held
+  -> [[[and | (append Held [[not Cond]])] Error] | (raises Rest (append Held [Cond]))])
+
+(define differing
+  Old New -> (mapcan (/. O (mapcan (/. N (differing-pair O N)) New)) Old))
+
+(define differing-pair
+  [_ Error] [_ Error] -> []
+  [OldRaise _] [NewRaise _] -> [[and OldRaise NewRaise]])
 
 \\ Overflow-free midpoint in [Lo, Hi] for any two 62-bit fixnums Lo <= Hi.
 (define midpoint

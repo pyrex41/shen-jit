@@ -113,4 +113,30 @@
     (opt-test.check "min-valid singleton fails at MAX_FIXNUM" none
       (opt.min-valid [] (/. K [< K K]) MaxFx MaxFx))))
 
+\\ 5. Which error a rewrite raises: guards checked in order, each raising its own error.
+(set opt-test.*sign-first* [[[<= 0 "at"] negative] [[< "at" "len"] past-end]])
+(set opt-test.*end-first* [[[< "at" "len"] past-end] [[<= 0 "at"] negative]])
+
+(opt-test.check "guards-ok is the conjunction of the guards" [and [<= 0 "at"] [< "at" "len"]]
+  (opt.guards-ok (value opt-test.*sign-first*)))
+(let R (opt.same-raise [] (value opt-test.*sign-first*) (value opt-test.*end-first*))
+  (do
+    (opt-test.check "swapped guards raise another error where both fail" counterexample (hd R))
+    (opt-test.check "counterexample fails both guards" true
+      (smt.check-model [[< "at" 0] [<= "len" "at"]] (hd (tl R))))))
+(opt-test.check "swapped guards cannot both fail once len >= 0" proved
+  (opt.same-raise [[<= 0 "len"]] (value opt-test.*sign-first*) (value opt-test.*end-first*)))
+(opt-test.check "swapped guards with one error raise it" proved
+  (opt.same-raise [] [[[<= 0 "at"] range] [[< "at" "len"] range]] [[[< "at" "len"] range] [[<= 0 "at"] range]]))
+(opt-test.check "a guard an earlier one implies can go" proved
+  (opt.same-raise [] [[[<= 0 "at"] negative] [[<= -5 "at"] below]] [[[<= 0 "at"] negative]]))
+(opt-test.check "a guard raising its error first is caught" counterexample
+  (hd (opt.same-raise [] [[[< "at" "len"] past-end]] (value opt-test.*sign-first*))))
+(opt-test.check "same-raise detects vacuous assumptions" vacuous
+  (opt.same-raise [[<= "start" "end"] [< "end" "start"]] (value opt-test.*sign-first*) (value opt-test.*end-first*)))
+(opt-test.check "swapped guards: same states and errors once len >= 0"
+  [no-new-raise proved no-lost-raise proved same-when-ok proved]
+  (opt.rewrite-safe [[<= 0 "len"]] (opt.guards-ok (value opt-test.*sign-first*))
+                    (opt.guards-ok (value opt-test.*end-first*)) [= "at" 0] [= "at" 0]))
+
 (output "~A checks, ~A failed~%" (value opt-test.*passed*) (value opt-test.*failed*))
