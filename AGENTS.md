@@ -91,6 +91,8 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | `lib/floats.shen`, `lib/word.shen`, `lib/words.shen` | `make test-typed` |
 | `lib/bignum.shen`, `lib/bignum-typed.shen` | `make test-bignum` |
 | `lib/smt*.shen`, `lib/refine*.shen`, `lib/buffer/contracts.shen` | `make test-smt` |
+| `lib/prop.shen`, `lib/prop/smt.shen` | `make test-prop` |
+| `lib/egraph.shen`, `lib/egraph/smt.shen` | `make test-egraph` |
 | `lib/ffi.shen` | `make test-ffi test-libs` |
 | A library others load: `buffer`, `bytes`, `result`, `io`, `io/file`, `grammar`, `json`, `memory`, `socket`, `deadline`, `clock` or `fs` | `make test-libs` (about 80 s) |
 | `datalog`, `http`, `http/*`, `process`, `process/io`, `tree-sitter`, `curl`, `parallel`, `hyperloglog` | `make test-datalog`, `test-http`, `test-process`, `test-tree-sitter`, `test-curl`, `test-parallel`, `test-hyperloglog` |
@@ -113,7 +115,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 
 `make test-core` is `test test-jit test-ops test-kl check-lowerer check-generated test-kernel test-stlib test-thorn
 test-native test-ffi test-overrides test-structs test-isolates test-modules test-closed test-typed`, and `make test-libs` is `test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process
-test-tree-sitter test-http test-datalog test-curl test-namespaces test-parallel test-shen-git test-bignum test-smt`.
+test-tree-sitter test-http test-datalog test-curl test-namespaces test-parallel test-shen-git test-bignum test-smt test-prop test-egraph`.
 
 Keep each suite fast. A check that needs a collection at every allocation, a long wait or a large input goes in a
 stress target that CI runs, as `test-lib-stress` holds the libraries' saved images reloaded under GC stress: a test

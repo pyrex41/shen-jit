@@ -22,6 +22,8 @@ on:
       - docs/bignum.md
       - docs/smt.md
       - docs/refine.md
+      - docs/prop.md
+      - docs/egraph.md
       - docs/option.md
       - docs/result.md
       - docs/buffers.md
