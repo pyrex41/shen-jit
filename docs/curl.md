@@ -288,14 +288,17 @@ still applies to other native threads in an embedding host.
 ## Downloader and tests
 
 ```sh
+make curl fs
 build/shen-jit script tools/curl-fetch.shenmod https://example.com/ page.html
 make test-curl
 ```
 
-The downloader streams at most 1 GiB in 16 KiB chunks. It accepts only 2xx responses before opening
-the destination through `io.open-file`, and owns its closure. A rejected status or failure before
-opening leaves an existing destination untouched. Once writing begins, a network or file error can
-leave a partial destination; writing is not atomic. The error retains total accepted progress.
+The downloader streams at most 1 GiB in 16 KiB chunks into a temporary sibling of the destination,
+through [`fs.with-replacement`](fs.md), so it needs the `fs` adapter as well as curl's. It accepts only
+2xx responses before writing, and renames the temporary file over the destination only once the
+transfer and its close have succeeded. A rejected status, a network or file error, or a response cut
+short leaves an existing destination as it was, creates none, and removes the temporary file. The
+error retains total accepted progress.
 
 Tests use an independent Python HTTP/TLS server on loopback and a temporary test CA generated with
 the `openssl` command. They check binary bodies, connection reuse and option reset, redirects,

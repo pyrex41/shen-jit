@@ -24,6 +24,9 @@ grep -q '^curl shared: 1' "$dir/probe.out"
 adapter="$dir/shen-curl.so"
 if [ "${OS:-}" = Windows_NT ]; then adapter="$dir/shen-curl.dll"; fi
 sh lib/build-curl.sh "$adapter"
+fs_adapter="$dir/shen-fs.so"
+if [ "${OS:-}" = Windows_NT ]; then fs_adapter="$dir/shen-fs.dll"; fi
+sh lib/build-fs.sh "$fs_adapter"
 python=python3
 if ! command -v "$python" > /dev/null; then python=python; fi
-"$python" tests/curl.py "$SHEN" "$adapter"
+"$python" tests/curl.py "$SHEN" "$adapter" "$fs_adapter"

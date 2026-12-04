@@ -152,6 +152,7 @@ def main():
     os.environ['NO_PROXY'] = os.environ['no_proxy'] = '127.0.0.1,localhost'
     executable = Path(sys.argv[1]).resolve()
     adapter = Path(sys.argv[2]).resolve()
+    fs_adapter = Path(sys.argv[3]).resolve()
     server = Server(('127.0.0.1', 0), Handler)
     server.sink_blocked = threading.Event()
     server.sink_release = threading.Event()
@@ -256,16 +257,28 @@ def main():
                              env={**env,'SHEN_JIT_GC_STRESS':'1'})
                     assert 'curl gc ok' in gc.stdout and 'curl stream gc ok' in gc.stdout,gc.stdout[-1000:]
                 print(f'{7 + stress} passed, 0 failed',flush=True)
-                destination = directory/'download.bin'
-                for path,success in [('/bulk/20971520',True),('/binary',True),('/error',False),('/redirect',False),('/partial',False)]:
-                    argv='['+' '.join(map(shen_string,['tools/curl-fetch.shen',base+path,destination]))+']'
-                    completed=subprocess.run(args+['-s','*argv*',argv,'-m','tools/curl-fetch.shenmod'],
+                # The downloader replaces its destination only after a whole transfer: a rejected status,
+                # a redirect it may not follow or a response cut short leaves the last download, and a
+                # destination that did not exist does not appear. No temporary sibling is left behind.
+                downloads = directory/'downloads'
+                downloads.mkdir()
+                destination,fresh = downloads/'download.bin',downloads/'fresh.bin'
+                def fetch(path,target,success):
+                    argv='['+' '.join(map(shen_string,['tools/curl-fetch.shen',base+path,target]))+']'
+                    completed=subprocess.run(args+['-s','fs.*adapter-files*','['+shen_string(fs_adapter)+']',
+                        '-s','*argv*',argv,'-m','tools/curl-fetch.shenmod'],
                         cwd=ROOT,capture_output=True,text=True,timeout=30,
                         env={**os.environ,'SHEN_JIT_SEMISPACE':'4M','SHEN_JIT_MAX_HEAP':'16M'})
                     assert (completed.returncode==0 and 'uncaught error' not in completed.stderr)==success,completed.stderr
-                    expected = BINARY*20480 if path.startswith('/bulk/') else b'abc' if path=='/partial' else BINARY
+                for path,success in [('/bulk/20971520',True),('/binary',True),('/error',False),('/redirect',False),('/partial',False)]:
+                    fetch(path,destination,success)
+                    expected = BINARY*20480 if path.startswith('/bulk/') else BINARY
                     assert destination.read_bytes()==expected,'downloaded bytes or partial failure differ'
-                print('5 passed, 0 failed',flush=True)
+                for path in ['/error','/partial']:
+                    fetch(path,fresh,False)
+                    assert not fresh.exists(),'a failed download created its destination'
+                assert sorted(p.name for p in downloads.iterdir())==['download.bin'],'a temporary file was left behind'
+                print('7 passed, 0 failed',flush=True)
             finally:
                 tls.shutdown();tls.server_close();tls_worker.join()
     finally:
