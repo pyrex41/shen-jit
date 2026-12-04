@@ -21,7 +21,7 @@
   (externals [draw replay none prop-discard prop-overrun])
   (export
     \\ Outcome types, predicates, and accessors
-    result gen passed passed? failed failed?
+    result gen choices passed passed? failed failed?
     name trials seed trial original shrunk error-text format
     \\ Runners and sampling
     check check-seed sample
@@ -152,6 +152,12 @@
 (define raise-discard -> (simple-error "prop:discard"))
 (define raise-overrun -> (simple-error "prop:overrun"))
 
+\\ The most draws one value may take: past it, a run raises, rather than leave large values out.
+(define max-draws -> 65536)
+
+(define overrun
+  Name -> (error "prop: ~A: a value took more than ~A draws; bound its generator" Name (max-draws)))
+
 \\ Draw an integer in 0..Limit (inclusive, Limit >= 0) from S.
 (define draw-nat
   S Limit -> (do (if (and (shen-jit.fixnum? Limit) (>= Limit 0))
@@ -198,16 +204,15 @@
 (define edge-lengths
   -> [0 1 2 3 4 7 8 9 15 16 17 31 32 33 64])
 
+\\ The reader gives the integer 2 for 2.0, so each edge is made a float, and -0.0 is -1 times 0.0.
 (define edge-floats
   -> (let Inf (+ 1e308 1e308)
-          NegInf (- 0.0 Inf)
-          NaN (- Inf Inf)
-       [0.0 (* -1.0 0.0) 1.0 -1.0 0.5 -0.5 2.0 -2.0 1e-308 -1e-308 1e308 -1e308
-        9007199254740992.0 -9007199254740992.0 Inf NegInf NaN]))
+       (append (edge-finite-floats) [Inf (- 0 Inf) (- Inf Inf)])))
 
 (define edge-finite-floats
-  -> [0.0 (* -1.0 0.0) 1.0 -1.0 0.5 -0.5 2.0 -2.0 1e-308 -1e-308 1e308 -1e308
-      9007199254740992.0 -9007199254740992.0])
+  -> (let Zero (shen-jit.float 0)
+       [Zero (* -1 Zero) | (map (fn shen-jit.float) [1 -1 0.5 -0.5 2 -2 1e-308 -1e-308 1e308 -1e308
+                                                     9007199254740992 -9007199254740992])]))
 
 \\ ---------------------------------------------------------------------------
 \\ Primitive and edge-biased generators.
@@ -446,8 +451,8 @@
 \\ Choice-stream shrinking.
 \\
 \\ A candidate choice vector reproduces failure if replaying Gen and Pred either returns false
-\\ or raises a non-internal error. Internal discard/overrun errors mean the candidate is invalid
-\\ (not a reproduction).
+\\ or raises a non-internal error. A candidate on which Gen itself raises, discards or overruns is
+\\ invalid, not a reproduction: in a trial, a generator's error is its own, not the property's.
 
 (define eval-candidate
   Gen Pred Vec Len ->
@@ -460,10 +465,7 @@
               [pass Val "" Used]
               [fail Val "" Used])
           (/. E [fail Val (error-to-string E) Used])))
-      (/. E (let Msg (error-to-string E)
-              (if (or (= Msg "prop:discard") (= Msg "prop:overrun"))
-                  [skip none "" 0]
-                  [fail none Msg 0])))))
+      (/. E [skip none "" 0])))
 
 \\ Build a new absvector skipping range [Start, Start + Count).
 (define vec-delete
@@ -642,16 +644,16 @@
   Name Seed Trials I Discards MaxDiscards Rng Gen Pred ->
     (if (> Discards MaxDiscards)
         (error "prop: ~A exceeded ~A discarded trials (such-that filter too strict)" Name MaxDiscards)
-        (let S (draw-stream Rng 2048)
+        (let S (draw-stream Rng (max-draws))
              GenRes (trap-error [ok (Gen S)]
                       (/. E (let Msg (error-to-string E)
-                              (if (or (= Msg "prop:discard") (= Msg "prop:overrun"))
-                                  [skip Msg]
-                                  [err Msg]))))
+                              (if (= Msg "prop:discard") [skip Msg] [err Msg]))))
           (cases (= (hd GenRes) skip)
                    (run-trials Name Seed Trials I (+ Discards 1) MaxDiscards Rng Gen Pred)
                  (= (hd GenRes) err)
-                   (error "prop: generator raised in ~A: ~A" Name (hd (tl GenRes)))
+                   (if (= (hd (tl GenRes)) "prop:overrun")
+                       (overrun Name)
+                       (error "prop: generator raised in ~A: ~A" Name (hd (tl GenRes))))
                  true
                    (let Val (hd (tl GenRes))
                         PredRes (trap-error (if (Pred Val) [ok ""] [fail ""])
@@ -679,10 +681,12 @@
   Count Discards MaxDiscards Rng Gen Acc ->
     (if (> Discards MaxDiscards)
         (error "prop: sample exceeded ~A discarded draws" MaxDiscards)
-        (let S (draw-stream Rng 2048)
+        (let S (draw-stream Rng (max-draws))
              Res (trap-error [ok (Gen S)]
                    (/. E (let Msg (error-to-string E)
-                           (if (or (= Msg "prop:discard") (= Msg "prop:overrun")) [skip none] (simple-error Msg)))))
+                           (cases (= Msg "prop:discard") [skip none]
+                                  (= Msg "prop:overrun") (overrun "sample")
+                                  true (simple-error Msg)))))
           (if (= (hd Res) skip)
               (sample-loop Count (+ Discards 1) MaxDiscards Rng Gen Acc)
               (sample-loop (- Count 1) Discards MaxDiscards Rng Gen [(hd (tl Res)) | Acc])))))
@@ -690,53 +694,60 @@
 \\ ---------------------------------------------------------------------------
 \\ Types and declarations for typed clients.
 
+\\ A generator is a function of the choices it draws from, which the declarations below write in the
+\\ long form, as declare keeps a type as it is written; (result A) is what a property over values of
+\\ type A gave, which only check and check-seed make.
+(synonyms (gen A) (choices --> A))
+
 (datatype t
   X : passed;
   ___________________
-  X : (- result);
+  X : (- (result A));
 
   X : failed;
   ___________________
-  X : (- result);)
+  X : (- (result A));)
 
-(declare passed? [result --> boolean])
-(declare failed? [result --> boolean])
-(declare name [result --> string])
-(declare trials [result --> fixnum])
-(declare seed [result --> fixnum])
-(declare trial [result --> fixnum])
-(declare original [result --> A])
-(declare shrunk [result --> A])
-(declare error-text [result --> string])
-(declare format [result --> string])
+(declare draw-nat [choices --> [fixnum --> fixnum]])
 
-(declare check [string --> [fixnum --> [[gen A] --> [[A --> boolean] --> result]]]])
-(declare check-seed [string --> [fixnum --> [fixnum --> [[gen A] --> [[A --> boolean] --> result]]]]])
-(declare sample [fixnum --> [fixnum --> [[gen A] --> [list A]]]])
+(declare passed? [[result A] --> boolean])
+(declare failed? [[result A] --> boolean])
+(declare name [[result A] --> string])
+(declare trials [[result A] --> fixnum])
+(declare seed [[result A] --> fixnum])
+(declare trial [[result A] --> fixnum])
+(declare original [[result A] --> A])
+(declare shrunk [[result A] --> A])
+(declare error-text [[result A] --> string])
+(declare format [[result A] --> string])
 
-(declare prop.bool [--> [gen boolean]])
-(declare prop.fixnum [--> [gen fixnum]])
-(declare prop.fixnum-range [fixnum --> [fixnum --> [gen fixnum]]])
-(declare prop.float [--> [gen float]])
-(declare prop.finite-float [--> [gen float]])
-(declare prop.byte [--> [gen fixnum]])
-(declare prop.bytes [fixnum --> [gen buffer.storage]])
-(declare prop.view [fixnum --> [gen buffer.view]])
-(declare prop.string [fixnum --> [gen string]])
-(declare prop.ascii [fixnum --> [gen string]])
-(declare prop.symbol [--> [gen symbol]])
+(declare check [string --> [fixnum --> [[choices --> A] --> [[A --> boolean] --> [result A]]]]])
+(declare check-seed [string --> [fixnum --> [fixnum --> [[choices --> A] --> [[A --> boolean] --> [result A]]]]]])
+(declare sample [fixnum --> [fixnum --> [[choices --> A] --> [list A]]]])
 
-(declare constant [A --> [gen A]])
-(declare one-of [[list [gen A]] --> [gen A]])
-(declare frequency [[list [fixnum * [gen A]]] --> [gen A]])
-(declare prop.map [[A --> B] --> [[gen A] --> [gen B]]])
-(declare prop.bind [[gen A] --> [[A --> [gen B]] --> [gen B]]])
-(declare such-that [[A --> boolean] --> [[gen A] --> [gen A]]])
-(declare prop.pair [[gen A] --> [[gen B] --> [gen [A * B]]]])
-(declare prop.list [fixnum --> [[gen A] --> [gen [list A]]]])
-(declare prop.list-of-length [fixnum --> [[gen A] --> [gen [list A]]]])
-(declare prop.vector [fixnum --> [[gen A] --> [gen [vector A]]]])
-(declare prop.option [[gen A] --> [gen [option.t A]]])
+(declare prop.bool [--> [choices --> boolean]])
+(declare prop.fixnum [--> [choices --> fixnum]])
+(declare prop.fixnum-range [fixnum --> [fixnum --> [choices --> fixnum]]])
+(declare prop.float [--> [choices --> float]])
+(declare prop.finite-float [--> [choices --> float]])
+(declare prop.byte [--> [choices --> fixnum]])
+(declare prop.bytes [fixnum --> [choices --> buffer.storage]])
+(declare prop.view [fixnum --> [choices --> buffer.view]])
+(declare prop.string [fixnum --> [choices --> string]])
+(declare prop.ascii [fixnum --> [choices --> string]])
+(declare prop.symbol [--> [choices --> symbol]])
+
+(declare constant [A --> [choices --> A]])
+(declare one-of [[list [choices --> A]] --> [choices --> A]])
+(declare frequency [[list [fixnum * [choices --> A]]] --> [choices --> A]])
+(declare prop.map [[A --> B] --> [[choices --> A] --> [choices --> B]]])
+(declare prop.bind [[choices --> A] --> [[A --> [choices --> B]] --> [choices --> B]]])
+(declare such-that [[A --> boolean] --> [[choices --> A] --> [choices --> A]]])
+(declare prop.pair [[choices --> A] --> [[choices --> B] --> [choices --> [A * B]]]])
+(declare prop.list [fixnum --> [[choices --> A] --> [choices --> [list A]]]])
+(declare prop.list-of-length [fixnum --> [[choices --> A] --> [choices --> [list A]]]])
+(declare prop.vector [fixnum --> [[choices --> A] --> [choices --> [vector A]]]])
+(declare prop.option [[choices --> A] --> [choices --> [option.t A]]])
 
 (preclude [cstream.%match])
 

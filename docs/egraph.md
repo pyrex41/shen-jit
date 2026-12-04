@@ -42,6 +42,7 @@ Pattern variables in rewrite rules are symbols starting with `?` (such as `?x`, 
 | `(egraph.rule-if Name Lhs Rhs Guard)` | Guarded rewrite (`Guard G Subst -> boolean`) |
 | `(egraph.rule-fn Name Lhs RhsFn)` | Dynamic rewrite (`RhsFn G Subst -> Term` or `none`) |
 | `(egraph.ematch G Pat Id)` | All substitutions `[[?var | ClassId] ...]` matching `Pat` at `Id` |
+| `(egraph.binding Sub ?x)` | The e-class a substitution binds `?x` to, as a guard or a dynamic rule reads it |
 | `(egraph.saturate! G Rules MaxIters MaxNodes)` | Run bounded batch saturation; returns a `saturation-t` (`saturated?`, `reason`, `iterations`, `nodes`, `classes`) |
 | `(egraph.extract G Id CostFn)` | Extract the lowest-cost finite term (`CostFn Op ChildCosts -> fixnum`) |
 | `(egraph.ast-size Op ChildCosts)`, `(egraph.ast-depth Op ChildCosts)` | Built-in cost functions |
@@ -64,3 +65,9 @@ true
   checked with `egraph.valid?`, `egraph.counterexample?`, `egraph.unknown?`,
   `egraph.counterexample-model`, and `egraph.unknown-reason`.
 - `(egraph.verify-rules Rules)` returns all rules in `Rules` that did not verify as valid.
+- A pattern variable is the formula's variable of the same name, `?x`, and an atom `x` is a variable apart from it:
+  hypotheses name them so, as in `(egraph.verify-rule-under [[= ?y 0]] Rule)`, and so does a counterexample's model.
+
+In typed code a substitution is an `egraph.subst` and an e-node an `egraph.enode`, read through `egraph.binding` and
+the `egraph.enode-` functions. An analysis's data has no type: `egraph.new-with`, `egraph.class-data` and
+`egraph.rule-rhs`, which gives a dynamic rule's function, are for untyped code.

@@ -168,6 +168,24 @@
       (prop-test.check "MAX_FIXNUM bug shrunk to MAX" 2305843009213693951 (prop.shrunk R))
       (prop-test.check "MAX_FIXNUM error" "integer overflow" (prop.error-text R))))
 
+\\ 8. A candidate on which the generator raises is not the failure: the shrinker passes over it.
+(let G (prop.map (/. X (if (and (>= X 2) (<= X 40)) (error "no value between 2 and 40") X))
+                 (prop.fixnum-range 0 100000))
+     R (prop.check "shrink past a generator error" 200 G (/. X (< X 50)))
+  (do (prop-test.check "generator error: shrunk to 50" 50 (prop.shrunk R))
+      (prop-test.check "generator error: no error text" "" (prop.error-text R))))
+
+\\ 9. Floats are floats, -0.0 among them, though the reader gives the integer 2 for 2.0.
+(let Xs (prop.sample 5 2000 (prop.float))
+  (do (prop-test.check "float: no fixnums" true (prop-test.all? (/. X (not (shen-jit.fixnum? X))) Xs))
+      (prop-test.check "float: -0.0 drawn" true (prop-test.any? (/. X (= (make-string "~A" X) "-0.0")) Xs))))
+
+\\ 10. Large values are drawn, and one that takes too many draws is refused, not left out.
+(let Lengths (map (fn shen-jit.bytes-length) (prop.sample 1 300 (prop.bytes 4000)))
+  (do (prop-test.check "bytes 4000: some longer than 3000" true (prop-test.any? (/. N (> N 3000)) Lengths))
+      (prop-test.refused "too many draws refused"
+        (freeze (prop.check "huge" 3 (prop.list-of-length 70000 (prop.bool)) (/. X true))))))
+
 \\ ---------------------------------------------------------------------------
 \\ SMT-guided seeding (lib/prop/smt.shen).
 

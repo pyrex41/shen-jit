@@ -7836,6 +7836,35 @@ The two facts that conditions on the network code lacked.
   49 bugs planted, of which the suite caught 45, the others changing only how long it takes. Where a product would leave the fixnums, the operation raises, and nothing after it runs: the proof is of what is left.
 - **Not run:** Linux, Windows and x86-64, where CI runs the suite.
 
+### Property tests and e-graphs (2026-12-04, Apple M3 Max)
+
+- **Built:** `lib/prop.shen`, properties over generated values that shrink by their choices: a generator draws
+  bounded integers, which are recorded, and shrinking deletes, zeroes and halves them and runs the generator again, so
+  `map`, `bind`, `such-that` and lists shrink with no shrinker of their own. `lib/prop/smt.shen` draws inputs from
+  formulas over `smt`. `lib/egraph.shen` holds e-graphs, with bounded equality saturation and extraction, and
+  `lib/egraph/smt.shen` checks a rule over linear integer terms with `smt`. All Shen alone.
+- **What a review found, fixed the same day.**
+  - The shrinker took a choice on which the generator raised for one that showed the failure: with a generator that
+    raises for 2 to 40 and the property "below 50", a failure at 44222 came out as the generator's error on no value.
+    It shrinks to 50 now.
+  - `prop.float` gave fixnums for 19 of 400 values, its edges written `0.0` and `2.0`, which the reader reads as
+    integers, and never -0.0. Each edge is made a float now.
+  - A value had at most 2048 draws, and a trial past that was dropped as a discard: `(prop.bytes 4000)` gave none
+    longer than 1019 bytes in 300 samples, and a property "shorter than 1100" passed. Now 65,536, and past that the
+    run raises; the same samples reach 3956.
+  - Typed declarations: a result's shrunk value had any type, `prop/smt`'s models were declared as tuples but built
+    as pairs, and `egraph`'s `extract`, `simplify`, `ematch` and guarded rules had none. A result is now
+    `(prop.result A)`, and models and substitutions are read through `prop.smt-value` and `egraph.binding`. An
+    analysis's data stays untyped, as `egraph.t` has no place for its type.
+  - `egraph/smt` dropped the `?` of a pattern variable, so `?x` and an atom `x` were one variable, and `[- ?x x] -> 0`
+    checked as valid. Pattern variables keep it now, in hypotheses and models too.
+  - Neither suite ran in CI, whose matrix lists its suites itself.
+- **Checked:** `egraph.simplify`, with 11 sound rules among them distributing and factoring, kept the value of 300
+  terms that `prop` generated, at two points each.
+- **Left as it is: the root of a union.** `union!` keeps the smaller id and puts the other class's nodes and parents
+  in front, so merging a large class into a smaller id is quadratic: a chain of 8000 unions takes 0.051 s that way
+  and 0.0016 s the other. Saturation mostly merges a new, small class into an old one, the cheap way.
+
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
 - **Image and startup.** The image is 1,339,584 bytes against 1,179,472 (+14%), most of it the lowerer, whose

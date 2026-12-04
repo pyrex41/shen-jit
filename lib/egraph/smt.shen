@@ -2,6 +2,8 @@
 \\
 \\ Translates an egraph.rule over linear integer terms (+, -, *, fixnum constants, ?vars) into an
 \\ smt.formula and checks validity via lib/smt.shen. Rejects unsound rules with a concrete model.
+\\ A pattern variable is the formula's variable of the same name, ?x, apart from an atom x, which
+\\ is a variable too: hypotheses and models name them so.
 
 (shen.x.namespace egraph
   (use shen-jit)
@@ -26,14 +28,8 @@
   R -> (inconclusive.reason R) where (inconclusive? R)
   R -> (error "egraph: ~S has no unknown reason" R))
 
-\\ Strip leading '?' from a pattern variable symbol for SMT variable naming.
 (define pat->term
-  X -> (let S (str X)
-         (if (and (> (shen-jit.bytes-length S) 1) (= (shen-jit.u8 S 0) 63))
-             (intern (shen-jit.bytes->string S 1 (- (shen-jit.bytes-length S) 1)))
-             X))
-      where (symbol? X)
-  N -> N where (shen-jit.fixnum? N)
+  X -> X where (or (symbol? X) (shen-jit.fixnum? X))
   [+ A B] -> [+ (pat->term A) (pat->term B)]
   [- A B] -> [- (pat->term A) (pat->term B)]
   [- A] -> [- (pat->term A)]

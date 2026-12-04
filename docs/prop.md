@@ -58,7 +58,14 @@ zeroes chunks, and binary-searches individual draws toward `0`, so `prop.map`, `
 | `(prop.trial R)`, `(prop.original R)`, `(prop.shrunk R)`, `(prop.error-text R)` | Failure accessors |
 | `(prop.format R)` | One-line human-readable summary |
 
-An uncaught error raised by `Pred` counts as a failure, is shrunk, and is recorded in `prop.error-text`.
+An uncaught error raised by `Pred` counts as a failure, is shrunk, and is recorded in `prop.error-text`. An error
+the generator raises stops the run as the generator's; while shrinking, a choice on which the generator raises is
+passed over. One value may take up to 65,536 draws, as `(prop.bytes N)` of up to about 32,000 bytes does: a value
+that needs more stops the run, saying so, rather than being left out.
+
+In typed code, `(prop.gen A)` is `(prop.choices --> A)`, so a generator of one's own is a function that calls
+`(prop.draw-nat S Limit)`, and `prop.check` gives a `(prop.result A)`, whose `prop.original` and `prop.shrunk` are
+of type `A`.
 
 ## SMT seeding (`prop/smt`)
 
@@ -68,9 +75,10 @@ preconditions:
 ```repl
 (0-) (prop.smt-models [[<= 0 start] [<= start end] [<= end len] [= [- end start] 12] [<= len 100]]
        [start end len] 1 3)
-[[[start | 0] [end | 12] [len | 12]] [[start | 1] [end | 13] [len | 13]] [[start | 2] [end | 14] [len | 14]]]
+[[[start | 0] [end | 12] [len | 12]] [[start | 1] [end | 13] [len | 13]] [[start | 0] [end | 12] [len | 24]]]
 ```
 
 - `(prop.smt-models Formulas Vars Seed Count)` returns up to `Count` distinct models as alists `[[Var | Val] ...]`.
 - `(prop.smt-gen Formulas Vars PoolSize)` returns a `prop.gen` drawing from a pool of satisfying models.
-- `(prop.smt-value Var Model)` reads `Var`'s integer value from a model alist.
+- `(prop.smt-value Var Model)` reads `Var`'s integer value from a model alist. In typed code a model is a
+  `prop.smt-model`, read only through `prop.smt-value`.

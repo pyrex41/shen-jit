@@ -128,10 +128,10 @@
 
 (let G (egraph.new-with (fn eg-test.const-make) (fn eg-test.const-merge))
      FoldRule (egraph.rule-fn "fold-const" ?x
-                (/. Gr Sub (let D (egraph.class-data Gr (tl (assoc ?x Sub)))
+                (/. Gr Sub (let D (egraph.class-data Gr (egraph.binding Sub ?x))
                              (if (cons? D) (hd (tl D)) none))))
      SafeDiv (egraph.rule-if "div-self-nonzero" [/ ?x ?x] 1
-               (/. Gr Sub (let D (egraph.class-data Gr (tl (assoc ?x Sub)))
+               (/. Gr Sub (let D (egraph.class-data Gr (egraph.binding Sub ?x))
                             (and (cons? D) (not (= (hd (tl D)) 0))))))
      Root1 (egraph.add G [+ [* 2 [+ 3 4]] 1])
      Root2 (egraph.add G [/ [+ 2 3] 5])
@@ -198,18 +198,20 @@
      V3 (egraph.verify-rule R3)
      VBad (egraph.verify-rule RBad)
      VCondFail (egraph.verify-rule RCond)
-     VCondOk (egraph.verify-rule-under [[= y 0]] RCond)
+     VCondOk (egraph.verify-rule-under [[= ?y 0]] RCond)
   (do (eg-test.check "add-zero valid" true (egraph.valid? V1))
       (eg-test.check "dist valid" true (egraph.valid? V2))
       (eg-test.check "cancel valid" true (egraph.valid? V3))
       (eg-test.check "bad-dist refuted" true (egraph.counterexample? VBad))
       (let M (egraph.counterexample-model VBad)
-           X (smt.integer M x)
-           Y (smt.integer M y)
+           X (smt.integer M ?x)
+           Y (smt.integer M ?y)
         (eg-test.check "bad-dist model actually differs" false (= (* 2 (+ X Y)) (+ (* 2 X) Y))))
       (eg-test.check "drop-y refuted without hyp" true (egraph.counterexample? VCondFail))
       (eg-test.check "drop-y valid under y=0" true (egraph.valid? VCondOk))
       (eg-test.check "verify-rules all valid" [] (egraph.verify-rules [R1 R2 R3]))
-      (eg-test.check "verify-rules catches 1 bad" 1 (length (egraph.verify-rules [R1 RBad R2])))))
+      (eg-test.check "verify-rules catches 1 bad" 1 (length (egraph.verify-rules [R1 RBad R2])))
+      (eg-test.check "?x and the atom x differ" true
+                     (egraph.counterexample? (egraph.verify-rule (egraph.rule "minus-self" [- ?x x] 0))))))
 
 (output "~A passed, ~A failed (egraph)~%" (value eg-test.*passed*) (value eg-test.*failed*))

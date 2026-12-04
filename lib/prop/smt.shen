@@ -8,7 +8,7 @@
   (use shen-jit)
   (use smt)
   (externals [none])
-  (export smt-models smt-gen smt-value)
+  (export smt-model smt-models smt-gen smt-value)
 
 \\ Read a variable's integer value from a model alist [[Var | Val] ...].
 (define smt-value
@@ -67,8 +67,9 @@
          Max (- (length Pool) 1)
       (/. S (nth (+ (draw-nat S Max) 1) Pool))))
 
-(declare smt-value [symbol --> [[list [symbol * fixnum]] --> fixnum]])
-(declare smt-models [[list smt.formula] --> [[list symbol] --> [fixnum --> [fixnum --> [list [list [symbol * fixnum]]]]]]])
-(declare smt-gen [[list smt.formula] --> [[list symbol] --> [fixnum --> [gen [list [symbol * fixnum]]]]]])
+\\ A model is an alist [[Var | Val] ...], which typed code reads only through smt-value: smt-model.
+(declare smt-value [symbol --> [smt-model --> fixnum]])
+(declare smt-models [[list smt.formula] --> [[list symbol] --> [fixnum --> [fixnum --> [list smt-model]]]]])
+(declare smt-gen [[list smt.formula] --> [[list symbol] --> [fixnum --> [choices --> smt-model]]]])
 
 )

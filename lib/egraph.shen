@@ -22,11 +22,11 @@
     class-count node-count class-nodes class-data
     \\ Rules, e-matching, saturation, extraction
     rule-t rule rule-if rule-fn rule-name rule-lhs rule-rhs
-    ematch saturate!
+    subst binding ematch saturate!
     saturation-t saturated? reason iterations nodes classes
     extract ast-size ast-depth simplify
     \\ Helpers for e-class analyses
-    enode-leaf? enode-atom enode-op enode-children)
+    enode enode-leaf? enode-atom enode-op enode-children)
 
 \\ ---------------------------------------------------------------------------
 \\ Data structures.
@@ -414,12 +414,14 @@
   G [P | Ps] [C | Cs] Substs ->
     (ematch-args G Ps Cs (ematch-pat G P (find G C) Substs)))
 
+\\ The e-class a substitution binds a pattern variable to.
+(define binding
+  Sub Var -> (let Found (assoc Var Sub)
+               (if (cons? Found) (tl Found) (error "egraph: unbound pattern variable ~S" Var))))
+
 \\ Instantiate RHS pattern under substitution Sub, adding nodes into G.
 (define instantiate
-  G Pat Sub ->
-    (let Found (assoc Pat Sub)
-      (if (cons? Found) (find G (tl Found)) (error "egraph: unbound pattern variable ~S" Pat)))
-      where (pvar? Pat)
+  G Pat Sub -> (find G (binding Sub Pat)) where (pvar? Pat)
   G [Op | Args] Sub -> (let Cs (instantiate-each G Args Sub)
                          (add-enode G [node Op | Cs]))
   G Atom _ -> (add-enode G [leaf Atom]))
@@ -618,8 +620,16 @@
   ___________________________________
   [Op | Args] : (- pattern);)
 
+\\ A substitution, [[?var | ClassId] ...], and an e-node are read through binding and the enode-
+\\ functions. An analysis's data has no type here: new-with, class-data and rule-rhs, which gives a
+\\ rule-fn's function, are for untyped code.
 (declare new [--> t])
 (declare graph? [A --> boolean])
+(declare class-nodes [t --> [fixnum --> [list enode]]])
+(declare enode-leaf? [enode --> boolean])
+(declare enode-atom [enode --> pattern])
+(declare enode-op [enode --> symbol])
+(declare enode-children [enode --> [list fixnum]])
 (declare find [t --> [fixnum --> fixnum]])
 (declare add [t --> [pattern --> fixnum]])
 (declare union! [t --> [fixnum --> [fixnum --> fixnum]]])
@@ -628,7 +638,12 @@
 (declare class-count [t --> fixnum])
 (declare node-count [t --> fixnum])
 (declare rule [string --> [pattern --> [pattern --> rule-t]]])
+(declare rule-if [string --> [pattern --> [pattern --> [[t --> [subst --> boolean]] --> rule-t]]]])
+(declare rule-fn [string --> [pattern --> [[t --> [subst --> pattern]] --> rule-t]]])
 (declare rule-name [rule-t --> string])
+(declare rule-lhs [rule-t --> pattern])
+(declare binding [subst --> [symbol --> fixnum]])
+(declare ematch [t --> [pattern --> [fixnum --> [list subst]]]])
 (declare saturate! [t --> [[list rule-t] --> [fixnum --> [fixnum --> saturation-t]]]])
 (declare saturated? [saturation-t --> boolean])
 (declare reason [saturation-t --> symbol])
@@ -637,6 +652,8 @@
 (declare classes [saturation-t --> fixnum])
 (declare ast-size [A --> [[list fixnum] --> fixnum]])
 (declare ast-depth [A --> [[list fixnum] --> fixnum]])
+(declare extract [t --> [fixnum --> [[pattern --> [[list fixnum] --> fixnum]] --> pattern]]])
+(declare simplify [pattern --> [[list rule-t] --> [fixnum --> [fixnum --> [[pattern --> [[list fixnum] --> fixnum]] --> pattern]]]]])
 
 (preclude [eclass.%match graph.%match rule-rec.%match saturation.%match])
 

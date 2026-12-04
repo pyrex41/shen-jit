@@ -17,6 +17,19 @@
        (and (egraph.valid? (egraph.verify-rule Good))
             (egraph.counterexample? (egraph.verify-rule Bad)))))
 
+\\ Saturation and extraction, a guarded rule reading its substitution, and e-matching.
+(define egraph-typed.simplify
+  {--> boolean}
+  -> (let Rules [(egraph.rule "add0" [+ ?x 0] ?x)
+                 (egraph.rule-if "sub-self" [- ?x ?y] 0
+                   (/. G Sub (egraph.equiv? G (egraph.binding Sub ?x) (egraph.binding Sub ?y))))]
+          G (egraph.new)
+          Root (egraph.add G [+ [- a a] 0])
+          _ (egraph.saturate! G Rules 10 100)
+       (and (= (egraph.extract G Root (fn egraph.ast-size)) 0)
+            (= (egraph.simplify [+ b 0] Rules 10 100 (fn egraph.ast-size)) b)
+            (= (length (egraph.ematch G [+ ?x 0] Root)) 1))))
+
 (define egraph-typed.all
   {--> boolean}
-  -> (and (egraph-typed.run) (egraph-typed.verify)))
+  -> (and (egraph-typed.run) (egraph-typed.verify) (egraph-typed.simplify)))

@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `prop`, property tests over generated values that shrink by the choices that made them, with `prop/smt` drawing inputs that satisfy formulas, and `egraph`, e-graphs with bounded equality saturation and extraction, with `egraph/smt` checking rewrite rules over linear integers.
+
 ### Fixed
 
 - A definition calling `shen-jit.copy-bytes` a dozen times or more no longer crashes the JIT as it compiles it.
