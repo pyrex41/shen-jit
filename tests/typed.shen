@@ -445,6 +445,9 @@
 (typed.check "one more than a fixnum below another" [true true false true]
   [(typed.has? word+ loop-count) (typed.has? fix+ loop-count) (typed.has? word+ loop-up) (typed.has? fix+ loop-up)])
 (typed.check "up to the largest fixnum" 2 (loop-count 2305843009213693949 2305843009213693951 0))
+(typed.check "bounds at the edges of the fixnums" [-2305843009213693945 0 0 5 0]
+  [(loop-far-below 5) (loop-far-below -200) (loop-above-greatest 7) (loop-past-greatest 2305843009213693951 5)
+   (loop-past-greatest 0 0)])
 (typed.check "shifts in registers, as the primitives" [true true]
   [(typed.has? word-shl loop-shifts)
    (= (loop-shifts 5 -9) [(shen-jit.shift-left 5 3) (shen-jit.shift-right -9 2) (shen-jit.shift-left 5 61)

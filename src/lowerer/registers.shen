@@ -236,7 +236,7 @@
 
 \\ [I K G] where C, through the lets of inlining, holds as Truth says wherever variable I is at or
 \\ above K, not negative, the least such: where I is at or above the constant E, or above it or not
-\\ equal to it, E + 1, or 0 where that is negative. G is the greatest fixnum.
+\\ equal to it, E + 1, or 0 where that is negative; none where I is above the greatest fixnum, G.
 (define head-floor
   As [let inlining _ C] Truth -> (head-floor As C Truth)
   As [let X [var Y] C] Truth -> (head-floor [[X | (alias-root Y As)] | As] C Truth)
@@ -260,7 +260,7 @@
 
 (define floor-at
   As I E D -> [(alias-root I As) (if (> (+ E D) 0) (+ E D) 0) [const 2305843009213693951]]
-      where (and (number? D) (integer? E) (shen-jit.fixnum? E))
+      where (and (number? D) (integer? E) (shen-jit.fixnum? E) (or (= D 0) (< E 2305843009213693951)))
   _ _ _ _ -> [])
 
 \\ The Ls of Found, each [C L], whose C is Off.
@@ -313,12 +313,12 @@
   _ _ -> false)
 
 \\ Whether G, through the lets of inlining, tests that X is at least a constant, K + 1 or less, where
-\\ L is [less X K].
+\\ L is [less X K]: W at most K, or W less 1 is K, as K + 1 is past the fixnums for the greatest.
 (define guards?
   As [let inlining _ G] L -> (guards? As G L)
   As [let Z [var Y] G] L -> (guards? [[Z | (alias-root Y As)] | As] G L)
-  As [prim <= [[const W] [var Z]]] [less X K] -> (and (integer? W) (<= W (+ K 1)) (= (alias-root Z As) X))
-  As [prim >= [[var Z] [const W]]] [less X K] -> (and (integer? W) (<= W (+ K 1)) (= (alias-root Z As) X))
+  As [prim <= [[const W] [var Z]]] [less X K] -> (and (integer? W) (or (<= W K) (= (- W 1) K)) (= (alias-root Z As) X))
+  As [prim >= [[var Z] [const W]]] [less X K] -> (and (integer? W) (or (<= W K) (= (- W 1) K)) (= (alias-root Z As) X))
   _ _ _ -> false)
 
 (define limit-in?
@@ -2031,7 +2031,9 @@
 
 (define lowest-of
   Env [var P] [const E] D -> (let Ws (word-of Env P)
-                               (if (and (cons? Ws) (integer? E) (shen-jit.fixnum? E)) [(hd Ws) (+ E D)] []))
+                               (if (and (cons? Ws) (integer? E) (shen-jit.fixnum? E) (or (= D 0) (< E 2305843009213693951)))
+                                   [(hd Ws) (+ E D)]
+                                   []))
   Env [var P] E 1 -> (let Ws (word-of Env P)
                        (if (and (cons? Ws) (word-kind? Env E) (exact? Env E)) [(hd Ws) above] []))
   _ _ _ _ -> [])
@@ -2043,9 +2045,11 @@
                      (and (cons? Floor) (integer? K) (>= K 0) (floor-allows? (tl Floor) K)))
   _ _ _ -> false)
 
+\\ Low less K is a fixnum where Low is at least the least fixnum plus K, which is one for K not negative.
+\\ The least fixnum is written as a difference: as a literal, a host other than Shen/Scheme reads a float.
 (define floor-allows?
   above K -> (<= K 1)
-  Low K -> (shen-jit.fixnum? (- Low K)))
+  Low K -> (and (shen-jit.fixnum? K) (>= Low (+ (- -2305843009213693951 1) K))))
 
 \\ The word register that C being Truth leaves unknown and C being the other finds below a fixnum,
 \\ when it may be past the greatest one, as a parameter stepped unchecked may be (word-op-of); else

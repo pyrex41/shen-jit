@@ -217,3 +217,17 @@
   I N Acc Last -> (fx+ Acc Last) where (fx>= I N)
   I N Acc Last -> (let Y (fx+ Acc 1)
                     (loop-renamed (fx+ I 1) N (let X Y (if (fx> X 3) 7 (fx* I 100))) Y)))
+
+\\ Tests at the edges of the fixnums, whose bounds the lowerer works out as it compiles, where one
+\\ more than the greatest, or the least less a step, is past them: a step down from a floor near the
+\\ least fixnum, a test above the greatest, and a loop that goes round above it.
+(define loop-far-below {fixnum --> fixnum}
+  I -> (fx- I 2305843009213693950) where (fx>= I -100)
+  _ -> 0)
+
+(define loop-above-greatest {fixnum --> fixnum}
+  I -> (fx- I 1) where (fx> I 2305843009213693951)
+  _ -> 0)
+
+(define loop-past-greatest {fixnum --> fixnum --> fixnum}
+  I Acc -> (if (fx> I 2305843009213693951) (loop-past-greatest (fx+ I 1) (fx+ Acc 1)) Acc))

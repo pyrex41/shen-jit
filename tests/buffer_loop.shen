@@ -74,6 +74,15 @@
 (define buffer-loop.sum32 {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
   V I N Acc -> (if (fx>= I N) Acc (buffer-loop.sum32 V (fx+ I 4) N (fx+ Acc (buffer.u32-be V I)))))
 
+\\ A test as field-offset's, of a field as wide as the greatest fixnum and one: a view is never that long.
+(define buffer-loop.widest {buffer.view --> fixnum --> fixnum}
+  V I -> (let Length (buffer.length V)
+           (if (and (fx<= 2305843009213693951 Length) (buffer.below? I (fx- Length 2305843009213693951)))
+               I
+               (error "buffer-loop: no such field"))))
+(define buffer-loop.sum-widest {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}
+  V I N Acc -> (if (fx>= I N) Acc (buffer-loop.sum-widest V (fx+ I 1) N (fx+ Acc (buffer-loop.widest V I)))))
+
 \\ A loop whose branch tests the view's type again, after reading it: its check goes, but its fields are
 \\ read in the loop.
 (define buffer-loop.typed-again {buffer.view --> fixnum --> fixnum --> fixnum --> fixnum}

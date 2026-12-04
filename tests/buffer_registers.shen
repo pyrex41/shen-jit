@@ -231,6 +231,10 @@
          (buffer-registers.error (freeze (buffer-loop.sum32 (buffer.from-string "abc") 0 1 0)))
          (buffer-registers.error (freeze (buffer-loop.sum16 V -2 2 0)))])))
 
+(buffer-registers.check "a field as wide as the greatest fixnum and one" [0 "buffer-loop: no such field"]
+  [(buffer-loop.sum-widest (buffer.from-string "ab") 0 0 0)
+   (buffer-registers.error (freeze (buffer-loop.sum-widest (buffer.from-string "ab") 0 1 0)))])
+
 (let Is (buffer-registers.instructions buffer-loop.pairs)
   (buffer-registers.check "two reads of one view a round, both checks and lengths out of the loop" [false false 194]
     [(buffer-registers.inlines? buffer.check (buffer-registers.in-loop Is))

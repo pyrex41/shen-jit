@@ -1345,6 +1345,20 @@ cannot. The kernel suite is the kernel's `tests/runme.shen`; the stlib install l
     but not `normalise.shen`'s, so the `none` that `negated-test` gave was not the one `negated-last` compared it
     with. Every `and` then took the new clause, and stage 0 looped with `value-h` and `expr` handing
     `shen-jit.lower.none` to each other. `normalise.shen` lists `none` now.
+- **Bounds at the edges of the fixnums, as the lowerer compiles** (2026-12-04). From an outside agent's review. The
+  floors that let typed code step a register unchecked, the narrowing's floor from a loop's head test, and its guard
+  of a field test, worked out E + 1, K + 1 and Low − K with the lowerer's own arithmetic, which raises past the
+  fixnums. A typed definition loaded sealed that tested `(fx> I 2305843009213693951)`, stepped 2305843009213693950
+  below a floor of −100, went round above the greatest fixnum, or tested a field as `field-offset` does with a
+  constant of the greatest fixnum failed with "integer overflow", where 0.13 loaded the first three. Each now tests
+  before it adds: above the greatest fixnum there is no floor, a guard compares W less 1 with K where W is above K,
+  and Low is compared with the least fixnum plus K. Only the lowerer's own functions are lowered otherwise.
+  `tests/typed/loops.shen` and `tests/buffer_loop.shen` have the four.
+  - **A trap on the way:** the least fixnum written as a literal, `-2305843009213693952`, is a float to a host that
+    is not Shen/Scheme, as its digits are past the fixnums before the sign applies (`docs/semantics.md`): the
+    lowerer compiled by the earlier release compared Low with `-2.3058430092136934e18`, 512 above it, and Shen/Scheme
+    with the integer, so the two hosts made different files, which CI's `shen-scheme-host` job checks. A second
+    review found it. It is `(- -2305843009213693951 1)` now.
 
 ### Sealing and inlining
 
