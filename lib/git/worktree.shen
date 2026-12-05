@@ -318,7 +318,7 @@
                  Staged (prepare-stage Repo (entries Set) Table (dictionary))
                  Keep (map (settle Repo) (remove-conflicting-entries Index Staged (stage-parents Staged) []))
                  All (shen.dict-fold (/. Key Value Acc (append Value Acc)) Staged Keep)
-              (finish-index! Repo Lock All))))))
+              (finish-index! Repo Lock (order-by (fn entry-before?) All)))))))
 
 (define same-entry?
   [] [] -> true
@@ -337,12 +337,13 @@
             (let Index (read-index Repo)
                  Head (index-table (head-index Repo) (dictionary))
                  Keep (map (settle Repo) (remove-staged Repo Index Paths Head Forced [] 0))
-              (finish-index! Repo Lock Keep))))))
+              (finish-index! Repo Lock (reverse Keep)))))))
 
 (define matching-path?
   _ [] -> false
   Name [Path | Rest] -> (or (covers? Name Path) (matching-path? Name Rest)))
 
+\\ The entries of the index left, backwards.
 (define remove-staged
   _ [] _ _ _ Acc Count ->
     (do (ensure (> Count 0) "path matches no index entries") Acc)

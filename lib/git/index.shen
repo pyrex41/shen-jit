@@ -191,9 +191,9 @@
          _ (serialize-entries B (repo.width Repo) Index)
       (with-digest (repo.width Repo) (buffer.finish B))))
 
+\\ Index is in the index's order, which each caller gives it as it can.
 (define finish-index!
-  Repo Lock Index ->
-    (finish-lock Lock (index-path Repo) (encode-index Repo (order-by (fn entry-before?) Index))))
+  Repo Lock Index -> (finish-lock Lock (index-path Repo) (encode-index Repo Index)))
 
 (define regular-index?
   [] -> true

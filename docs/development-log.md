@@ -9808,7 +9808,13 @@ relation of one tuple a key or rule that makes a string, as interned values must
     Sorting the 50,000 index entries took 34.2 → 20.9 ms, and an index write of them, which reads it (39 ms),
     sorts and encodes it (24 ms), would gain a tenth. This repository's 897 entries sort in 0.24 against 0.18
     ms, of a command that takes several. The sort that cost most needed no comparisons at all.
-  - Left: `restore` sorts the index it writes, and `finish-index!` sorts it again, 34 ms over 50,000 entries.
+- **The index sorted once when written** (2026-12-05, Apple M3 Max, against main 85dbfdc7 with its `lib/`).
+  `finish-index!` sorted every index it wrote, though `restore` had sorted its own to check that no path lies
+  under another, and `unstage` keeps the entries it does not remove in the order it read them, backwards. It
+  writes the index as given now: `add` sorts, as its new entries come from a dictionary, `restore` sorts once and
+  `unstage` reverses. One path unstaged and restored in the 50,000-entry index, each written to disk, nine times,
+  three rounds alternated: `unstage!` 134.7 to 136.8 → 92.3 to 95.0 ms, `restore-staged!` 197.9 to 201.1 → 155.1
+  to 157.9. Writing `unstage`'s entries backwards fails the Git suite, as Git refuses the index.
 
 ## Benchmark results
 
