@@ -209,10 +209,15 @@
                    (pair-of.n (pair-of.make 2 (buffer.new 2) (buffer.new 2)))])
 
 \\ ---------------------------------------------------------------------------
-\\ Shen/JIT's image, at the end of the executable that runs this: the trailer says where it starts.
+\\ Shen/JIT's image, at the end of the executable that runs this: the trailer says where it starts. A static
+\\ build cannot read it, as io/file calls C through the FFI, which such a build cannot load.
+
+(define codec-test.static?
+  (:result.err E) -> (= (io.error-message E) "foreign: this static build cannot load libraries")
+  _ -> false)
 
 (define codec-test.image
-  Path -> (result.let-ok File (io.read-file Path 268435456)
+  Read -> (result.let-ok File Read
             (let N (buffer.length File)
                  Trailer (codec-test.got (sjhi-trailer.parse File (- N 16)))
                  Length (word.to-fixnum (sjhi-trailer.length (hd (tl Trailer))))
@@ -226,10 +231,13 @@
                (= (codec-test.encoded (sjhi-header.encode H)) [ok (codec-test.bytes (buffer.slice File Start 120))])
                (sjhi-header.validate File (+ Start 1))])))
 
-(let Image (codec-test.image (value codec-test.*binary*))
-  (codec-test.check "the executable's image header" [ok ok true true 8 true true -1]
-                    [(nth 1 Image) (nth 2 Image) (= (nth 3 Image) (nth 5 Image)) (= (nth 4 Image) (nth 5 Image))
-                     (nth 6 Image) (nth 7 Image) (nth 8 Image) (nth 9 Image)]))
+(let Read (io.read-file (value codec-test.*binary*) 268435456)
+  (if (codec-test.static? Read)
+      (output "the executable's image header: skipped (a static build cannot load libraries)~%")
+      (let Image (codec-test.image Read)
+        (codec-test.check "the executable's image header" [ok ok true true 8 true true -1]
+                          [(nth 1 Image) (nth 2 Image) (= (nth 3 Image) (nth 5 Image)) (= (nth 4 Image) (nth 5 Image))
+                           (nth 6 Image) (nth 7 Image) (nth 8 Image) (nth 9 Image)]))))
 
 \\ ---------------------------------------------------------------------------
 \\ What a declaration may not say.
