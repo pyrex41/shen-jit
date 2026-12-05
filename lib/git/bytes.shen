@@ -218,19 +218,15 @@
   V B At End -> (let Start (buffer.offset-at V At (- End At))
                   (+ At (- (bytes.find (buffer.owner V) Start (+ Start (- End At)) B) Start))))
 
-(define split-at-byte
-  V B At End ->
-    (let Stop (find-byte V B At End)
-      (@p (buffer.string (buffer.slice V At (- Stop At))) Stop)))
+\\ The parts of S that the byte B separates.
+(define split
+  S B -> (split-loop S B 0 (size S) []))
 
 (define split-loop
   _ _ End End Rev -> (reverse Rev)
-  V B At End Rev ->
-    (let Part (split-at-byte V B At End)
-      (split-loop V B (if (= End (snd Part)) End (+ (snd Part) 1)) End [(fst Part) | Rev])))
-
-(define split
-  S B -> (let V (buffer.from-string S) (split-loop V B 0 (buffer.length V) [])))
+  S B At End Rev ->
+    (let Stop (bytes.find S At End B)
+      (split-loop S B (if (= Stop End) End (+ Stop 1)) End [(nth-byte S At (- Stop At)) | Rev])))
 
 (define prefix?
   Prefix Text ->
@@ -251,9 +247,8 @@
 
 (define partition-text
   S B ->
-    (let V (buffer.from-string S)
-         N (buffer.length V)
-         P (find-byte V B 0 N)
+    (let N (size S)
+         P (bytes.find S 0 N B)
       (@p (nth-byte S 0 P) (if (= P N) "" (nth-byte S (+ P 1) (- (- N P) 1))))))
 
 (define join-text

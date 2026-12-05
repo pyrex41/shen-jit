@@ -1,4 +1,5 @@
 (shen.x.namespace git
+  (use bytes)
   (use fs)
   (use buffer)
   (use option)
@@ -502,7 +503,7 @@
     (let Now (shen-jit.truncate (get-time unix))
          Author (format-person Repo "GIT_AUTHOR" Now)
          Committer (format-person Repo "GIT_COMMITTER" Now)
-         _ (ensure (and (not (= (trim Message) "")) (= (find-byte (buffer.from-string Message) 0 0 (size Message)) (size Message)))
+         _ (ensure (and (not (= (trim Message) "")) (= (bytes.find Message 0 (size Message) 0) (size Message)))
                    "empty or invalid commit message")
       (buffer.from-string
         (make-string "tree ~A~%~Aauthor ~A~%committer ~A~%~%~A"

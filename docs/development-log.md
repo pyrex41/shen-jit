@@ -9759,6 +9759,14 @@ relation of one tuple a key or rule that makes a string, as interned values must
   - **Rejected: comparing a pattern with no wildcard as bytes.** Making two strings to compare cost more than the
     match it skips: 14.3 → 14.9 ms.
   - Left: each native call of `fs` first asks the adapter its ABI by a foreign call.
+- **Strings scanned where they are** (2026-12-05, Apple M3 Max, against main 806eca96 with its `lib/`). `split`,
+  `partition-text`, `file-part?` and a commit message's check copied the string into a view to scan it, and
+  `split` sliced the view again for each part; `bytes.find` and `bytes.span` read a string as they read bytes.
+  `file-part?` tests for a NUL or a slash in one `span`, and lowercases a part to compare it with the names Git
+  keeps only when it is five bytes or fewer, as they are. 50,000 index paths of four parts, best of nine, three
+  rounds alternated: `split` 13.7 to 13.8 → 3.5 to 3.6 ms, `partition-text` 3.0 → 1.3, `checked-work-path`
+  46.1 to 46.4 → 23.6 to 23.8 (25.4 to 25.5 lowercasing every part), and `read-index` of an index of those
+  paths 72.8 to 73.3 → 50.6 to 53.7.
 
 ## Benchmark results
 

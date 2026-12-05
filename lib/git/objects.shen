@@ -1,4 +1,5 @@
 (shen.x.namespace git
+  (use bytes)
   (use fs)
   (use buffer)
   (use shen-jit)
@@ -117,12 +118,13 @@
       (do (ensure (= (fst Object) Kind) (make-string "~A is a ~A, expected ~A" Id (fst Object) Kind))
           (snd Object))))
 
+\\ A part of a path: not empty, without a NUL or a slash, and none of the names Git keeps, which
+\\ are five bytes at most.
 (define file-part?
   S ->
-    (let V (buffer.from-string S)
-         N (buffer.length V)
-      (and (> N 0) (not (element? (lowercase S) ["." ".." ".git" "git~1"]))
-           (= (find-byte V 0 0 N) N) (= (find-byte V 47 0 N) N))))
+    (let N (size S)
+      (and (> N 0) (= (bytes.span S 0 N (bytes.class [[1 46] [48 255]])) N)
+           (or (> N 5) (not (element? (lowercase S) ["." ".." ".git" "git~1"]))))))
 
 (define checked-name
   S -> (do (ensure (file-part? S) (make-string "unsupported or invalid Git pathname component ~S" S)) S))
