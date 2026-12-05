@@ -31,7 +31,7 @@
   rm --cached [-f] [--] PATH ...
   restore --staged [--source REVISION] [--] PATH ...
   commit [-m MESSAGE] [--allow-empty]
-  log [--oneline|--first-parent] [-n COUNT] [REVISION]
+  log [--oneline|--first-parent] [-n COUNT] [REVISION | BASE..REVISION]
   branch [NAME [REVISION]] | branch [-d|-D] NAME
   tag [NAME [REVISION]]
   switch [--detach] BRANCH-OR-REVISION
@@ -240,10 +240,29 @@
   {git.log-entry --> boolean}
   Entry -> (print-line (cn (first-bytes (git.log-entry.id Entry) 7) (cn " " (git.log-entry.subject Entry)))))
 
+\\ A..B as [A B], or [Spec] where Spec is not a range.
+(define range-sides
+  {string --> string --> (list string)}
+  Before "" -> [Before]
+  Before (@s "." "." After) -> [Before After]
+  Before (@s C After) -> (range-sides (cn Before C) After))
+
+\\ A side of a range, HEAD where it is left out.
+(define range-side
+  {git.repo --> string --> string}
+  Repo "" -> (git.resolve-revision Repo "HEAD")
+  Repo Spec -> (git.resolve-revision Repo Spec))
+
+(define log-range
+  {git.repo --> (list string) --> number --> boolean --> boolean}
+  Repo [Spec] N Single -> (git.each-commit Repo (git.resolve-revision Repo Spec) N Single (fn print-log-record))
+  Repo [Base Spec] N Single ->
+    (git.each-commit-between Repo (range-side Repo Base) (range-side Repo Spec) N Single (fn print-log-record))
+  _ _ _ _ -> (git-error "unsupported log range"))
+
 (define cli-log
   {git.repo --> (list string) --> number --> string --> boolean --> boolean}
-  Repo [] N Spec Single ->
-    (git.each-commit Repo (git.resolve-revision Repo Spec) N Single (fn print-log-record))
+  Repo [] N Spec Single -> (log-range Repo (range-sides "" Spec) N Single)
   R ["--oneline" | Rest] N Spec Single -> (cli-log R Rest N Spec Single)
   R ["--first-parent" | Rest] N Spec _ -> (cli-log R Rest N Spec true)
   R ["-n" N | Rest] _ Spec Single -> (cli-log R Rest (decimal N) Spec Single)

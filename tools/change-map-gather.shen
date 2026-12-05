@@ -388,29 +388,12 @@
 
 \\ Git
 
-\\ The commit Spec names.
+\\ The commit Spec names, past the tags that name tags.
 (define revision
-  Repo Spec -> (let Id (trap-error (git.resolve-revision Repo Spec) (/. E (die (cn "no commit " Spec))))
-                    Commit (peeled Repo Id)
-                 (if (= Commit none) (die (cn "no commit " Spec)) Commit)))
-
-(define peeled
-  Repo Id -> (let O (git.read-object Repo Id)
-               (cases (= (fst O) "commit") Id
-                      (= (fst O) "tag") (peeled Repo (header-value (buffer.string (snd O)) "object"))
-                      true none)))
+  Repo Spec -> (trap-error (git.resolve-revision Repo (cn Spec "^{commit}")) (/. E (die (cn "no commit " Spec)))))
 
 (define short
   Id -> (part Id 0 8))
-
-(define header-value
-  Text Key -> (header-in (lines Text) (cn Key " ")))
-
-(define header-in
-  [] _ -> ""
-  ["" | _] _ -> ""
-  [L | _] P -> (after L (size P)) where (prefix? P L)
-  [_ | Ls] P -> (header-in Ls P))
 
 (define commit-text
   Repo Id -> (buffer.string (snd (git.read-object Repo Id))))
@@ -420,67 +403,19 @@
   Text -> (let I (index-of "c#10;c#10;" Text 0)
             (if (< I 0) "" (after Text (+ I 2)))))
 
-\\ The first paragraph of a message, its lines joined, as git log's %s gives it.
-(define subject
-  Body -> (join-with " " (first-paragraph (lines Body))))
-
-(define first-paragraph
-  [] -> []
-  ["" | _] -> []
-  [L | Ls] -> [L | (first-paragraph Ls)])
-
-(define commit-time
-  Text -> (let Fields (reverse (pieces 32 (header-value Text "committer")))
-            (if (empty? (tl Fields)) 0 (hd (read-from-string (hd (tl Fields)))))))
-
-\\ Every commit Ids reach, themselves included, marked in Seen.
-(define mark-reached
-  _ [] Seen -> Seen
-  Repo [Id | Ids] Seen -> (mark-reached Repo Ids Seen) where (in? Seen Id)
-  Repo [Id | Ids] Seen -> (do (shen.dict-> Seen Id true)
-                              (mark-reached Repo (append (git.commit-parents Repo Id) Ids) Seen)))
-
-\\ The commits Head reaches and Base does not, oldest first, as git log --reverse Base..Head gives them: it
-\\ takes the newest by committer date of those reached, the first reached among equals, so that a line of
-\\ commits keeps its order whatever their dates.
-(define range-commits
-  Repo Base Head -> (let Out (mark-reached Repo [Base] (shen.dict 4096))
-                      (if (in? Out Head)
-                          []
-                          (do (shen.dict-> Out Head true)
-                              (date-walk Repo [(queued Repo Head 0)] 1 Out [])))))
-
-\\ A commit waiting in the walk: [Time Order Id].
-(define queued
-  Repo Id Order -> [(commit-time (commit-text Repo Id)) Order Id])
-
-(define date-walk
-  _ [] _ _ Acc -> Acc
-  Repo Queue Order Out Acc ->
-    (let Next (newest Queue (hd Queue))
-         Id (hd (tl (tl Next)))
-         Parents (filter (/. P (not (in? Out P))) (git.commit-parents Repo Id))
-         _ (map (/. P (shen.dict-> Out P true)) Parents)
-         Added (map (/. N (queued Repo (hd (tl N)) (hd N))) (numbered Parents Order))
-      (date-walk Repo (append (remove Next Queue) Added) (+ Order (length Parents)) Out [Id | Acc])))
-
-(define newest
-  [] Best -> Best
-  [[T O Id] | Q] [BT BO BId] -> (newest Q [T O Id]) where (or (> T BT) (and (= T BT) (< O BO)))
-  [_ | Q] Best -> (newest Q Best))
-
-(define numbered
-  [] _ -> []
-  [X | Xs] N -> [[N X] | (numbered Xs (+ N 1))])
-
-\\ What the change says of itself: a commit's message, or the subjects of several.
+\\ What the change says of itself: a commit's message, or the subjects of several, oldest first, as git log
+\\ --reverse Base..Head gives them.
 (define message
-  Repo Base Head -> (let Ids (range-commits Repo Base Head)
-                      (cases (empty? Ids) ""
-                             (empty? (tl Ids)) (cn (commit-body (commit-text Repo (hd Ids))) "c#10;")
-                             true (unlines (map (/. Id (make-string "~A ~A" (short Id)
-                                                         (subject (commit-body (commit-text Repo Id)))))
-                                                Ids)))))
+  Repo Base Head -> (let Found (vector 1)
+                         _ (vector-> Found 1 [])
+                         _ (git.each-commit-between Repo Base Head 100000000 false
+                             (/. E (vector-> Found 1 [E | (<-vector Found 1)])))
+                         Es (<-vector Found 1)
+                      (cases (empty? Es) ""
+                             (empty? (tl Es)) (cn (commit-body (commit-text Repo (git.log-entry.id (hd Es)))) "c#10;")
+                             true (unlines (map (/. E (make-string "~A ~A" (short (git.log-entry.id E))
+                                                                   (git.log-entry.subject E)))
+                                                Es)))))
 
 (define status-code
   "T" -> "M"

@@ -184,6 +184,11 @@ def exercise_library(root):
           _ (check (= (moved-to (git.fast-forward! Repo "main")) Second) "fast-forward")
           Seen (vector-> (vector 1) 1 [])
           _ (git.each-commit Repo Second 1 false (/. Entry (vector-> Seen 1 [Entry])))
+          Between (vector-> (vector 1) 1 [])
+          _ (git.each-commit-between Repo First Second 10 false
+              (/. Entry (vector-> Between 1 [Entry | (<-vector Between 1)])))
+          _ (check (= (map (fn git.log-entry.id) (<-vector Between 1)) [Second]) "commits between")
+          _ (check (and (git.ancestor? Repo First Second) (not (git.ancestor? Repo Second First))) "ancestor")
           Object (git.read-object Repo (git.resolve-revision Repo "HEAD~1:note"))
        (do (check (= (map (fn git.log-entry.id) (<-vector Seen 1)) [Second]) "commit history")
            (check (= (fst Object) "blob") "object type")
@@ -509,6 +514,9 @@ def exercise_log(root):
     assert_git_equal(repo, "log", "--oneline")
     assert_git_equal(repo, "log", "--oneline", "side")
     assert_git_equal(repo, "log", "--oneline", "--first-parent")
+    for spec in ("side..main", "main~2..side", "side..", "main~3..", "main.."):
+        assert_git_equal(repo, "log", "--oneline", spec)
+    assert_git_equal(repo, "log", "--oneline", "--first-parent", "-n", "2", "side..main")
     # Without a date given, a commit records the local time zone's offset, as Git's does.
     for zone, offset in (("IST-5:30", b"+0530"), ("NST3:30", b"-0330"), ("UTC0", b"+0000")):
         local = {"TZ": zone, "GIT_AUTHOR_DATE": "", "GIT_COMMITTER_DATE": ""}
@@ -518,7 +526,7 @@ def exercise_log(root):
             text = git(repo, "cat-file", "commit", spec)
             for role in (b"author", b"committer"):
                 assert re.search(rb"^" + role + rb" .* \d+ " + re.escape(offset) + rb"$", text, re.M), (zone, text)
-    print("PASS log order where commits share a time, subjects of two lines, and the local time zone")
+    print("PASS log order where commits share a time, ranges, subjects of two lines, and the local time zone")
 
 
 def exercise_bases_and_export(root):

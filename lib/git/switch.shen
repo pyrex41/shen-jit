@@ -7,7 +7,7 @@
   (use shen-jit)
   (import struct defstruct)
   (externals [directory file symlink])
-  (export switch! fast-forward! merge! merge-bases export-tree! create-branch! delete-branch!)
+  (export switch! fast-forward! merge! merge-bases ancestor? export-tree! create-branch! delete-branch!)
 
 (defstruct change (path : string) (before : (option.t entry)) (after : (option.t entry)))
 
@@ -254,6 +254,10 @@
            true (do (remember Seen Id true)
                     (reaches Repo Goal (append (commit-parents Repo Id) Todo) Seen))))
 
+\\ Whether the commit A is B or one of its ancestors.
+(define ancestor?
+  Repo A B -> (reaches Repo (as-commit Repo A) [(as-commit Repo B)] (dictionary)))
+
 (define fast-forward!
   Repo Spec ->
     (let Id (as-commit Repo (resolve-revision Repo Spec))
@@ -406,5 +410,6 @@
 (declare fast-forward! [repo --> [string --> merge-outcome]])
 (declare merge! [repo --> [string --> [string --> merge-outcome]]])
 (declare merge-bases [repo --> [string --> [string --> [list string]]]])
+(declare ancestor? [repo --> [string --> [string --> boolean]]])
 (declare export-tree! [repo --> [string --> [string --> number]]])
 )

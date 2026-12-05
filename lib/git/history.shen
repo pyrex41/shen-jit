@@ -1,7 +1,7 @@
 (shen.x.namespace git
   (use buffer)
   (import struct defstruct)
-  (export each-commit commit-subject log-entry log-entry.time log-entry.id log-entry.subject log-entry.parents)
+  (export each-commit each-commit-between commit-subject log-entry log-entry.time log-entry.id log-entry.subject log-entry.parents)
 
 \\ A commit as log shows it: its committer's time, ID, subject and parents.
 (defstruct log-entry (time : number) (id : string) (subject : string) (parents : (list string)))
@@ -61,11 +61,21 @@
   Entry Es -> [Entry | Es])
 
 (define each-commit
-  Repo Id Count FirstParent Visit ->
+  Repo Id Count FirstParent Visit -> (log-walk Repo [] Id Count FirstParent Visit))
+
+\\ The commits Id reaches and Base does not, in log order, as git log Base..Id shows them.
+(define each-commit-between
+  Repo Base Id Count FirstParent Visit -> (log-walk Repo [(as-commit Repo Base)] Id Count FirstParent Visit))
+
+\\ Seen starts with the commits Hidden reach, which the walk passes over.
+(define log-walk
+  Repo Hidden Id Count FirstParent Visit ->
     (let _ (ensure (and (integer? Count) (>= Count 0)) "invalid commit count")
-         Seen (dictionary)
+         Seen (mark-ancestors Repo Hidden (dictionary))
       (log-take Repo (log-load Repo [(as-commit Repo Id)] Seen []) Count FirstParent Seen Visit)))
 
 (declare each-commit [repo --> [string --> [number --> [boolean --> [[log-entry --> A] --> boolean]]]]])
+(declare each-commit-between
+  [repo --> [string --> [string --> [number --> [boolean --> [[log-entry --> A] --> boolean]]]]]])
 (declare commit-subject [string --> string])
 )

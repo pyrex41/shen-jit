@@ -54,11 +54,12 @@ git fsck --strict
 ```
 
 `status` reports short status; as in Git, an untracked directory shows as `dir/` unless `-uall`
-lists its files, and `-uno` leaves untracked files out. `log` defaults to oneline output. `diff`
-writes unified text patches, with hunks as Git makes them, and reports binary differences. A
-three-way merge combines changes at distinct paths, preserves both parents, and stops on
-overlapping changes or multiple merge bases, naming the paths. `repack` packs everything into one
-pack of full objects and removes the old packs and the loose copies. Local clone uses the source's
-branch and tags. Other source branches become `refs/remotes/origin/*` in a working clone.
+lists its files, and `-uno` leaves untracked files out. `log` defaults to oneline output, and takes
+a revision or a range `BASE..REVISION`. `diff` writes unified text patches, with hunks as Git makes
+them, and reports binary differences. A three-way merge combines changes at distinct paths,
+preserves both parents, and stops on overlapping changes or multiple merge bases, naming the paths.
+`repack` packs everything into one pack of full objects and removes the old packs and the loose
+copies. Local clone uses the source's branch and tags. Other source branches become
+`refs/remotes/origin/*` in a working clone.
 
 See the [Git library reference](../../docs/git.md) for the Shen API, supported formats, and limits.

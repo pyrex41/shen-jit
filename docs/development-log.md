@@ -8069,6 +8069,27 @@ share, and checked by the suites of each.
   value test. `http/head.shen` holds the classes, `token-range?`, `value-range?`, the trims, `field-colon` and
   `field-value`, and `field-values`, which `http/request` and curl's typed part both had; curl requires `http`. A
   response line checked whole is not checked again after its colon. 26 lines fewer.
+- **Not folded: the write loops of `curl`, `fs` and `process`.** Each writes a view to a sink with
+  `io.write-some` until it is all taken, which looks like `io.write-all`, but each adds what a write took to a
+  count kept across the whole stream, curl's `sink-state.written`, fs's copy state and process's collector
+  count, and keeps it where the sink raises: curl and fs trap the raise, and the error carries the bytes taken
+  before it. `io.write-all` gives the progress within its one view, and none where the sink raises. Put in their
+  place, the suites' sinks that fail after taking some bytes lost the count: process's "failed sink preserves
+  each acknowledged short write" got 0 for 5, and curl's "sink error preserves exact partial progress" 0 for 137.
+- **The change tools over the Git library.** The gatherer and change-history each peeled a tag to its commit by
+  reading tag objects, which `git.resolve-revision` with `^{commit}` does; the gatherer walked `Base..Head` in
+  Git's log order itself, marking Base's ancestors and keeping a queue by date with Git's rule for equal dates,
+  which `git.each-commit` already had but for the hidden base; and change-history asked whether one commit is
+  another's ancestor through `git.merge-bases`, which marks all of the first's ancestors, where the library's
+  walk from the second stops at the first. The library gains `git.each-commit-between`, the log walk with the
+  base's ancestors marked as seen before it starts, and `git.ancestor?`; the gatherer's several subjects are now
+  `log-entry`'s, Git's subject, rather than its first paragraph untrimmed. shen-git's `log` takes
+  `BASE..REVISION`, which its suite compares with Git's on commits that share a time; over this repository the
+  walk gives `git log HEAD~60..HEAD`'s 60 commits in its order. The tools are 73 lines shorter, the library 15
+  longer. Left: the gatherer's string sort, as the library's `order-by` and `bytes<` are its own, not its API;
+  and the dozen helpers both tools copy, one to three lines each, which differ in their limits and in the tool
+  their errors name, too little for a module of their own with imports in both and a third file in the maps'
+  cache key.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

@@ -167,18 +167,9 @@
                                (/. E []))
                    []))
 
-(define ancestor?
-  Repo A B -> (= (git.merge-bases Repo A B) [A]))
-
-\\ The commit a ref names, past the tags that name tags.
+\\ The commit a ref names, past the tags that name tags, in a list; [] where it names no commit.
 (define peeled
-  Repo Id -> (let O (git.read-object Repo Id)
-               (cases (= (fst O) "commit") [Id]
-                      (= (fst O) "tag") (peeled Repo (tag-object (buffer.string (snd O))))
-                      true [])))
-
-(define tag-object
-  Text -> (part Text 7 (index-of 10 Text 0)))
+  Repo Id -> (trap-error [(git.resolve-revision Repo (cn Id "^{commit}"))] (/. E [])))
 
 \\ How the gatherer is to name a commit: its short ID, where that names nothing else, for the page's
 \\ title.
@@ -452,8 +443,7 @@ summary { cursor: pointer; margin: 1rem 0 0.4rem; font-weight: 600; }
 (define tags
   Repo -> (mapcan (/. R (let Name (fst R)
                           (if (git.prefix? "refs/tags/" Name)
-                              (map (/. Id [Id (git.after "refs/tags/" Name)])
-                                   (trap-error (peeled Repo (snd R)) (/. E [])))
+                              (map (/. Id [Id (git.after "refs/tags/" Name)]) (peeled Repo (snd R)))
                               [])))
                   (git.refs Repo)))
 
@@ -489,7 +479,7 @@ summary { cursor: pointer; margin: 1rem 0 0.4rem; font-weight: 600; }
 (define this-branch
   Setup Repo Main Head ->
     (let Ref (git.head-ref Repo)
-         Bases (if (and (git.prefix? "refs/heads/" Ref) (not (ancestor? Repo Head Main)))
+         Bases (if (and (git.prefix? "refs/heads/" Ref) (not (git.ancestor? Repo Head Main)))
                    (git.merge-bases Repo Main Head)
                    [])
       (if (empty? Bases)
@@ -510,7 +500,7 @@ summary { cursor: pointer; margin: 1rem 0 0.4rem; font-weight: 600; }
 
 (define branch-row
   Setup Repo Main Name Tip ->
-    (if (and (git.prefix? "refs/heads/" Name) (not (= Tip Main)) (not (ancestor? Repo Tip Main)))
+    (if (and (git.prefix? "refs/heads/" Name) (not (= Tip Main)) (not (git.ancestor? Repo Tip Main)))
         (let Bases (git.merge-bases Repo Main Tip)
           (if (empty? Bases)
               []
@@ -559,7 +549,7 @@ document.querySelectorAll('input.pick').forEach(box => box.addEventListener('cha
       (cases (or (empty? From) (empty? To))
                [page 400 (document "Not a commit" ""
                                    "<h1>Not a commit</h1><p>from and to name commits by their IDs; to may be worktree.</p>")]
-             (not (ancestor? Repo (hd From) (hd To)))
+             (not (git.ancestor? Repo (hd From) (hd To)))
                [page 400 (document "Not a range" ""
                                    (make-string "<h1>Not a range</h1><p>~A is not an ancestor of ~A, so the commits between them are not a run of commits.</p>"
                                                 (short (hd From)) (if Tree "HEAD" (short (hd To)))))]

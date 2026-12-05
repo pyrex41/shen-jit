@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 - `regex`, linear-time regular expressions over byte views and strings, written as RE2-style strings, SRE lists or typed constructors: a bounded DFA where it fits, and a Thompson NFA simulation for word and line assertions, captures and larger patterns.
 - `codec`, binary records whose fields follow one another, declared with `defcodec`: integers of either order, doubles and 64-bit words, constants, byte ranges, nested records, repeats and alternatives, with lengths, counts and tags that earlier fields give. Each gets a struct, a `validate` that allocates nothing, `parse`, `write!` and `encode`; where the module requires `buffer/contracts`, these are `define-checked`, so that their reads and writes, and a caller's loop over them, are proved inside their views (experimental).
 - `buffer.u16-le`, `buffer.u32-le`, `buffer.s32-be`, `buffer.s32-le` and `buffer.f64-le`, with their stores, read and write little-endian and signed fields and doubles; `buffer/contracts` has their contracts.
+- `git.each-commit-between`, the commits one reaches and another does not, in log order, as `git log BASE..REVISION` gives them, and `git.ancestor?`. `shen-git log` takes a range `BASE..REVISION`.
 
 ### Changed
 
