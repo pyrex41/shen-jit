@@ -53,7 +53,7 @@ RUNTIME_SRC := src/runtime/heap.c src/runtime/objects.c src/runtime/image.c src/
                src/runtime/reader.c src/runtime/loader.c src/runtime/jit.c src/runtime/dict.c \
                src/runtime/profile.c src/runtime/ffi.c src/runtime/win32.c \
                src/runtime/program.c src/runtime/isolate.c
-RUNTIME_HDR := src/runtime/value.h src/runtime/vm.h src/runtime/ops.h src/runtime/reader.h src/runtime/jit.h src/runtime/win32.h src/runtime/file.h include/shen.h
+RUNTIME_HDR := src/runtime/value.h src/runtime/vm.h src/runtime/ops.h src/runtime/reader.h src/runtime/jit.h src/runtime/win32.h src/runtime/file.h src/runtime/stage0.h include/shen.h
 SLJIT_OBJ := $(BUILD)/sljitLir.o
 RUNTIME_OBJ := $(patsubst src/runtime/%.c,$(BUILD)/%.o,$(RUNTIME_SRC))
 

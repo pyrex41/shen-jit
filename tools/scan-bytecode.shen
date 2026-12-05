@@ -1031,6 +1031,7 @@
 (define analyze-sbc-files
   Paths -> (analyze-closed-codes (sbc-files-codes Paths)))
 
+\\ The stage 0 files, as src/runtime/stage0.h lists them for the executable.
 (define stage0-paths
   Dir -> (map (/. Name (make-string "~A/~A.sbc" Dir Name))
               ["toplevel" "core" "sys" "dict" "sequent" "yacc" "reader" "prolog" "track" "load"

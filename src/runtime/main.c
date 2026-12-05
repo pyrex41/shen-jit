@@ -31,6 +31,7 @@
 #include "jit.h"
 #include "ops.h"
 #include "reader.h"
+#include "stage0.h"
 #include <errno.h>
 #include <signal.h>
 
@@ -45,14 +46,6 @@
 #define SJ_VERSION "unknown"
 #endif
 
-/* The kernel, port and lowerer come first and are sealed; the extensions
-   after them stay open. */
-static const char *const stage0_files[] = {
-    "toplevel", "core", "sys", "dict", "sequent", "yacc", "reader", "prolog", "track", "load",
-    "writer", "macros", "declarations", "types", "t-star", "init", "shen-jit", "lower",
-    "extension-features", "extension-launcher", "extension-programmable-pattern-matching",
-    "extension-namespaces", "extension-expand-dynamic", "extension-type-annotations"};
-enum { SEALED_FILES = 18 };
 
 static char *slurp(const char *path, size_t *len)
 {
@@ -132,7 +125,7 @@ static int stage1(const char *dir, const char *image)
        forward. */
     char path[4096], *all = NULL;
     size_t all_len = 0, seal_until = 0;
-    for (size_t i = 0; i < sizeof stage0_files / sizeof stage0_files[0]; i++) {
+    for (size_t i = 0; i < STAGE0_FILES; i++) {
         if (i == SEALED_FILES)
             seal_until = all_len;
         snprintf(path, sizeof path, "%s/%s.sbc", dir, stage0_files[i]);

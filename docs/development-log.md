@@ -8228,6 +8228,11 @@ What the review of the libraries found done two ways where one would do, each ma
 - **Exports nothing used.** `io.eof?` and `io.tag?` had no caller and no page; `git` exported its index and pack
   headers' accessors, which only its own files read, as the namespace lets them without; and `prop` defined
   `min-fixnum` and `max-fixnum` and used neither. All gone.
+- **The stage 0 files, listed once for C.** `main.c` and `tests/test_kl.c` each listed them, the test with the port
+  and the lowerer after the extensions, where the executable loads them before. `src/runtime/stage0.h` holds the
+  list, and the test loads what the executable does, in its order: the self-hosting check lowers its 1520 defuns
+  the same. Left: `tools/scan-bytecode.shen`'s copy, in Shen, which now names the header, and the lowerer's
+  `stage0.shen` and `check.shen`, which list the kernel alone, for lowering it.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

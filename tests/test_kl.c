@@ -17,6 +17,7 @@
 #include "../src/runtime/jit.h"
 #include "../src/runtime/ops.h"
 #include "../src/runtime/reader.h"
+#include "../src/runtime/stage0.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -24,12 +25,6 @@
 
 static VM *vm;
 static int failures;
-
-static const char *const kernel_files[] = {
-    "toplevel", "core", "sys", "dict", "sequent", "yacc", "reader", "prolog", "track", "load",
-    "writer", "macros", "declarations", "types", "t-star", "init",
-    "extension-features", "extension-launcher", "extension-programmable-pattern-matching",
-    "extension-namespaces", "extension-expand-dynamic", "extension-type-annotations"};
 
 static char *slurp(const char *path, size_t *len)
 {
@@ -184,11 +179,10 @@ static bool read_all(const char *path, bool kl, V *out)
 static bool load_stage0_dir(const char *dir)
 {
     char path[1024];
-    size_t count = sizeof kernel_files / sizeof kernel_files[0];
     char *all = NULL;
     size_t all_len = 0;
-    for (size_t i = 0; i < count + 2; i++) {
-        const char *name = i < count ? kernel_files[i] : i == count ? "shen-jit" : "lower";
+    for (size_t i = 0; i < STAGE0_FILES; i++) {
+        const char *name = stage0_files[i];
         snprintf(path, sizeof path, "%s/%s.sbc", dir, name);
         size_t len;
         char *text = slurp(path, &len);
@@ -314,7 +308,7 @@ static void run_cases(const char *path)
 static void self_host(const char *stage0)
 {
     char path[1024];
-    size_t nfiles = sizeof kernel_files / sizeof kernel_files[0] + 2;
+    size_t nfiles = STAGE0_FILES;
     V *slot = vm->top;
     vm_stack_reserve(vm, (size_t)(slot - vm->stack) + 4);
     vm->top = slot + 4;
@@ -322,7 +316,7 @@ static void self_host(const char *stage0)
        sealed names; slot 3: scratch. */
     slot[0] = slot[1] = slot[2] = V_NIL;
     for (size_t i = nfiles; i-- > 0;) {
-        const char *name = i < nfiles - 2 ? kernel_files[i] : i == nfiles - 2 ? "shen-jit" : "lower";
+        const char *name = stage0_files[i];
         snprintf(path, sizeof path, "%s/%s.forms", stage0, name);
         if (!read_all(path, false, &slot[3]))
             exit(1);
