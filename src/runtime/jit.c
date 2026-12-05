@@ -285,14 +285,10 @@ static void patch_put(VM *vm, void *native, size_t cell, sljit_uw at, sljit_uw t
         fatal("a patch site is not one jmp or nop");
     }
 #endif
-    if (jit->npatches == jit->patches_cap) {
-        size_t cap = jit->patches_cap ? 2 * jit->patches_cap : 64;
-        void *patches = realloc(jit->patches, cap * sizeof *jit->patches);
-        if (!patches)
-            fatal("out of memory");
-        jit->patches = patches;
-        jit->patches_cap = cap;
-    }
+    void *patches = grow_array(jit->patches, &jit->patches_cap, jit->npatches, sizeof *jit->patches, 64);
+    if (!patches)
+        fatal("out of memory");
+    jit->patches = patches;
     jit->patches[jit->npatches++] = p;
 #else
     (void)vm, (void)native, (void)cell, (void)at, (void)target;
@@ -551,12 +547,10 @@ static V h_equal(V a, V b) { return sj_equal(a, b) ? V_TRUE : V_FALSE; }
 static V h_push_handler(VM *vm, void *catch_addr, size_t quiet)
 {
     if (vm->nhandlers == vm->handlers_cap) {
-        size_t cap = vm->handlers_cap ? 2 * vm->handlers_cap : 64;
-        Handler *h = realloc(vm->handlers, cap * sizeof *h);
+        Handler *h = grow_array(vm->handlers, &vm->handlers_cap, vm->nhandlers, sizeof *h, 64);
         if (!h)
             return sj_raise(vm, "out of memory");
         vm->handlers = h;
-        vm->handlers_cap = cap;
     }
     vm->handlers[vm->nhandlers++] = (Handler){(size_t)(vm->fp - vm->stack) << 1 | quiet, catch_addr};
     return V_NIL;
@@ -951,14 +945,10 @@ static uint32_t inline_chain(Emit *e)
     if (!e->ninl || e->chain)
         return e->ninl ? e->chain : 0;
     Jit *jit = e->vm->program->jit;
-    if (jit->nchains + 1 + e->ninl > jit->chains_cap) {
-        size_t cap = jit->chains_cap ? 2 * jit->chains_cap : 256;
-        size_t *chains = realloc(jit->chains, cap * sizeof *chains);
-        if (!chains)
-            return 0; /* backtraces then leave these bodies out */
-        jit->chains = chains;
-        jit->chains_cap = cap;
-    }
+    size_t *chains = grow_to(jit->chains, &jit->chains_cap, jit->nchains + 1 + e->ninl, sizeof *chains, 256);
+    if (!chains)
+        return 0; /* backtraces then leave these bodies out */
+    jit->chains = chains;
     jit->chains[jit->nchains] = e->ninl;
     for (uint32_t k = 0; k < e->ninl; k++)
         jit->chains[jit->nchains + 1 + k] = e->inl_cell[e->ninl - 1 - k];
@@ -1737,14 +1727,10 @@ static void call_c_raising(Emit *e, const Slow *s, sljit_s32 arg_types, void *fn
     if (site) {
         struct sljit_label *ret = sljit_emit_label(c);
         sljit_set_label(site, ret);
-        if (e->nraises == e->raises_cap) {
-            size_t cap = e->raises_cap ? 2 * e->raises_cap : 16;
-            void *raises = realloc(e->raises, cap * sizeof *e->raises);
-            if (!raises)
-                fatal("out of memory");
-            e->raises = raises;
-            e->raises_cap = cap;
-        }
+        void *raises = grow_array(e->raises, &e->raises_cap, e->nraises, sizeof *e->raises, 16);
+        if (!raises)
+            fatal("out of memory");
+        e->raises = raises;
         e->raises[e->nraises].ret = ret;
         e->raises[e->nraises++].chain = s->chain;
         sljit_emit_op1(c, SLJIT_MOV, VMF(site), IMM(0));

@@ -386,17 +386,12 @@ bool vm_track_code(VM *vm, V code)
     size_t base = o[CODE_CBASE], n = o[CODE_NCONST] + o[CODE_NCODE];
     if (!n || base + n > vm->program->consts.count)
         return n == 0;
-    if (base + n > vm->program->owned_cap) {
-        size_t cap = vm->program->owned_cap ? vm->program->owned_cap : 4096;
-        while (cap < base + n)
-            cap *= 2;
-        unsigned char *owned = realloc(vm->program->owned, cap);
-        if (!owned)
-            return false;
-        memset(owned + vm->program->owned_cap, 0, cap - vm->program->owned_cap);
-        vm->program->owned = owned;
-        vm->program->owned_cap = cap;
-    }
+    size_t had = vm->program->owned_cap;
+    unsigned char *owned = grow_to(vm->program->owned, &vm->program->owned_cap, base + n, 1, 4096);
+    if (!owned)
+        return false;
+    memset(owned + had, 0, vm->program->owned_cap - had);
+    vm->program->owned = owned;
     memset(vm->program->owned + base, OWNED, n);
     return true;
 }
@@ -1017,16 +1012,10 @@ bool vm_large_room(VM *vm, size_t words, size_t n)
                 return false;
         }
     }
-    if (vm->nlarge + n > vm->large_cap) {
-        size_t cap = vm->large_cap ? vm->large_cap : 16;
-        while (cap < vm->nlarge + n)
-            cap *= 2;
-        Large *more = realloc(vm->large, cap * sizeof *more);
-        if (!more)
-            return false;
-        vm->large = more;
-        vm->large_cap = cap;
-    }
+    Large *more = grow_to(vm->large, &vm->large_cap, vm->nlarge + n, sizeof *more, 16);
+    if (!more)
+        return false;
+    vm->large = more;
     return true;
 }
 

@@ -176,16 +176,13 @@ static bool sealed_slot(Loader *l, V sym, size_t *slot)
     Program *p = l->vm->program;
     size_t cell = symbol_cell(sym);
     if (cell >= p->sealed_cap) {
-        size_t cap = p->sealed_cap ? p->sealed_cap : 256;
-        while (cap <= cell)
-            cap *= 2;
-        size_t *s = realloc(p->sealed_slot, cap * sizeof *s);
+        size_t had = p->sealed_cap;
+        size_t *s = grow_to(p->sealed_slot, &p->sealed_cap, cell + 1, sizeof *s, 256);
         if (!s)
             return fail(l, "out of memory");
-        for (size_t i = p->sealed_cap; i < cap; i++)
+        for (size_t i = had; i < p->sealed_cap; i++)
             s[i] = SIZE_MAX;
         p->sealed_slot = s;
-        p->sealed_cap = cap;
     }
     if (p->sealed_slot[cell] == SIZE_MAX) {
         if (!ra_push(&p->consts, sym, &p->sealed_slot[cell]) || !touch_sealed(l, cell))
@@ -436,16 +433,10 @@ static V build_code(Loader *l, V form)
         arity |= (uint64_t)l->buf[1] << 32;
     }
     size_t need = 5 * l->len + 1;
-    if (need > l->packed_cap) {
-        size_t cap = l->packed_cap ? l->packed_cap : 1024;
-        while (cap < need)
-            cap *= 2;
-        uint8_t *packed = realloc(l->packed, cap);
-        if (!packed)
-            goto done;
-        l->packed = packed;
-        l->packed_cap = cap;
-    }
+    uint8_t *packed = grow_to(l->packed, &l->packed_cap, need, 1, 1024);
+    if (!packed)
+        goto done;
+    l->packed = packed;
     size_t packed_len = bytecode_pack(l->buf, l->len, l->packed);
     V bytes = make_bytes(vm, l->packed, packed_len);
     if (bytes == V_CLEARED)

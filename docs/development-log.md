@@ -8123,6 +8123,11 @@ share, and checked by the suites of each.
   follows, the checksum, and the publish. `emit-icmp` takes them once; the echo reply passes the request's rest and
   data, and the unreachable its quote, checking its budget first, whose refill counts time and so may come before
   the ring's room. The tests' echo reply is the same to the byte. As many lines, one emitter.
+- **The runtime's arrays grow through one function.** Eight arrays grew by hand where the 2026-11 `grow_array`
+  change had not reached: the JIT's patches, handlers, inline chains and raise sites, the heap's owned slots and
+  large objects, and the loader's sealed slots and packed code. Four needed room for more than one item, so
+  `grow_to` takes the count needed, doubling until it fits, and `grow_array` is it for one more. The handler push
+  keeps its test before the call, as it is on every `trap-error`. 26 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

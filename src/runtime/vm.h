@@ -8,18 +8,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Room for one more item in an array of n of them, each of size bytes, with room for *cap: the
-   array, moved if it had to grow, doubling from first, or NULL, leaving it as it was, without
-   memory. */
-static inline void *grow_array(void *array, size_t *cap, size_t n, size_t size, size_t first)
+/* Room for need items in an array, each of size bytes, with room for *cap: the array, moved if it
+   had to grow, doubling from first until need fits, or NULL, leaving it as it was, without memory.
+   What it grows by is not cleared. */
+static inline void *grow_to(void *array, size_t *cap, size_t need, size_t size, size_t first)
 {
-    if (n < *cap)
+    if (need <= *cap)
         return array;
-    size_t c = *cap ? 2 * *cap : first;
+    size_t c = *cap ? *cap : first;
+    while (c < need)
+        c *= 2;
     void *grown = realloc(array, c * size);
     if (grown)
         *cap = c;
     return grown;
+}
+
+/* Room for one more item in an array of n of them, as grow_to. */
+static inline void *grow_array(void *array, size_t *cap, size_t n, size_t size, size_t first)
+{
+    return grow_to(array, cap, n + 1, size, first);
 }
 
 /* Root arrays: values outside the heap whose cells never move. They grow by
