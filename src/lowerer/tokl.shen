@@ -25,6 +25,9 @@
 (put shen-jit.save-executable arity 2)
 (put shen-jit.save-closed arity 3)
 (put shen-jit.run-before-save arity 0)
+\\ And the byte primitives the module loader's paths use.
+(put shen-jit.bytes-length arity 1)
+(put shen-jit.bytes->string arity 3)
 \\ The struct expander calls these from the pinned namespace extension. Older bootstrap
 \\ hosts do not know their arities yet; compilation must still make the same direct calls.
 (put shen.x.namespaces.register-syntax arity 2)
