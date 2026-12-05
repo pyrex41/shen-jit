@@ -1636,6 +1636,27 @@ all that Shen/Scheme and the earlier prototype replace.
     share it.
   - **Not done: `shen.undefined-f?`,** which looks in the same list but only for a call to a name with no arity, and
     does not show in a profile of loading datalog.
+- **Rejected: `shen.factor-selectors-h` with cheaper walks** (2026-12-05, Apple M3 Max, against the build before,
+  seven alternating rounds). A reload of datalog's source, after what it requires, takes 44 ms: the reader 7.4,
+  namespace expansion 3.6, macro expansion 5.9, arities, types and applications 2.2, compiling rules to KLambda about
+  6, factorising 4.6, lowering 11.6, installing 2.6. For each pattern test the kernel's factoriser counts each
+  selector over all the code under the test with `occurrences`, then puts a variable in its place with `subst`,
+  comparing every node with `=`: 70% of its time, and the longest tenth of datalog's 669 definitions took 76% of it.
+  An override that compared a node whole only where its head is the selector's, and counted no further than two, made
+  the same code with the same gensyms, over 5,838 definitions of the libraries and 288 of the kernel's sources, and
+  took a pass over datalog's definitions from 4.5 to 1.87 ms; the head test alone gave 2.65, and `subst` keeping what
+  did not change added nothing (1.82). Module loads, medians with what each requires: datalog 66.8 to 64.1 ms, git
+  137.8 to 137.3, json 81.8 to 80.7, grammar 66.3 to 65.1, regex 54.4 to 53.7, codec 36.4 to 35.7, http 60.7 to 59.8;
+  the kernel suite 183-188 ms on both. Too little for overriding the kernel's factoriser.
+  - **Rejected: a macro walk that keeps unchanged forms.** The kernel's `macroexpand` walks every form once per
+    macro, six with datalog loaded, rebuilding it, and compares the result whole with `=`, so expanding code already
+    expanded costs the same 5.9 ms. Handing back the form itself where nothing changed makes that comparison
+    immediate, but a pass took 5.5 to 5.1 ms: the cost is the macros called at each node.
+  - **Not done: the lowerer's repeated walks.** Lowering costs 0.07 to 0.3 µs a cons, nearly linear in a definition's
+    size, and its profile is flat: the collector 16%, `norm` 8%, `occurs?` 8%, the freeze analysis 12%, `map` 7%.
+    Each let-bound freeze has its body walked by `frozen-uses` and `frozen-binds?`, and again by `thaws`, and `share`
+    walks a pattern chain's then-branch once for each variable the chain binds. Merging them might save 1 to 2 ms of
+    datalog's 44, not measured.
 
 ### Prolog
 
