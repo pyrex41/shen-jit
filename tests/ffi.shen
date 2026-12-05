@@ -199,6 +199,16 @@
 (set-system-error 43)
 (ffi-test.check "the system's" 43 (freeze (shen-jit.errno)))
 
+\\ Finding a function at its first call leaves the system's error as the call before left it: each
+\\ library is asked for shen_api_version, which kernel32 does not define, and GetLastError, found
+\\ then, reads the error as it is, as io/socket's WSAGetLastError does.
+(shen-jit.library kernel32 ["kernel32.dll"])
+(define-foreign c-get-last-error kernel32 "GetLastError" () --> uint32)
+(if (= (value *os*) "Windows")
+    (do (set-system-error 44)
+        (ffi-test.check "the system's, read by a function found then" 44 (freeze (c-get-last-error))))
+    skip)
+
 \\ ---------------------------------------------------------------------------
 \\ Every position of doubles among the first four arguments, for each kind of result. The
 \\ functions are defined from data, so that the 32 are not written out.

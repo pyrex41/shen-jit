@@ -205,7 +205,16 @@ void *win_library_open(const char *file)
     return library;
 }
 
-void *win_library_find(void *library, const char *name) { return (void *)GetProcAddress(library, name); }
+/* A lookup leaves the thread's last error as it was, found or not. Every library is asked for
+   shen_api_version, which only adapters define, as a function is found at its first call, and that
+   function may read the error, as WSAGetLastError does: it would read the lookup's. */
+void *win_library_find(void *library, const char *name)
+{
+    DWORD error = GetLastError();
+    void *address = (void *)GetProcAddress(library, name);
+    SetLastError(error);
+    return address;
+}
 
 int win_last_error(void) { return (int)GetLastError(); }
 
