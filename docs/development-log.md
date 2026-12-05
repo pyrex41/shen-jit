@@ -7934,7 +7934,14 @@ The two facts that conditions on the network code lacked.
   states over byte classes, run by typed loops over `shen-jit.bytes` tables, with `bytes.find` or `bytes.span` for
   a required first byte. Assertions, captures and patterns the DFA cannot hold run in a PikeVM. Measured when it was
   written, over 1 MB: a prefiltered `find` of `z[0-9]+` in 0.24 ms, `match?` of `[a-z0-9]+` in 1.39 ms (a loop
-  written with `define-native` took 0.77 ms, left out so the library needs no native code) and `(a+)+b` in 2.09 ms.
+  written with `define-native` was said to take 0.77 ms) and `(a+)+b` in 2.09 ms.
+  - **Rejected again: the DFA loops as native code** (2026-12-05, Apple M3 Max, against main 74876be1). The reason
+    first given, that the library would need no native code, did not hold: `regex` requires `bytes`, which loads
+    `native`. Written again, each a `for` over the input with checked reads of the class map, the transitions and
+    the accepting states, over the same 1 MB, best of nine: the full match 1.53 ms against the typed loop's 1.39,
+    and the leftmost-first find 1.17, with the test that returns to the prefilter, against 1.73. No program here
+    searches with `regex` but its tests, so the third off a search does not pay for native code beside the
+    typed loops.
 - **What a review found, fixed the same day.**
   - `(?i)` added the other case to a class after `[^...]` inverted it, so `(?i)[^a]` matched "a" and `(?i)[^a-z]`
     matched every byte. The property tests' backtracking oracle folded the same way and agreed. Each part of a
