@@ -458,7 +458,7 @@ static bool promote_finish(Promote *pr)
         size_t base = (size_t)q[CODE_CBASE], n = (size_t)(q[CODE_NCONST] + q[CODE_NCODE]);
         if (pr->failed)
             q[CODE_NCONST] = q[CODE_NCODE] = 0;
-        else if (base + n <= vm->program->owned_cap)
+        else if (n > 0 && base + n <= vm->program->owned_cap)
             memset(vm->program->owned + base, PROGRAM, n);
     }
     free(pr->codes);

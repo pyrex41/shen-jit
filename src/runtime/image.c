@@ -247,7 +247,7 @@ static bool write_contents(const char *path, const char *mode, const ImageConten
         if (part >= IMAGE_CELLS) {
             ok = write_slots(f, c->parts[part], c->words[part], &words);
         } else {
-            ok = fwrite(c->parts[part], sizeof(V), c->words[part], f) == c->words[part];
+            ok = c->words[part] == 0 || fwrite(c->parts[part], sizeof(V), c->words[part], f) == c->words[part];
             words += c->words[part];
         }
     ImageTrailer t = {sizeof h + words * sizeof(V) + sizeof t, {0}};
