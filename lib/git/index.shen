@@ -272,8 +272,11 @@
     (do (ensure (<= Depth 256) "too many tree levels")
         (expand-tree-entries Repo (tree-entries Repo Id) Path Depth Acc)))
 
+\\ Reading a tree checks that its names are in Git's order, a directory's read as if it ended in a
+\\ slash, and no name holds one: so the walk meets the paths in the index's order, and gathers them
+\\ backwards.
 (define committed-index
-  Repo Id -> (order-by (fn entry-before?) (expand-tree Repo (as-tree Repo Id) "" 0 [])))
+  Repo Id -> (reverse (expand-tree Repo (as-tree Repo Id) "" 0 [])))
 
 (declare read-index [repo --> [list entry]])
 (declare write-tree! [repo --> [[list entry] --> string]])

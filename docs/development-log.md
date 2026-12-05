@@ -9778,6 +9778,20 @@ relation of one tuple a key or rule that makes a string, as interned values must
   split it and checked each part again, though reading each tree had checked every name; only the limit of
   4,096 bytes was new, and is all it tests now. The tree of 50,000 paths, best of nine, three rounds alternated:
   69.1 to 71.1 → 51.2 to 53.5 ms.
+- **A committed tree's walk is in the index's order** (2026-12-05, Apple M3 Max, against main cca2d9c7 with its
+  `lib/`). `committed-index` sorted the paths it walked, though reading a tree checks that its names are in Git's
+  order, a directory's read as if it ended in a slash, and no name holds one: two paths then first differ where
+  their names did, or one is a file whose name begins the other's directory, and comes first either way. The walk
+  gathers them backwards, so a `reverse` replaces the sort. Its callers compare through dictionaries and sort what
+  they write, so none relied on the order; it matched Git's index over the 50,000 paths and names such as `a-b`,
+  `a.c`, `a/x-d` and `a/x.d/e`. The tree of 50,000 paths, best of nine, three rounds alternated: 50.5 to 52.2 →
+  13.6 to 14.1 ms.
+  - **Rejected: a native comparison of bytes in `bytes`,** `mismatch`, a `define-native` of 10 lines that compares
+    16 bytes at a time, for git's `bytes<`, which datalog's `text<` and the change map's `bytes<` could share.
+    Sorting the 50,000 index entries took 34.2 → 20.9 ms, and an index write of them, which reads it (39 ms),
+    sorts and encodes it (24 ms), would gain a tenth. This repository's 897 entries sort in 0.24 against 0.18
+    ms, of a command that takes several. The sort that cost most needed no comparisons at all.
+  - Left: `restore` sorts the index it writes, and `finish-index!` sorts it again, 34 ms over 50,000 entries.
 
 ## Benchmark results
 
