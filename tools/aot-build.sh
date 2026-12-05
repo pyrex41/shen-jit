@@ -16,21 +16,25 @@
 #                         on Wasm the engine's stack it will run with (default
 #                         512K, wasmtime's)
 #   --no-stack-check      leave out the check that raises "stack overflow"
+#   --deep-calls          let calls nest as deep as under the JIT (default):
+#                         past a bounded depth, the C stack unwinds to a loop
+#   --c-calls             make each Shen call a C call only, a little faster
+#                         on call-heavy code, and bounded by the C stack
+#   --no-tail-calls       on Wasm, make tail calls through a loop, for engines
+#                         without the tail call proposal (before Chrome 112,
+#                         Firefox 121, Safari 18.2)
 #
-# Recursion depth: every Shen call is a C call in an AOT executable, so how deep
-# calls nest is bounded by the C stack, not by the guest stack the JIT grows.
-# On an 8 MB stack that is about 150,000 frames of a simple function, where the
-# JIT goes past 10^6. A program that recurses deeply can therefore work under
-# the JIT and stop with "stack overflow" here; trap-error catches it. Give such
-# a program more stack with --stack-size: natively it then runs on a thread with
-# that stack. On Wasm, calls nest on the engine's own stack, which the module
-# cannot see or set: --stack-size says how much the engine will give, and calls
-# stop at what that holds (about 3,000 frames for 512K). Run the module with as
-# much: wasmtime -W max-wasm-stack=BYTES, or tools/run-wasi.mjs with
-# SHEN_JIT_WASM_STACK_MB, which runs it in a Worker with that stack. Browsers
-# give about 1 MB and cannot be raised. --no-stack-check saves one comparison on
-# each call natively, and recursion too deep then crashes the process; on Wasm
-# the guest stack's cap stays, as it costs nothing.
+# Recursion depth: with --deep-calls, the default, Shen calls are C calls
+# until the C stack, or on Wasm the engine's, has used a bounded part; then it
+# unwinds to a loop that resumes each frame from the guest stack, so calls nest
+# as deep as under the JIT. With --c-calls they nest on the C stack alone:
+# natively about 150,000 frames on 8 MB, past which a call raises "stack
+# overflow", and --stack-size gives more by running on a thread with that much
+# stack; on Wasm the engine's stack, which the module cannot see or set:
+# --stack-size says how much the engine will give, and the guest stack is
+# capped at what that holds (about 1,400 frames for 512K). --no-stack-check
+# leaves out the check on the C stack natively with --c-calls, and recursion
+# too deep then crashes the process (docs/aot.md).
 #
 # Environment overrides:
 #   SHEN_JIT              Shen/JIT checkout root (default: parent of tools/)
@@ -42,7 +46,7 @@
 set -euo pipefail
 
 if [ $# -lt 2 ]; then
-    echo "usage: $0 <shaken-dir> <out-exe> [--emit-c FILE] [--c-only] [--target native|wasm32-wasi] [--portable-mem] [--opt -O2|-Os] [--kernel-dir DIR] [--keep-build] [--stack-size SIZE] [--no-stack-check]" >&2
+    echo "usage: $0 <shaken-dir> <out-exe> [--emit-c FILE] [--c-only] [--target native|wasm32-wasi] [--portable-mem] [--opt -O2|-Os] [--kernel-dir DIR] [--keep-build] [--stack-size SIZE] [--no-stack-check] [--deep-calls|--c-calls] [--no-tail-calls]" >&2
     exit 2
 fi
 
@@ -55,6 +59,8 @@ C_ONLY=0
 TARGET="native"
 PORTABLE_MEM=0
 OPT="-O2"
+CALLS=""
+TAIL_CALLS=1
 # make's KERNEL_DIR, the kernel release's directory; --kernel-dir names its klambda/.
 KERNEL_DIR_ENV="${KERNEL_DIR:-}"
 KERNEL_DIR=""
@@ -73,9 +79,16 @@ while [ $# -gt 0 ]; do
         --keep-build) KEEP_BUILD=1; shift ;;
         --stack-size) STACK_SIZE="$2"; shift 2 ;;
         --no-stack-check) STACK_CHECK=0; shift ;;
+        --deep-calls) CALLS=deep; shift ;;
+        --c-calls) CALLS=c; shift ;;
+        --no-tail-calls) TAIL_CALLS=0; shift ;;
         *) echo "aot-build: unknown option: $1" >&2; exit 2 ;;
     esac
 done
+
+[ -n "$CALLS" ] || CALLS=deep
+EMIT_CALLS=()
+[ "$CALLS" = c ] || EMIT_CALLS=(--deep-calls)
 
 case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
@@ -179,7 +192,7 @@ fi
 [ -s "$WORK/sbc/sealed.sbc" ] || { cat "$WORK/lower.log" >&2; echo "aot: lowerer wrote no code" >&2; exit 1; }
 
 # Step 2: Emit C11 source from sealed.sbc.
-"$AOT_EMIT" --sealed "$WORK/sbc/sealed.sbc" --entry yggdrasil.aot.main -o "$WORK/app.c" 2>> "$WORK/lower.log"
+"$AOT_EMIT" --sealed "$WORK/sbc/sealed.sbc" --entry yggdrasil.aot.main ${EMIT_CALLS[@]+"${EMIT_CALLS[@]}"} -o "$WORK/app.c" 2>> "$WORK/lower.log"
 
 if [ -n "$EMIT_C" ]; then
     cp "$WORK/app.c" "$EMIT_C"
@@ -199,6 +212,9 @@ if [ "$PORTABLE_MEM" -eq 1 ] || [ "$TARGET" = "wasm32-wasi" ]; then
 fi
 if [ "$STACK_CHECK" -eq 0 ]; then
     AOT_DEFINES="$AOT_DEFINES -DSJ_AOT_NO_STACK_CHECK"
+fi
+if [ "$CALLS" = deep ]; then
+    AOT_DEFINES="$AOT_DEFINES -DSJ_AOT_DEEP_CALLS"
 fi
 # The stack size in bytes, in whole 64 KiB, which thread stacks and Wasm need.
 STACK_BYTES=""
@@ -249,6 +265,7 @@ if [ "$TARGET" = "wasm32-wasi" ]; then
         esac
     fi
     TARGET_FLAGS="${WASI_FLAGS-$DEFAULT_WASI_FLAGS}"
+    [ "$TAIL_CALLS" -eq 0 ] || TARGET_FLAGS="$TARGET_FLAGS -mtail-call"
     $COMPILER $TARGET_FLAGS -std=c11 $OPT -Wall -Wextra -Wno-unused-parameter \
         $AOT_DEFINES -I"$SHEN_JIT/src" \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--strip-all $STACK_LINK \
@@ -257,7 +274,14 @@ if [ "$TARGET" = "wasm32-wasi" ]; then
 elif [ "$TARGET" = "native" ]; then
     case "$(uname)" in Darwin) GC_SECTIONS="-Wl,-dead_strip" ;; *) GC_SECTIONS="-Wl,--gc-sections" ;; esac
     COMPILER="${CC:-cc}"
-    $COMPILER -std=c11 $OPT -Wall -Wextra -Wno-unused-parameter \
+    # Clang's machine outliner, on for AArch64, moves the sequences that every
+    # function repeats, prologues and call sequences, into calls: fib took 2.4
+    # times as long with it (docs/aot.md).
+    NO_OUTLINE=""
+    if echo 'int x;' | $COMPILER -Werror -mno-outline -x c -c - -o /dev/null >/dev/null 2>&1; then
+        NO_OUTLINE="-mno-outline"
+    fi
+    $COMPILER -std=c11 $OPT $NO_OUTLINE -Wall -Wextra -Wno-unused-parameter \
         $AOT_DEFINES -I"$SHEN_JIT/src" \
         -ffunction-sections -fdata-sections $GC_SECTIONS $STACK_LINK \
         "${RT_SRCS[@]}" -lm -o "$OUT.tmp"

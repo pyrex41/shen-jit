@@ -52,7 +52,8 @@ static bool set_argv(VM *vm, int argc, char **argv)
 
 static int run(int argc, char **argv)
 {
-#ifdef __wasm__
+    size_t semi = parse_size(getenv("SHEN_JIT_SEMISPACE")) / sizeof(uint64_t);
+#if defined(__wasm__) && !defined(SJ_AOT_DEEP_CALLS)
     /* Frames past the cap must reach the growth check, which refuses them: the
        stack starts at the cap halved until it is at most 16384 words, and may
        double back up to that, which is at most the cap. */
@@ -61,11 +62,11 @@ static int run(int argc, char **argv)
         stack_words /= 2;
         doublings++;
     }
-    VM *vm = vm_create(65536, stack_words);
+    VM *vm = vm_create(semi ? semi : 65536, stack_words);
     if (vm)
         vm->stack_max_words = stack_words << doublings;
 #else
-    VM *vm = vm_create(65536, 16384);
+    VM *vm = vm_create(semi ? semi : 65536, 16384);
 #endif
     if (!vm) {
         fprintf(stderr, "shen-jit-aot: cannot initialize runtime\n");

@@ -135,7 +135,7 @@ RC=$?
 set -e
 [ "$RC" -eq 3 ] || { echo "FAIL slice-eval: expected exit 3, got $RC" >&2; exit 1; }
 
-# 5. Recursion deeper than the C stack holds raises "stack overflow", which
+# 5. With --c-calls, recursion deeper than the C stack holds raises "stack overflow", which
 # trap-error catches. wide's frames first leave the guest stack's high-water
 # mark far up, so deep's calls meet no growth check below it: only the check
 # on the C stack stops them.
@@ -170,7 +170,7 @@ EOF
 EOF
 } > "$WORK/slice-deep/deep.kl"
 
-bash "$ROOT/tools/aot-build.sh" "$WORK/slice-deep" "$WORK/app-deep"
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice-deep" "$WORK/app-deep" --c-calls
 OUTD="$("$WORK/app-deep")"
 [ "$OUTD" = "37522550000 stack overflow 1000" ] || { echo "FAIL slice-deep: got '$OUTD'" >&2; exit 1; }
 
@@ -183,35 +183,54 @@ cat >> "$WORK/slice-big/deep.kl" <<'EOF'
 (write-str (str (deep 1000000)))
 (write-str (cn " " (trap-error (str (deep 100000000)) (lambda E (error-to-string E)))))
 EOF
-bash "$ROOT/tools/aot-build.sh" "$WORK/slice-big" "$WORK/app-big" --stack-size 256M
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice-big" "$WORK/app-big" --c-calls --stack-size 256M
 OUTB="$("$WORK/app-big")"
 [ "$OUTB" = "1000000 stack overflow" ] || { echo "FAIL slice-big: got '$OUTB'" >&2; exit 1; }
 
 # 7. --no-stack-check builds and runs a program that stays within the stack.
-bash "$ROOT/tools/aot-build.sh" "$WORK/slice1" "$WORK/app1-nocheck" --no-stack-check
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice1" "$WORK/app1-nocheck" --c-calls --no-stack-check
 OUT1N="$("$WORK/app1-nocheck" unchecked)"
 [ "$OUT1N" = "42 6765 unchecked" ] || { echo "FAIL slice1 --no-stack-check: got '$OUT1N'" >&2; exit 1; }
 
-# 8. On Wasm, calls nest on the engine's stack: the guest stack's cap stops them
-# before it runs out, on the engine's default stack and on one --stack-size gives.
-if [ -n "${WASM_TESTED:-}" ]; then
-    mkdir -p "$WORK/slice-wdeep"
-    cp "$WORK/slice-deep/yggdrasil.manifest.txt" "$WORK/slice-deep/kernel.kl" "$WORK/slice-wdeep/"
-    grep -v '^(write-str\|^(defun wide' "$WORK/slice-deep/deep.kl" > "$WORK/slice-wdeep/deep.kl"
-    cat >> "$WORK/slice-wdeep/deep.kl" <<'EOF'
+# 8. --deep-calls, the default, unwinds the C stack to a loop past a bounded
+# depth, so calls nest on the guest stack: 10^6 frames, plain and through
+# freeze and thaw, a handler in every frame across the unwinds, and a raise
+# from 10^6 deep caught at the top; the guest stack's limit still stops deeper
+# recursion.
+mkdir -p "$WORK/slice-wdeep"
+cp "$WORK/slice-deep/yggdrasil.manifest.txt" "$WORK/slice-deep/kernel.kl" "$WORK/slice-wdeep/"
+grep -v '^(write-str\|^(defun wide' "$WORK/slice-deep/deep.kl" > "$WORK/slice-wdeep/deep.kl"
+cat >> "$WORK/slice-wdeep/deep.kl" <<'EOF'
 (defun frz (N) (if (= N 0) 0 (+ 1 (thaw (freeze (frz (- N 1)))))))
+(defun five (A B C D N) (if (= N 0) A (+ 1 (five A B C D (- N 1)))))
 (defun depth () (hd (tl (value *argv*))))
-(write-str (trap-error (str (if (= (depth) "big") (+ (deep 100000) (frz 100000)) (+ (deep 1000) (frz 1000))))
-                       (lambda E (error-to-string E))))
+(defun n () (if (= (depth) "c") 1000 1000000))
+(defun catchy (N) (if (= N 0) (simple-error "bottom") (+ 1 (trap-error (catchy (- N 1)) (lambda E 0)))))
+(defun raiser (N) (if (= N 0) (simple-error "bottom") (+ 1 (raiser (- N 1)))))
+(write-str (trap-error (str (+ (deep (n)) (frz (n)))) (lambda E (error-to-string E))))
+(write-str (cn " " (str (catchy (n)))))
+(write-str (cn " " (trap-error (str (raiser (n))) (lambda E (error-to-string E)))))
 (write-str (cn " " (trap-error (str (deep 100000000)) (lambda E (error-to-string E)))))
 (write-str (cn " " (trap-error (str (frz 100000000)) (lambda E (error-to-string E)))))
+(write-str (cn " " (trap-error (str ((fn five) 0 0 0 0 10)) (lambda E (error-to-string E)))))
 EOF
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep"
+OUTW="$("$WORK/app-wdeep" deep)"
+[ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep --deep-calls: got '$OUTW'" >&2; exit 1; }
+
+# 9. On Wasm, deep calls nest as deep on the engine's default stack. Built with --c-calls, calls nest on the engine's stack, and the
+# guest stack's cap stops them before it runs out.
+if [ -n "${WASM_TESTED:-}" ]; then
     bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep.wasm" --target wasm32-wasi
-    OUTW="$(wasm_run 0 "$WORK/app-wdeep.wasm" small)"
-    [ "$OUTW" = "2000 stack overflow stack overflow" ] || { echo "FAIL slice-wdeep wasm: got '$OUTW'" >&2; exit 1; }
-    bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep64.wasm" --target wasm32-wasi --stack-size 64M
-    OUTW="$(wasm_run 67108864 "$WORK/app-wdeep64.wasm" big)"
-    [ "$OUTW" = "200000 stack overflow stack overflow" ] || { echo "FAIL slice-wdeep wasm --stack-size 64M: got '$OUTW'" >&2; exit 1; }
+    OUTW="$(wasm_run 0 "$WORK/app-wdeep.wasm" deep)"
+    [ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep wasm: got '$OUTW'" >&2; exit 1; }
+    bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep-c.wasm" --target wasm32-wasi --c-calls
+    OUTW="$(wasm_run 0 "$WORK/app-wdeep-c.wasm" c)"
+    [ "$OUTW" = "2000 1000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep wasm --c-calls: got '$OUTW'" >&2; exit 1; }
+    # Without the tail call proposal, tail calls go through a loop.
+    bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep-nt.wasm" --target wasm32-wasi --no-tail-calls
+    OUTW="$(wasm_run 0 "$WORK/app-wdeep-nt.wasm" deep)"
+    [ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep wasm --no-tail-calls: got '$OUTW'" >&2; exit 1; }
 fi
 
 echo "AOT slice pipeline tests passed"

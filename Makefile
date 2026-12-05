@@ -921,6 +921,9 @@ load-kernel: $(BUILD)/load_kernel $(BUILD)/shen-jit.img
 	cd $(BUILD) && ./load_kernel --image shen-jit.img && cmp shen-jit.img image2.img && echo "kernel-scale image round trip identical"
 
 # Ahead-of-time (AOT) bytecode-to-C compiler and tests (for Yggdrasil slices and Wasm).
+# Clang's machine outliner, on for AArch64, turns the sequences every AOT function
+# repeats into calls (tools/aot-build.sh).
+AOT_CFLAGS := $(CFLAGS) $(shell echo 'int x;' | $(CC) -Werror -mno-outline -x c -c - -o /dev/null >/dev/null 2>&1 && echo -mno-outline)
 AOT_RT_SRC := src/aot/rt.c src/runtime/heap.c src/runtime/objects.c src/runtime/program.c \
               src/runtime/dict.c src/runtime/prims.c
 AOT_RT_HDR := src/aot/rt.h src/runtime/value.h src/runtime/vm.h src/runtime/ops.h src/runtime/jit.h \
@@ -939,19 +942,35 @@ $(BUILD)/aot_ops.c: $(BUILD)/aot-emit $(BUILD)/kl/ops.sbc
 $(BUILD)/aot_programs.c: $(BUILD)/aot-emit $(BUILD)/bench/programs.sbc
 	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --no-main -o $@
 
+# The same programs with --deep-calls, whose calls return to a loop instead of nesting in C.
+$(BUILD)/aot_ops_deep.c: $(BUILD)/aot-emit $(BUILD)/kl/ops.sbc
+	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc --no-main --deep-calls -o $@
+
+$(BUILD)/aot_programs_deep.c: $(BUILD)/aot-emit $(BUILD)/bench/programs.sbc
+	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --no-main --deep-calls -o $@
+
+$(BUILD)/test_aot_ops_deep: tests/test_aot_ops.c $(BUILD)/aot_ops_deep.c $(AOT_RT_SRC) $(AOT_RT_HDR)
+	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_AOT_DEEP_CALLS -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops_deep.c $(AOT_RT_SRC) -lm
+
+$(BUILD)/test_aot_bench_deep: tests/test_aot_bench.c $(BUILD)/aot_programs_deep.c $(AOT_RT_SRC) $(AOT_RT_HDR)
+	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_AOT_DEEP_CALLS -Isrc -o $@ tests/test_aot_bench.c $(BUILD)/aot_programs_deep.c $(AOT_RT_SRC) -lm
+
 $(BUILD)/test_aot_ops: tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) $(AOT_RT_HDR)
-	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
+	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
 
 $(BUILD)/test_aot_ops_portable: tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) $(AOT_RT_HDR)
-	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_PORTABLE_MEM -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
+	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_PORTABLE_MEM -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
 
 $(BUILD)/test_aot_bench: tests/test_aot_bench.c $(BUILD)/aot_programs.c $(AOT_RT_SRC) $(AOT_RT_HDR)
-	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_bench.c $(BUILD)/aot_programs.c $(AOT_RT_SRC) -lm
+	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_bench.c $(BUILD)/aot_programs.c $(AOT_RT_SRC) -lm
 
-test-aot: $(BUILD)/test_aot_ops $(BUILD)/test_aot_ops_portable $(BUILD)/test_aot_bench $(BUILD)/shen-jit $(BUILD)/aot-emit
+test-aot: $(BUILD)/test_aot_ops $(BUILD)/test_aot_ops_portable $(BUILD)/test_aot_bench $(BUILD)/test_aot_ops_deep \
+          $(BUILD)/test_aot_bench_deep $(BUILD)/shen-jit $(BUILD)/aot-emit
 	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_ops
 	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_ops_portable
 	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_bench
+	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_ops_deep
+	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_bench_deep
 	SHEN_JIT_MAX_HEAP=1G KERNEL_DIR=$(abspath $(KERNEL_DIR)) bash tests/aot.sh
 
 bench-aot: $(BUILD)/test_aot_bench $(BUILD)/test_jit $(BUILD)/bench/programs.sbc

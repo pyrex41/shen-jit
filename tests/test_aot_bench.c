@@ -73,7 +73,9 @@ static void correctness(const char *label)
     CHECK(call("closure-calls", 1, fix(1000)) == fix(1000));
     CHECK(call("trap-loop", 2, fix(1000), fix(0)) == fix(1000));
     CHECK(call("raise-loop", 2, fix(1000), fix(0)) == fix(1000));
-#ifdef __wasm__
+#if defined(SJ_AOT_DEEP_CALLS)
+#define AOT_DEEP_N 1000000 /* past what the C stack holds */
+#elif defined(__wasm__)
 #define AOT_DEEP_N 3000
 #else
 #define AOT_DEEP_N 100000

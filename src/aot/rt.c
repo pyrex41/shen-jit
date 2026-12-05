@@ -31,6 +31,11 @@ void aot_note_c_stack(VM *vm)
 #endif
     uintptr_t here = (uintptr_t)__builtin_frame_address(0);
     vm->c_stack_limit = bytes > AOT_C_STACK_MARGIN && here > bytes ? here - bytes + AOT_C_STACK_MARGIN : 0;
+#ifndef __wasm__
+    /* Deep calls unwind with half the stack still free, for the runtime's own
+       recursion and for calls that primitives make. */
+    aot_unwind_c = here > bytes / 2 ? here - bytes / 2 : 0;
+#endif
 }
 
 #ifdef __wasm__
@@ -41,16 +46,36 @@ void aot_note_c_stack(VM *vm)
    one, 38 for a call through a function value and 45 through freeze and thaw,
    which take two engine frames for each guest one. So the guest stack is
    capped at what the engine's stack holds, keeping AOT_ENGINE_RESERVE for
-   raising the error, and a call past the cap raises "stack overflow". */
+   raising the error, and a call past the cap raises "stack overflow". That is
+   for --c-calls. With deep calls, a chain of calls in C spans as many guest
+   words, and then unwinds (aot_drive). */
 enum { AOT_ENGINE_BYTES_PER_WORD = 64, AOT_ENGINE_RESERVE = 64 * 1024 };
 
-size_t aot_guest_stack_words(void)
+static size_t aot_unwind_words(void)
 {
     size_t engine = SJ_AOT_STACK_BYTES;
-    size_t words = engine > 2 * AOT_ENGINE_RESERVE ? (engine - AOT_ENGINE_RESERVE) / AOT_ENGINE_BYTES_PER_WORD
-                                                    : AOT_ENGINE_RESERVE / AOT_ENGINE_BYTES_PER_WORD;
-    return words;
+    return engine > 2 * AOT_ENGINE_RESERVE ? (engine - AOT_ENGINE_RESERVE) / AOT_ENGINE_BYTES_PER_WORD
+                                           : AOT_ENGINE_RESERVE / AOT_ENGINE_BYTES_PER_WORD;
 }
+
+#ifdef SJ_AOT_DEEP_CALLS
+/* With deep calls only shen-jit.apply's calls take the engine's stack: about 560
+   bytes each on wasmtime 50 (2026-12-05), through the primitive, jit_call and
+   aot_drive. Its 2 KB of arguments in linear memory usually meet the C stack's
+   check first, at about 360 on the default 1 MB. */
+enum { AOT_ENGINE_BYTES_PER_DRIVE = 1024 };
+
+size_t aot_nested_drives_max(void)
+{
+    size_t engine = SJ_AOT_STACK_BYTES;
+    return engine > 2 * AOT_ENGINE_RESERVE ? (engine - AOT_ENGINE_RESERVE) / AOT_ENGINE_BYTES_PER_DRIVE : 16;
+}
+#else
+size_t aot_guest_stack_words(void)
+{
+    return aot_unwind_words();
+}
+#endif
 #endif
 
 AOT_NOINLINE bool aot_reserve_stack(VM *vm, V *fp, size_t count, size_t frame)
@@ -67,6 +92,104 @@ AOT_NOINLINE bool aot_reserve_stack(VM *vm, V *fp, size_t count, size_t frame)
         return false;
     }
     return true;
+}
+
+size_t aot_call_off;
+V aot_ret;
+uint64_t *aot_raw;
+size_t aot_raw_used, aot_raw_cap;
+#ifdef __wasm__
+size_t aot_unwind_off;
+#else
+uintptr_t aot_unwind_c;
+#endif
+
+bool aot_raw_grow(VM *vm, size_t words)
+{
+    size_t cap = aot_raw_cap ? aot_raw_cap : 1024;
+    while (cap < aot_raw_used + words)
+        cap *= 2;
+    uint64_t *p = realloc(aot_raw, cap * sizeof *p);
+    if (!p) {
+        /* Frames that saved themselves already would never be resumed. */
+        fputs("aot: out of memory saving a suspended call\n", stderr);
+        abort();
+    }
+    aot_raw = p;
+    aot_raw_cap = cap;
+    (void)vm;
+    return true;
+}
+
+/* A chain of frames that unwound from C saved themselves innermost first, so
+   their records above mark are outermost on top: put them the other way up. */
+static void aot_raw_reverse(size_t mark)
+{
+    size_t n = aot_raw_used - mark;
+    if (n == 0 || n == (aot_raw[aot_raw_used - 1] >> 32) + 1)
+        return;
+    static uint64_t *tmp;
+    static size_t tmp_cap;
+    if (tmp_cap < n) {
+        uint64_t *t = realloc(tmp, n * sizeof *t);
+        if (!t) {
+            fputs("aot: out of memory resuming calls\n", stderr);
+            abort();
+        }
+        tmp = t;
+        tmp_cap = n;
+    }
+    size_t top = aot_raw_used, out = 0;
+    while (top > mark) {
+        size_t len = (size_t)(aot_raw[top - 1] >> 32) + 1;
+        memcpy(tmp + out, aot_raw + top - len, len * sizeof *tmp);
+        out += len;
+        top -= len;
+    }
+    memcpy(aot_raw + mark, tmp, n * sizeof *tmp);
+}
+
+/* Runs the frame at base_off, whose procedure is in its slot 1, with count
+   arguments, until it returns, and gives what it returns. A callee's frame
+   says in its slot 0 how far up its caller's it is. */
+V aot_drive(VM *vm, size_t base_off, size_t count)
+{
+    size_t off = base_off;
+#ifdef __wasm__
+    /* Under a primitive's call, the engine's stack may hold a chain already:
+       only the outermost drive makes them. */
+    static unsigned drives;
+    size_t outer = aot_unwind_off, words = drives++ ? 0 : aot_unwind_words();
+#endif
+    for (;;) {
+        V *fp = vm->stack + off;
+        /* A frame resumed pops its own record first: a chain it saves then
+           starts where that record did. */
+        size_t mark = aot_raw_used;
+        if (count == AOT_RESUME)
+            mark -= (size_t)(aot_raw[mark - 1] >> 32) + 1;
+#ifdef __wasm__
+        aot_unwind_off = words ? off + words : 0;
+#endif
+        V r = ((AotFn)(uintptr_t)ptr(fp[1])[PROC_ENTRY])(vm, fp, count);
+        if (r == V_CALL) {
+            aot_raw_reverse(mark);
+            off = aot_call_off;
+            count = vm->count;
+        } else if (r == V_TAIL) {
+            count = vm->count;
+        } else if (off == base_off) {
+#ifdef __wasm__
+            aot_unwind_off = outer;
+            drives--;
+#endif
+            return r;
+        } else {
+            off -= (size_t)fixval(vm->stack[off]);
+            aot_ret = r;
+            count = AOT_RESUME;
+        }
+    }
 }
 
 AOT_NOINLINE V aot_trampoline(VM *vm, size_t base_off)
@@ -88,7 +211,7 @@ V jit_call(VM *vm, V proc, size_t n, const V *args)
         return sj_raise_value(vm, "~S is not a function", proc);
     size_t offset = (size_t)(vm->top - vm->stack);
     size_t fp_offset = (size_t)(vm->fp - vm->stack);
-    if (!vm_stack_reserve(vm, offset + n + 2 + 16))
+    if (aot_c_stack_low(vm) || !vm_stack_reserve(vm, offset + n + 2 + 16))
         return sj_raise(vm, "stack overflow");
     V *base = vm->stack + offset;
     base[0] = fix(0);
@@ -99,10 +222,19 @@ V jit_call(VM *vm, V proc, size_t n, const V *args)
     vm->count = n;
     vm->top = base + n + 2;
     size_t handlers = vm->nhandlers;
-    AotFn fn = (AotFn)(uintptr_t)ptr(proc)[PROC_ENTRY];
-    V r = fn(vm, base, n);
-    if (r == V_TAIL)
-        r = aot_trampoline(vm, offset);
+#if defined(__wasm__) && defined(SJ_AOT_DEEP_CALLS)
+    static size_t drives;
+    if (drives >= aot_nested_drives_max()) {
+        vm->fp = vm->stack + fp_offset;
+        vm->top = vm->stack + offset;
+        return sj_raise(vm, "stack overflow");
+    }
+    drives++;
+    V r = aot_drive(vm, offset, n);
+    drives--;
+#else
+    V r = aot_drive(vm, offset, n);
+#endif
     vm->nhandlers = handlers;
     vm->top = vm->stack + offset;
     vm->fp = vm->stack + fp_offset;

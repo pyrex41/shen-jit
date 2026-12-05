@@ -1,7 +1,7 @@
 /* Shen/JIT bytecode (.sbc) to ISO C11 ahead-of-time compiler.
    Links against the existing reader, loader, and runtime (no SLJIT).
    Usage:
-     aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--no-main] -o OUT.c
+     aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--no-main] [--deep-calls] -o OUT.c
 */
 #include "../runtime/ops.h"
 #include "../runtime/reader.h"
@@ -417,6 +417,88 @@ static void emit_exc_action(FILE *out, bool has_handlers)
     fputs(has_handlers ? "goto aot_exc;" : "return V_CLEARED;", out);
 }
 
+/* With --deep-calls, a Shen call that is not in tail position returns to
+   aot_drive instead of calling the callee in C (rt.h): calls then nest on the
+   guest stack alone. */
+static bool deep_calls;
+
+/* What a function holds in C across a call, which --deep-calls saves on aot_raw:
+   its float, word and vector registers, and its handlers' catch points. */
+typedef struct {
+    int nfr, nwr, nvr, nh; /* nh: catch points, plus one for h_sp; 0 without handlers */
+    int next;              /* the next resume point */
+} Spill;
+
+static int spill_words(const Spill *sp) { return sp->nfr + sp->nwr + 2 * sp->nvr + sp->nh; }
+
+/* The rest of a call whose callee's frame is ready at fp + a, with n arguments:
+   CALLEE names the C function to call, or is NULL for the procedure in that
+   frame's slot 1. The result goes in fp[d]. Opens no block, and closes the one
+   the caller opened. */
+static void emit_invoke(FILE *out, bool has_handlers, const char *callee, uint32_t a, uint32_t n, uint32_t d,
+                        Spill *sp)
+{
+    char call[96];
+    if (callee)
+        snprintf(call, sizeof call, "%s(vm, fp + %u, %uu)", callee, a, n);
+    else
+        snprintf(call, sizeof call, "((AotFn)(uintptr_t)ptr(fp[%u])[PROC_ENTRY])(vm, fp + %u, %uu)", a + 1, a, n);
+    if (!deep_calls) {
+        fprintf(out, "V r = %s; if (AOT_TAILED(r)) r = aot_trampoline(vm, fp_off + %u); "
+                     "fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ", call, a);
+        emit_exc_action(out, has_handlers);
+        fprintf(out, " fp[%u] = r; }\n", d);
+        return;
+    }
+    /* In C while there is room; else, or when the callee unwound, save and
+       return V_CALL (rt.h). */
+    int k = sp->next++, w = spill_words(sp), o = 0;
+    fprintf(out, "V r; if (AOT_LIKELY(AOT_CAN_NEST(fp_off + %u))) { r = %s; "
+                 "if (AOT_TAILED(r)) r = aot_trampoline(vm, fp_off + %u); "
+                 "if (AOT_UNLIKELY(r == V_CALL)) goto S_%d; } "
+                 "else { aot_call_off = fp_off + %u; vm->count = %uu; goto S_%d; } goto D_%d;\n",
+            a, call, a, k, a, n, k, k);
+    fprintf(out, "S_%d: { uint64_t *rs = aot_raw_push(vm, %d);", k, w + 1);
+    if (sp->nfr) {
+        fprintf(out, " __builtin_memcpy(rs + %d, fr, %d * 8);", o, sp->nfr);
+        o += sp->nfr;
+    }
+    if (sp->nwr) {
+        fprintf(out, " __builtin_memcpy(rs + %d, wr, %d * 8);", o, sp->nwr);
+        o += sp->nwr;
+    }
+    if (sp->nvr) {
+        fprintf(out, " __builtin_memcpy(rs + %d, vr, %d * 16);", o, sp->nvr);
+        o += 2 * sp->nvr;
+    }
+    if (sp->nh) {
+        fprintf(out, " rs[%d] = (uint64_t)h_sp; for (int i = 0; i < h_sp; i++) rs[%d + i] = (uint64_t)h_lbl[i];", o,
+                o + 1);
+        o += sp->nh;
+    }
+    fprintf(out, " rs[%d] = ((uint64_t)%d << 32) | %du; return V_CALL; }\n", w, w, k);
+    fprintf(out, "R_%d: { uint64_t *rs = aot_raw + (aot_raw_used -= %d);", k, w);
+    o = 0;
+    if (sp->nfr) {
+        fprintf(out, " __builtin_memcpy(fr, rs + %d, %d * 8);", o, sp->nfr);
+        o += sp->nfr;
+    }
+    if (sp->nwr) {
+        fprintf(out, " __builtin_memcpy(wr, rs + %d, %d * 8);", o, sp->nwr);
+        o += sp->nwr;
+    }
+    if (sp->nvr) {
+        fprintf(out, " __builtin_memcpy(vr, rs + %d, %d * 16);", o, sp->nvr);
+        o += 2 * sp->nvr;
+    }
+    if (sp->nh)
+        fprintf(out, " h_sp = (int)rs[%d]; for (int i = 0; i < h_sp; i++) h_lbl[i] = (int)rs[%d + i];", o, o + 1);
+    fputs(" (void)rs; r = aot_ret; }\n", out);
+    fprintf(out, "D_%d: fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ", k);
+    emit_exc_action(out, has_handlers);
+    fprintf(out, " fp[%u] = r; }\n", d);
+}
+
 /* ---- Per-function C code generator ---- */
 
 static void emit_code_function(Emit *e, int code_id)
@@ -463,7 +545,7 @@ static void emit_code_function(Emit *e, int code_id)
     }
 
     int max_fr = -1, max_wr = -1, max_vr = -1;
-    int n_catch = 0;
+    int n_catch = 0, n_calls = 0, n_push = 0;
     bool has_handlers = false;
     bool has_self_tail = false;
     bool uses_entry = nwords > 0 && words[0] == OP_ENTRY;
@@ -472,7 +554,10 @@ static void emit_code_function(Emit *e, int code_id)
     for (size_t i = 0; i < nwords; i += insn_length(words + i)) {
         const uint32_t *p = words + i;
         unsigned op = p[0];
+        if (op == OP_CALL || op == OP_CALL_SEALED || op == OP_CALL_VALUE)
+            n_calls++;
         if (op == OP_PUSH_HANDLER) {
+            n_push++;
             has_handlers = true;
             uint32_t lbl = p[1];
             if (catch_id_for_label[lbl] < 0) {
@@ -508,14 +593,10 @@ static void emit_code_function(Emit *e, int code_id)
         }
     }
 
-    fprintf(out, "static V aot_fn_%d(VM *vm, V *fp, size_t count)", code_id);
+    fprintf(out, "static AOT_CC V aot_fn_%d(VM *vm, V *fp, size_t count)", code_id);
     emit_comment_name(out, cp[CODE_NAME]);
     fputs("\n{\n", out);
     fprintf(out, "    size_t fp_off = (size_t)(fp - vm->stack);\n");
-    fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit || aot_c_stack_low(vm))) {\n", frame);
-    fprintf(out, "        if (!aot_reserve_stack(vm, fp, count, %zu)) return V_CLEARED;\n", frame);
-    fprintf(out, "        fp = vm->stack + fp_off;\n");
-    fputs("    }\n", out);
     if (max_fr >= 0)
         fprintf(out, "    double fr[%d];\n", max_fr + 1);
     if (max_wr >= 0)
@@ -524,6 +605,24 @@ static void emit_code_function(Emit *e, int code_id)
         fprintf(out, "    uint8_t vr[%d][16];\n", max_vr + 1);
     if (has_handlers)
         fputs("    int h_sp = 0, h_lbl[64];\n", out);
+    Spill spill = {max_fr + 1, max_wr + 1, max_vr + 1, has_handlers ? 1 + n_push : 0, 0};
+    if (deep_calls && n_calls > 0) {
+        /* Again after a call: aot_raw says where. */
+        fputs("    if (AOT_UNLIKELY(count == AOT_RESUME)) {\n", out);
+        fputs("        switch ((uint32_t)aot_raw[--aot_raw_used]) {\n", out);
+        for (int k = 0; k < n_calls; k++)
+            fprintf(out, "        case %d: goto R_%d;\n", k, k);
+        fputs("        default: return V_CLEARED;\n        }\n    }\n", out);
+    }
+    /* With deep calls, call sites keep the C stack's use bounded (AOT_CAN_NEST),
+       and jit_call checks it for calls from C. */
+    if (deep_calls)
+        fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit)) {\n", frame);
+    else
+        fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit || aot_c_stack_low(vm))) {\n", frame);
+    fprintf(out, "        if (!aot_reserve_stack(vm, fp, count, %zu)) return V_CLEARED;\n", frame);
+    fprintf(out, "        fp = vm->stack + fp_off;\n");
+    fputs("    }\n", out);
 
     if (uses_entry) {
         fprintf(out, "    if (AOT_UNLIKELY(count != %uu)) {\n", arity);
@@ -623,13 +722,8 @@ static void emit_code_function(Emit *e, int code_id)
                          "if (AOT_UNLIKELY(!is_proc(callee))) { aot_undef_cell(vm, fp, %zu, aot_cells[%d]); ",
                     sid, frame, sid);
             emit_exc_action(out, has_handlers);
-            fprintf(out, " } fp[%u] = fix(%u); fp[%u] = callee; "
-                         "V r = ((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY])(vm, fp + %u, %uu); "
-                         "if (AOT_UNLIKELY(r == V_TAIL)) r = aot_trampoline(vm, fp_off + %u); "
-                         "fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ",
-                    a, a, a + 1, a, n, a);
-            emit_exc_action(out, has_handlers);
-            fprintf(out, " fp[%u] = r; }\n", d);
+            fprintf(out, " } fp[%u] = fix(%u); fp[%u] = callee; ", a, a, a + 1);
+            emit_invoke(out, has_handlers, NULL, a, n, d, &spill);
             break;
         }
         case OP_CALL_SEALED: {
@@ -637,26 +731,18 @@ static void emit_code_function(Emit *e, int code_id)
             V target = *ra_at(&vm->program->consts, slot);
             if (is_proc(target) && hdr_type(ptr(target)[0]) == T_CLOSURE) {
                 int tcid = vmap_get(&e->code_map, ptr(target)[CLO_CODE]);
-                fprintf(out, "    { fp[%u] = fix(%u); fp[%u] = aot_procs[%d]; "
-                             "V r = aot_fn_%d(vm, fp + %u, %uu); "
-                             "if (AOT_UNLIKELY(r == V_TAIL)) r = aot_trampoline(vm, fp_off + %u); "
-                             "fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ",
-                        a, a, a + 1, tcid, tcid, a, n, a);
-                emit_exc_action(out, has_handlers);
-                fprintf(out, " fp[%u] = r; }\n", d);
+                char fn[32];
+                snprintf(fn, sizeof fn, "aot_fn_%d", tcid);
+                fprintf(out, "    { fp[%u] = fix(%u); fp[%u] = aot_procs[%d]; ", a, a, a + 1, tcid);
+                emit_invoke(out, has_handlers, fn, a, n, d, &spill);
             } else {
                 int sid = vmap_get(&e->sym_map, target);
                 fprintf(out, "    { V callee = *cell_function(vm, aot_cells[%d]); "
                              "if (AOT_UNLIKELY(!is_proc(callee))) { aot_undef_cell(vm, fp, %zu, aot_cells[%d]); ",
                         sid, frame, sid);
                 emit_exc_action(out, has_handlers);
-                fprintf(out, " } fp[%u] = fix(%u); fp[%u] = callee; "
-                             "V r = ((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY])(vm, fp + %u, %uu); "
-                             "if (AOT_UNLIKELY(r == V_TAIL)) r = aot_trampoline(vm, fp_off + %u); "
-                             "fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ",
-                        a, a, a + 1, a, n, a);
-                emit_exc_action(out, has_handlers);
-                fprintf(out, " fp[%u] = r; }\n", d);
+                fprintf(out, " } fp[%u] = fix(%u); fp[%u] = callee; ", a, a, a + 1);
+                emit_invoke(out, has_handlers, NULL, a, n, d, &spill);
             }
             break;
         }
@@ -666,13 +752,8 @@ static void emit_code_function(Emit *e, int code_id)
                          "if (AOT_UNLIKELY(!is_proc(callee))) { aot_not_proc(vm, fp, %zu, callee); ",
                     a + 1, frame);
             emit_exc_action(out, has_handlers);
-            fprintf(out, " } fp[%u] = fix(%u); "
-                         "V r = ((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY])(vm, fp + %u, %uu); "
-                         "if (AOT_UNLIKELY(r == V_TAIL)) r = aot_trampoline(vm, fp_off + %u); "
-                         "fp = vm->stack + fp_off; if (AOT_UNLIKELY(r == V_CLEARED)) ",
-                    a, a, a, n, a);
-            emit_exc_action(out, has_handlers);
-            fprintf(out, " fp[%u] = r; }\n", d);
+            fprintf(out, " } fp[%u] = fix(%u); ", a, a);
+            emit_invoke(out, has_handlers, NULL, a, n, d, &spill);
             break;
         }
         case OP_TAIL_CALL_SEALED: {
@@ -696,7 +777,7 @@ static void emit_code_function(Emit *e, int code_id)
                         for (uint32_t k = 0; k < n; k++)
                             fprintf(out, "fp[%u] = fp[%u]; ", 2 + k, a + 2 + k);
                     }
-                    fprintf(out, "fp[1] = aot_procs[%d]; vm->count = %uu; return V_TAIL; }\n", tcid, n);
+                    fprintf(out, "fp[1] = aot_procs[%d]; AOT_TAIL_CALL(aot_fn_%d, %uu); }\n", tcid, tcid, n);
                 }
             } else {
                 int sid = vmap_get(&e->sym_map, target);
@@ -709,7 +790,7 @@ static void emit_code_function(Emit *e, int code_id)
                     for (uint32_t k = 0; k < n; k++)
                         fprintf(out, "fp[%u] = fp[%u]; ", 2 + k, a + 2 + k);
                 }
-                fprintf(out, "fp[1] = callee; vm->count = %uu; return V_TAIL; }\n", n);
+                fprintf(out, "fp[1] = callee; AOT_TAIL_CALL((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY], %uu); }\n", n);
             }
             break;
         }
@@ -729,7 +810,7 @@ static void emit_code_function(Emit *e, int code_id)
                 fputs("if (AOT_LIKELY(callee == fp[1])) goto aot_body; ", out);
             else if (uses_entry && n == entry_arity)
                 fprintf(out, "if (AOT_LIKELY(callee == fp[1])) goto L_%u; ", entry_label);
-            fprintf(out, "fp[1] = callee; vm->count = %uu; return V_TAIL; }\n", n);
+            fprintf(out, "fp[1] = callee; AOT_TAIL_CALL((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY], %uu); }\n", n);
             break;
         }
         case OP_TAIL_CALL_VALUE: {
@@ -743,13 +824,24 @@ static void emit_code_function(Emit *e, int code_id)
                 for (uint32_t k = 0; k < n; k++)
                     fprintf(out, "fp[%u] = fp[%u]; ", 2 + k, a + 2 + k);
             }
-            fprintf(out, "fp[1] = callee; vm->count = %uu; return V_TAIL; }\n", n);
+            fprintf(out, "fp[1] = callee; AOT_TAIL_CALL((AotFn)(uintptr_t)ptr(callee)[PROC_ENTRY], %uu); }\n", n);
             break;
         }
         case OP_PRIM: {
             uint32_t d = p[1], prim = p[2], argc = p[3];
             bool check_exc = true;
             bool reload_fp = false;
+            if (prim == P_HD || prim == P_TL) {
+                /* Only the slow path can fail. */
+                fputs("    { V x = ", out);
+                emit_operand(e, cbase, p[4]);
+                fprintf(out, "; V r; if (AOT_LIKELY(is_pair(x))) r = ptr(x)[%d]; "
+                             "else if ((r = aot_prim1(vm, fp, %zu, %s, x)) == V_CLEARED) ",
+                        prim == P_TL, frame, prim == P_HD ? "P_HD" : "P_TL");
+                emit_exc_action(out, has_handlers);
+                fprintf(out, " fp[%u] = r; }\n", d);
+                break;
+            }
             fputs("    { V r = ", out);
             switch (prim) {
             case P_ADD:
@@ -1369,7 +1461,7 @@ static void emit_program(Emit *e)
     fputc('\n', out);
 
     for (size_t i = 0; i < e->ncodes; i++)
-        fprintf(out, "static V aot_fn_%zu(VM *vm, V *fp, size_t count);\n", i);
+        fprintf(out, "static AOT_CC V aot_fn_%zu(VM *vm, V *fp, size_t count);\n", i);
     fputc('\n', out);
 
     for (size_t i = 0; i < e->ncodes; i++)
@@ -1515,17 +1607,19 @@ int main(int argc, char **argv)
                 inputs[ninputs++] = (InputFile){argv[++i], false};
         } else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) {
             entry_name = argv[++i];
+        } else if (strcmp(argv[i], "--deep-calls") == 0) {
+            deep_calls = true;
         } else if (strcmp(argv[i], "--no-main") == 0) {
             /* Kept for CLI clarity; main.c is linked separately when desired. */
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
         } else {
-            fprintf(stderr, "usage: aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] -o OUT.c\n");
+            fprintf(stderr, "usage: aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--deep-calls] -o OUT.c\n");
             return 2;
         }
     }
     if (ninputs == 0 || !out_path) {
-        fprintf(stderr, "usage: aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] -o OUT.c\n");
+        fprintf(stderr, "usage: aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--deep-calls] -o OUT.c\n");
         return 2;
     }
 

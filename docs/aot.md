@@ -22,8 +22,10 @@ in `KERNEL_DIR`, as `make` does, or in `.deps/kernel`; `--kernel-dir` names it i
 | `--target native` or `wasm32-wasi` | What to build; native by default |
 | `--opt -O2` or `-Os` | The C compiler's optimisation, `-O2` by default |
 | `--portable-mem` | A heap that `malloc` gives, as on Wasm, instead of reserved address space |
-| `--stack-size SIZE` | The stack calls nest on, such as `64M`: see [How deep calls nest](#how-deep-calls-nest) |
-| `--no-stack-check` | Natively, no check that calls stay within the C stack |
+| `--deep-calls`, `--c-calls` | How deep calls may nest: see [How deep calls nest](#how-deep-calls-nest). Deep by default |
+| `--stack-size SIZE` | With `--c-calls`, the stack calls nest on, such as `64M` |
+| `--no-stack-check` | Natively with `--c-calls`, no check that calls stay within the C stack |
+| `--no-tail-calls` | On Wasm, tail calls through a loop, for engines without the tail call proposal |
 | `--emit-c FILE`, `--c-only` | Keep the C, or stop there |
 | `--keep-build` | Keep the scratch directory beside the output |
 
@@ -32,36 +34,56 @@ in `KERNEL_DIR`, as `make` does, or in `.deps/kernel`; `--kernel-dir` names it i
 An executable holds the slice's functions, compiled, and the runtime's collector and primitives. It cannot evaluate
 or define code: a slice whose manifest says `needs-eval=true` is refused, and so is one that defines a function
 twice. Isolates, the foreign function interface and `save-executable` are not there either, and raise an error that
-says so. The settings `SHEN_JIT_MAX_HEAP` and `SHEN_JIT_GC_STRESS` apply as they do to `shen-jit`.
+says so. The settings `SHEN_JIT_MAX_HEAP`, `SHEN_JIT_SEMISPACE` and `SHEN_JIT_GC_STRESS` apply as they do to `shen-jit`; without `SHEN_JIT_SEMISPACE` the heap starts at 512 KB a semispace and grows.
 
-Its code runs two to five times slower than the JIT's on the benchmark programs (`make bench-aot`). What it gives is
-a small executable that runs where native code cannot be generated: a program of 170 functions, the kernel's parts it
+On the benchmark programs (`make bench-aot`, macOS arm64, Apple clang 21), its calls take 1.0 to 1.5 times as long
+as the JIT's, tail calls 1.1 to 1.3 times, and code that allocates as it goes, such as `nrev`, or that sets up `trap-error`,
+2.1 to 2.7 times. The JIT keeps the heap pointer and other state in registers across all its code, which C code
+called through the platform's calling convention cannot. What it gives is a small executable that runs where native
+code cannot be generated: a program of 170 functions, the kernel's parts it
 uses among them, builds to about 270 KB natively and 360 KB as Wasm.
 
 ## How deep calls nest
 
-Every Shen call is a C call in an executable built this way, so calls nest on the C stack, which cannot grow, not on
-the guest stack that the JIT grows as it needs. A program that recurses deeply can therefore run under `shen-jit` and
-stop here with the error "stack overflow", which `trap-error` catches as any other.
+By default, `--deep-calls`, a Shen call is a C call until the C stack, or on Wasm the engine's own, has used a
+bounded part. A call past that makes no C call: the caller saves what it holds outside its frame and returns, and so
+does each caller below it, back to a loop that runs the callee and then resumes each caller from the guest stack. So
+calls nest as deep as under the JIT, which grows the guest stack as it needs: ten million frames of a simple function
+on the system's stack, and on wasmtime's and Node's default stacks. The engine's stack holds only a bounded part, so a
+browser's should do as well, though none has been tried. Past what the guest stack may grow to, a call raises "stack
+overflow", which `trap-error` catches as any other. The check before each call costs about a quarter more on a
+program that does little but call, such as `fib`, and nothing measurable on the others.
 
-Natively, each function compares the C stack with what is left before it runs. On the system's 8 MB stack, that
-allows about 150,000 frames of a simple function, where the JIT goes past a million. `--stack-size` gives the program
-more: it then runs on a thread with that stack, so that `--stack-size 256M` takes a million frames. `--no-stack-check`
-leaves the comparison out, which saves a little on each call, and recursion too deep then crashes the process.
+One kind of call nests on the C stack all the same: one that `shen-jit.apply` makes, from C, as the function that
+`fn` gives for a function of more than four arguments does when it is called with all of them. Those may nest about
+360 deep on Wasm before one raises "stack overflow", and far deeper natively.
 
-On Wasm, calls nest on the engine's own stack, which the module can neither see nor set. `--stack-size` says how much
-the engine will give, 512 KB by default, which is wasmtime's, and the guest stack is capped at what that holds, so
-that a call past it raises "stack overflow" before the engine traps. On 512 KB that is about 1,400 frames of a simple
-function, and fewer for calls through closures or `thaw`. Give the engine as much when running the module:
+With `--c-calls`, every Shen call is a C call, so calls nest on the C stack alone. Natively, each function compares
+the C stack with what is left before it runs: on the system's 8 MB stack that allows about 150,000 frames of a simple
+function, past which a call raises "stack overflow". `--stack-size` gives the program more: it then runs on a thread
+with that stack, so that `--stack-size 256M` takes a million frames. `--no-stack-check` leaves the comparison out, and
+recursion too deep then crashes the process. On Wasm, such calls nest on the engine's stack, which the module can
+neither see nor set: `--stack-size` says how much the engine will give, 512 KB by default, which is wasmtime's, and
+the guest stack is capped at what that holds, about 1,400 frames of a simple function, fewer through closures or
+`thaw`. Give the engine as much when running the module:
 
 ```sh
-tools/aot-build.sh out/ app.wasm --target wasm32-wasi --stack-size 64M
+tools/aot-build.sh out/ app.wasm --target wasm32-wasi --c-calls --stack-size 64M
 wasmtime run -W max-wasm-stack=67108864 app.wasm
 SHEN_JIT_WASM_STACK_MB=64 node tools/run-wasi.mjs app.wasm
 ```
 
 `tools/run-wasi.mjs` runs a module under Node's WASI, in a worker with that stack when `SHEN_JIT_WASM_STACK_MB` is set.
 A browser's stack, about 1 MB, cannot be raised.
+
+## Tail calls and the calling convention
+
+A Shen call in tail position is a C tail call (`musttail`) where the compiler makes one: natively with Clang or GCC 15,
+and on Wasm with the tail call proposal, which wasmtime, Node, Chrome 112, Firefox 121 and Safari 18.2 have.
+`--no-tail-calls` builds a module for engines without it, and so does a compiler without `musttail`: a tail call then
+returns to a loop that makes it. Natively, Clang's machine outliner, which turns the sequences every function repeats
+into calls, is turned off, and Clang's `preserve_none` convention saves no registers that the callee does not use:
+`fib` took 2.9 times as long with neither.
 
 ## Wasm toolchains
 

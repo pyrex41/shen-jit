@@ -15,7 +15,73 @@
    Never visible to Shen code. */
 #define V_TAIL SPECIAL(6)
 
-typedef V (*AotFn)(VM *vm, V *fp, size_t count);
+/* Code built with aot-emit --deep-calls calls a Shen function in C, as other
+   code does, while the C stack has room (AOT_CAN_NEST), and past that makes no
+   C call: it leaves the callee's frame ready, at aot_call_off words up the
+   stack with vm->count arguments, saves what it holds in C on aot_raw with the
+   point to resume at, and returns V_CALL. A caller that a callee answers with
+   V_CALL saves itself the same way and returns V_CALL in turn, so the C stack
+   unwinds to aot_drive, which runs the callee, and then each caller again in
+   turn with count AOT_RESUME and its callee's result in aot_ret, the result
+   being V_CLEARED for an error. So calls nest on the guest stack as deep as
+   the JIT's, and the C stack, or a Wasm engine's, holds a bounded part. */
+#define V_CALL SPECIAL(7)
+
+/* A Shen call in tail position is a C tail call where the compiler can be made
+   to make one, natively with Clang or GCC 15, and on Wasm with the tail call
+   proposal (-mtail-call). Elsewhere it returns V_TAIL, and the caller's
+   aot_trampoline makes the call. */
+#ifndef __has_attribute
+#define __has_attribute(x) 0
+#endif
+#if defined(__wasm__)
+#if defined(__wasm_tail_call__)
+#define AOT_HAS_MUSTTAIL 1
+#endif
+#elif __has_attribute(musttail)
+#define AOT_HAS_MUSTTAIL 1
+#endif
+#ifndef AOT_HAS_MUSTTAIL
+#define AOT_HAS_MUSTTAIL 0
+#endif
+#if AOT_HAS_MUSTTAIL
+#define AOT_TAIL_CALL(fn, n) __attribute__((musttail)) return (fn)(vm, fp, (n))
+#define AOT_TAILED(r) 0
+#else
+#define AOT_TAIL_CALL(fn, n) do { vm->count = (n); return V_TAIL; } while (0)
+#define AOT_TAILED(r) AOT_UNLIKELY((r) == V_TAIL)
+#endif
+#define AOT_RESUME SIZE_MAX
+
+#if !defined(__wasm__) && defined(__clang__) && __has_attribute(preserve_none)
+#define AOT_CC __attribute__((preserve_none))
+#else
+#define AOT_CC
+#endif
+typedef AOT_CC V (*AotFn)(VM *vm, V *fp, size_t count);
+
+extern size_t aot_call_off;
+extern V aot_ret;
+/* What suspended functions hold in C, raw: their float, word and vector
+   registers and their handlers' catch points, under a word that says how many
+   words that is, in its high half, and where to resume, in its low half. The
+   innermost suspended frame's are on top. */
+extern uint64_t *aot_raw;
+extern size_t aot_raw_used, aot_raw_cap;
+bool aot_raw_grow(VM *vm, size_t words);
+V aot_drive(VM *vm, size_t base_off, size_t count);
+#ifdef __wasm__
+/* Calls nest in C while their frames are below this offset in the guest stack:
+   aot_drive sets it as it starts a chain of them, at what the engine's stack
+   holds. The module cannot see that stack, so it counts guest words. */
+extern size_t aot_unwind_off;
+#define AOT_CAN_NEST(callee_off) ((callee_off) < aot_unwind_off)
+#else
+/* Calls nest in C while the C stack is above this address. */
+extern uintptr_t aot_unwind_c;
+#define AOT_CAN_NEST(callee_off) ((uintptr_t)__builtin_frame_address(0) > aot_unwind_c)
+#endif
+
 
 #if defined(__GNUC__) || defined(__clang__)
 #define AOT_LIKELY(x) __builtin_expect(!!(x), 1)
@@ -26,6 +92,15 @@ typedef V (*AotFn)(VM *vm, V *fp, size_t count);
 #define AOT_UNLIKELY(x) (x)
 #define AOT_NOINLINE
 #endif
+
+static inline uint64_t *aot_raw_push(VM *vm, size_t words)
+{
+    if (AOT_UNLIKELY(aot_raw_used + words > aot_raw_cap) && !aot_raw_grow(vm, words))
+        return NULL;
+    uint64_t *p = aot_raw + aot_raw_used;
+    aot_raw_used += words;
+    return p;
+}
 
 /* Shen calls are C calls here, so the C stack bounds how deep they nest, where
    the JIT's guest stack grows. Below vm->c_stack_limit a call raises "stack
@@ -56,8 +131,15 @@ void aot_note_c_stack(VM *vm);
 #ifndef SJ_AOT_SHADOW_STACK_BYTES
 #define SJ_AOT_SHADOW_STACK_BYTES (1024 * 1024)
 #endif
+#ifdef SJ_AOT_DEEP_CALLS
+/* With deep calls, Shen calls take none of the engine's stack, but a primitive
+   that calls a function, shen-jit.apply, starts aot_drive again under it: this
+   many such calls may be under way at once before one raises "stack overflow". */
+size_t aot_nested_drives_max(void);
+#else
 /* The most guest stack words that the engine's stack holds the frames of. */
 size_t aot_guest_stack_words(void);
+#endif
 #endif
 
 /* Provided by the generated program C file. */
