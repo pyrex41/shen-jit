@@ -234,9 +234,9 @@
                C1 (<-address (graph.classes G) Root)
                C2 (<-address (graph.classes G) Child)
                _ (address-> (graph.parent G) Child Root)
-               _ (eclass.nodes-> C1 (append (eclass.nodes C2) (eclass.nodes C1)))
+               _ (eclass.nodes-> C1 (join (eclass.nodes C2) (eclass.nodes C1)))
                _ (eclass.nodes-> C2 [])
-               _ (eclass.parents-> C1 (append (eclass.parents C2) (eclass.parents C1)))
+               _ (eclass.parents-> C1 (join (eclass.parents C2) (eclass.parents C1)))
                _ (eclass.parents-> C2 [])
                Analysis (graph.analysis G)
                _ (if (= Analysis none)
@@ -245,6 +245,17 @@
                _ (graph.pending-> G [Root | (graph.pending G)])
                _ (graph.unions-> G (+ (graph.unions G) 1))
             Root))))
+
+\\ Two lists as one, the shorter copied in front of the other. The root keeps the smaller id, so
+\\ the class merged in may be the larger: walking the two together finds the shorter as soon as it
+\\ ends, and a union costs what the smaller class holds, however the ids lie.
+(define join
+  A B -> (if (shorter? A B) (append A B) (append B A)))
+
+(define shorter?
+  [] _ -> true
+  _ [] -> false
+  [_ | A] [_ | B] -> (shorter? A B))
 
 \\ Congruence closure: drain pending e-classes until fixpoint, then ensure hashcons is strictly
 \\ canonical (merging any newly-discovered congruences and repeating if needed).

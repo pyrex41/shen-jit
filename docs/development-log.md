@@ -7897,6 +7897,11 @@ The two facts that conditions on the network code lacked.
 - **Left as it is: the root of a union.** `union!` keeps the smaller id and puts the other class's nodes and parents
   in front, so merging a large class into a smaller id is quadratic: a chain of 8000 unions takes 0.051 s that way
   and 0.0016 s the other. Saturation mostly merges a new, small class into an old one, the cheap way.
+- **The root of a union, since** (2026-12-05, Apple M3 Max, against the commit before). The root still keeps the
+  smaller id, so that `find` gives a class's smallest, but each of the two lists is now joined with the shorter
+  copied, which walking both together finds as soon as it ends. A chain of unions each merging the class into a smaller
+  id took 0.051 s at 8000 and 0.21 s at 16,000, and now 0.00023 s and 0.00048 s; the other way it stays near 0.0003 s
+  and 0.0005 s. Equal-cost nodes may now lie in another order in a class, which decides which one `extract` gives.
 - **Used in the project's own tests.** `tests/lower_prop.shen` compiles generated typed functions (fixnum and float
   expressions, counting loops, loops that read and write views, `shen-jit.copy-bytes` in sealed loops) and compares
   each with its untyped compilation; `tests/lib_prop.shen` checks `json`, `buffer`, `word` and git's diff against

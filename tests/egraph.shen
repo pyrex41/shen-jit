@@ -57,6 +57,30 @@
       (eg-test.check "batch2 merges pair(x1,y0) == pair(x0,y1)" true (egraph.equiv? G P1 P2))
       (eg-test.check "batch2 exact node count (x0,x1,y0,y1,pair)" 5 (egraph.node-count G))))
 
+\\ A class grown by unions, each merging it into a smaller id, and another merged the other way:
+\\ each keeps every node, and every parent, which congruence then merges into one class.
+(define eg-test.leaves
+  _ I I -> []
+  G I N -> [(egraph.add G I) | (eg-test.leaves G (+ I 1) N)])
+
+(define eg-test.chain
+  _ [_] -> skip
+  G [A B | Ids] -> (do (egraph.union! G A B) (eg-test.chain G [B | Ids])))
+
+(let G (egraph.new)
+     Ids (eg-test.leaves G 0 40)
+     Parents (map (/. Id (egraph.add G [f Id])) Ids)
+     _ (eg-test.chain G (reverse Ids))
+     _ (egraph.rebuild! G)
+  (do (eg-test.check "merged into smaller ids: the leaves' class and f's" 2 (egraph.class-count G))
+      (eg-test.check "merged into smaller ids: the smallest is the root" 0 (egraph.find G 39))
+      (eg-test.check "merged into smaller ids: every node" 40 (length (egraph.class-nodes G 0)))))
+
+(let G (egraph.new)
+     Ids (eg-test.leaves G 0 40)
+     _ (eg-test.chain G Ids)
+  (eg-test.check "merged into larger ids: every node" 40 (length (egraph.class-nodes G 39))))
+
 \\ ---------------------------------------------------------------------------
 \\ Cycles in e-graphs and finite-term extraction.
 
