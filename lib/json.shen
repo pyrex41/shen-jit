@@ -331,17 +331,18 @@
   Out Key Value Depth Limit ->
     (do (emit-string-run Out Key 0 0 (shen-jit.bytes-length Key) "c#34;:") (emit Out Value Depth Limit)))
 
+\\ The bytes that go out as they are run up to one to escape, or past ASCII, whose sequence is
+\\ checked before it is stepped over.
 (define emit-string-run
-  Out Text Start End End Close ->
-    (do (buffer.append-string! Out Text Start End) (put-text Out Close))
   Out Text Start At End Close ->
-    (let Byte (shen-jit.u8 Text At)
-      (cases (or (< Byte 32) (= Byte 34) (= Byte 92))
-               (do (buffer.append-string! Out Text Start At)
-                   (put-text Out (escape Byte))
-                   (emit-string-run Out Text (+ At 1) (+ At 1) End Close))
-             (< Byte 128) (emit-string-run Out Text Start (+ At 1) End Close)
-             true (emit-string-run Out Text Start (+ At (scan-utf8-width Text At End)) End Close))))
+    (let Stop (bytes.span Text At End (bytes.class [[32 33] [35 91] [93 127]]))
+      (cases (= Stop End)
+               (do (buffer.append-string! Out Text Start End) (put-text Out Close))
+             (< (shen-jit.u8 Text Stop) 128)
+               (do (buffer.append-string! Out Text Start Stop)
+                   (put-text Out (escape (shen-jit.u8 Text Stop)))
+                   (emit-string-run Out Text (+ Stop 1) (+ Stop 1) End Close))
+             true (emit-string-run Out Text Start (+ Stop (scan-utf8-width Text Stop End)) End Close))))
 
 (define container-depth
   Depth Limit -> (if (< Depth Limit) (+ Depth 1) (error "json: nesting limit")))

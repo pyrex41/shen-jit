@@ -5937,6 +5937,14 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   string value follows, which then ends with its own closing quote: `emit-string-run` takes the text that closes the
   run. The output is the same. 6,000 objects of four members, five rounds alternated: encoding 10.61 to 10.82 → 10.16
   to 10.31 ms.
+- **A string's plain run by `bytes.span`** (2026-12-05, Apple M3 Max, against main 9057dd23 with its `lib/`).
+  `emit-string-run` tested a byte at a time for one to escape or past ASCII; one `bytes.span` over the class of
+  the rest now finds it, as the decoder's `bytes.find` finds an escape. 3,000 objects of three members, best of
+  15, three rounds alternated: a string of 210 ASCII bytes 2.56 to 2.59 → 1.17 to 1.18 ms, of 192 with accents
+  2.58 to 2.60 → 2.18 to 2.22, of 3 bytes 1.10 both; of 140 with a quote or backslash in every five, so that
+  each run is a byte, 6.34 to 6.43 → 6.54 to 6.64, a call to `span` for each.
+  - **Not done: UTF-8 by the decoder's `<utf8>` rule,** in place of `scan-utf8-width`, JSON's second table of
+    it. `grammar` runs a rule over a whole range only, and a sequence ends inside one.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed
