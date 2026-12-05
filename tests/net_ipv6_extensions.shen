@@ -7,7 +7,7 @@
   (use net-interface)
   (use net-fragments6)
   (use net-ipv6-test)
-  (use udp)
+  (use net-udp)
   (import struct defstruct)
   (shadow run)
   (export run)
@@ -24,7 +24,7 @@
   (wire : buffer.view)
   (response : buffer.view)
   (out : buffer.view)
-  (info : udp.recv-info))
+  (info : net-udp.recv-info))
 
 (define setup
   {fixnum --> boolean --> fixture}
@@ -66,7 +66,7 @@
             wire <- Wire
             response <- (buffer.new 1500)
             out <- (buffer.new 24)
-            info <- (udp.make-recv-info)))))
+            info <- (net-udp.make-recv-info)))))
 
 (define discard-output
   {net-link.device --> buffer.view --> boolean}
@@ -92,13 +92,13 @@
   F -> (net-link.packet-recv-into (fixture.remote F) (fixture.response F)))
 
 (define recv
-  {fixture --> udp.receive-result}
+  {fixture --> net-udp.receive-result}
   F -> (net-interface.udp-recv-into (fixture.interface F) 7 (fixture.out F) (fixture.info F)))
 
 (define payload?
   {fixture --> boolean}
-  F -> (and (= (recv F) udp.received)
-            (= (udp.recv-info.family (fixture.info F)) 6)
+  F -> (and (= (recv F) net-udp.received)
+            (= (net-udp.recv-info.family (fixture.info F)) 6)
             (buffer.equal? (fixture.out F) (fixture.payload F))))
 
 (define parameter?
@@ -132,7 +132,7 @@
           (net-ipv6-test.expect (payload? F) "skip unrecognized option with action 00")
           (buffer.u8-> B 42 65)
           (deliver F 80)
-          (net-ipv6-test.expect (and (= (recv F) udp.empty) (= (reply-bytes F) -1))
+          (net-ipv6-test.expect (and (= (recv F) net-udp.empty) (= (reply-bytes F) -1))
                                "discard option with action 01 without an error")
           (buffer.u8-> B 42 129)
           (deliver F 80)
@@ -154,7 +154,7 @@
           (net-ipv6-test.expect (parameter? F 1024 43) "reject malformed option length")
           (buffer.u8-> B 6 59)
           (deliver F 80)
-          (net-ipv6-test.expect (and (= (recv F) udp.empty) (= (reply-bytes F) -1))
+          (net-ipv6-test.expect (and (= (recv F) net-udp.empty) (= (reply-bytes F) -1))
                                "No Next Header ignores trailing octets"))))
 
 (define option-chain
@@ -174,14 +174,14 @@
           (option-chain B 40 9)
           (buffer.copy-into! B 112 (fixture.packet F) 40 32)
           (deliver F 144)
-          (net-ipv6-test.expect (and (= (recv F) udp.empty) (= (reply-bytes F) -1))
+          (net-ipv6-test.expect (and (= (recv F) net-udp.empty) (= (reply-bytes F) -1))
                                "extension count limit")
           (net-ipv6.write-header B 0 336 60 64 (fixture.source F) (fixture.destination F))
           (buffer.copy-into! B 40 (buffer.new 264) 0 264)
           (buffer.u16-be-> B 40 4384)
           (buffer.copy-into! B 304 (fixture.packet F) 40 32)
           (deliver F 336)
-          (net-ipv6-test.expect (and (= (recv F) udp.empty) (= (reply-bytes F) -1))
+          (net-ipv6-test.expect (and (= (recv F) net-udp.empty) (= (reply-bytes F) -1))
                                "extension byte limit"))))
 
 (define make-fragment
@@ -214,7 +214,7 @@
       (do (deliver-fragment F 16 16 1 false 6 true)
           (deliver-fragment F 0 16 2 true 17 false)
           (deliver-fragment F 16 16 2 false 17 false)
-          (net-ipv6-test.expect (= (recv F) udp.empty) "one occupied slot excludes another ID")
+          (net-ipv6-test.expect (= (recv F) net-udp.empty) "one occupied slot excludes another ID")
           (deliver-fragment F 0 32 1 false 17 true)
           (net-ipv6-test.expect (payload? F) "atomic fragment with matching ID is independent")
           (deliver-fragment F 0 16 1 true 17 false)
@@ -222,7 +222,7 @@
           (deliver-fragment F 0 16 3 true 17 false)
           (deliver-fragment F 8 24 3 false 17 false)
           (deliver-fragment F 16 16 3 false 17 false)
-          (net-ipv6-test.expect (and (= (recv F) udp.empty) (= (reply-bytes F) -1))
+          (net-ipv6-test.expect (and (= (recv F) net-udp.empty) (= (reply-bytes F) -1))
                                "overlap discards the datagram silently")
           (advance F 61000)
           (net-ipv6-test.expect (= (reply-bytes F) -1) "poisoned slot expires silently")

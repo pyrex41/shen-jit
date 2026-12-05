@@ -1,5 +1,5 @@
 (shen.x.namespace tcp-window-bench
-  (use tcp)
+  (use net-tcp)
   (use buffer)
   (use net-link)
   (use net-ipv4)
@@ -9,8 +9,8 @@
 
 (defstruct transfer
   (time : (vector fixnum))
-  (client : tcp.peer)
-  (server : tcp.peer)
+  (client : net-tcp.peer)
+  (server : net-tcp.peer)
   (input : buffer.view)
   (output : buffer.view)
   (mutable remaining : fixnum)
@@ -29,8 +29,8 @@
          B (net-ipv4.address 192 0 2 2)
       (:transfer
         time <- Time
-        client <- (tcp.make-peer (net-link.left Link) A 12345 B 7)
-        server <- (tcp.make-peer (net-link.right Link) B 7 A 12345)
+        client <- (net-tcp.make-peer (net-link.left Link) A 12345 B 7)
+        server <- (net-tcp.make-peer (net-link.right Link) B 7 A 12345)
         input <- (buffer.new 536)
         output <- (buffer.new 4288)
         remaining <- 131072
@@ -42,16 +42,16 @@
     (let Time (transfer.time T)
          C (transfer.client T)
          S (transfer.server T)
-      (do (tcp.listen S 1000)
-          (tcp.connect C 4294967200)
-          (tcp.poll C 32)
+      (do (net-tcp.listen S 1000)
+          (net-tcp.connect C 4294967200)
+          (net-tcp.poll C 32)
           (fxvector-> Time 1 Delay)
-          (tcp.poll S 32)
+          (net-tcp.poll S 32)
           (fxvector-> Time 1 (fx* Delay 2))
-          (tcp.poll C 32)
+          (net-tcp.poll C 32)
           (fxvector-> Time 1 (fx* Delay 3))
-          (tcp.poll S 32)
-          (if (and (= (tcp.state C) tcp.established) (= (tcp.state S) tcp.established)) true
+          (net-tcp.poll S 32)
+          (if (and (= (net-tcp.state C) net-tcp.established) (= (net-tcp.state S) net-tcp.established)) true
               (error "TCP benchmark handshake failed")))))
 
 \\ Service application and packet queues several times before advancing simulated time.
@@ -63,11 +63,11 @@
          S (transfer.server T)
          Left (transfer.remaining T)
          N (if (fx< Left 536) Left 536)
-         Sent (tcp.send C (transfer.input T) N)
+         Sent (net-tcp.send C (transfer.input T) N)
          _ (transfer.remaining-> T (fx- Left Sent))
-         _ (tcp.poll C 32)
-         _ (tcp.poll S 32)
-         Received (tcp.recv-into S (transfer.output T) 4288)
+         _ (net-tcp.poll C 32)
+         _ (net-tcp.poll S 32)
+         Received (net-tcp.recv-into S (transfer.output T) 4288)
       (do (transfer.received-> T (fx+ (transfer.received T) Received))
           (service T (fx- Steps 1)))))
 

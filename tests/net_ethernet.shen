@@ -9,7 +9,7 @@
   (use net-routes)
   (use net-ndp)
   (use net-ethernet)
-  (use udp)
+  (use net-udp)
   (shadow run)
   (export run)
 
@@ -29,7 +29,7 @@
 
 (define udp4
   {fixnum --> fixnum --> buffer.view}
-  Src Dst -> (udp.write-packet (buffer.new 48) 0 Src 1000 Dst 7 (buffer.new 20) 0 20))
+  Src Dst -> (net-udp.write-packet (buffer.new 48) 0 Src 1000 Dst 7 (buffer.new 20) 0 20))
 
 (define ipv4-drops
   {--> boolean}

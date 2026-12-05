@@ -9,9 +9,9 @@
   (use net-ndp)
   (use net-ethernet)
   (use net-routes)
-  (use tcp)
+  (use net-tcp)
   (use net-stream)
-  (use udp)
+  (use net-udp)
   (use shen-jit)
   (use tun-test)
   (import struct defstruct)
@@ -27,9 +27,9 @@
   (interface : net-interface.interface)
   (ipv6 : net-ndp.host)
   (sessions : (vector session))
-  (inbox : udp.inbox)
+  (inbox : net-udp.inbox)
   (udp-out : buffer.view)
-  (udp-info : udp.recv-info)
+  (udp-info : net-udp.recv-info)
   (outbound : net-stream.stream-handle)
   (remote6 : net-ipv6.address)
   (expected6 : net-ipv6.address)
@@ -74,7 +74,7 @@
         sessions <- (sessions (vector 3) 3)
         inbox <- (net-interface.udp-binding F 7777)
         udp-out <- (buffer.new 4096)
-        udp-info <- (udp.make-recv-info)
+        udp-info <- (net-udp.make-recv-info)
         outbound <- (net-stream.make F)
         remote6 <- Remote
         expected6 <- Guest
@@ -94,16 +94,16 @@
         bytes <- 0)))
 
 (define listener
-  {server --> tcp.listener}
+  {server --> net-tcp.listener}
   S -> (net-interface.interface.listener (server.interface S)))
 
 (define accept-streams
   {server --> boolean}
   S ->
     (let L (listener S)
-         T (tcp.accept-on L 7777)
+         T (net-tcp.accept-on L 7777)
       (if (= T 0) true
-          (let Session (fx<-vector (server.sessions S) (tcp.connection-index L T))
+          (let Session (fx<-vector (server.sessions S) (net-tcp.connection-index L T))
             (do (session.token-> Session T)
                 (session.pending-> Session 0)
                 (session.eof-> Session false)
@@ -114,27 +114,27 @@
   S Session ->
     (let T (session.token Session)
          L (listener S)
-         Phase (tcp.connection-state L T)
-      (cases (= Phase tcp.closed)
-               (do (tcp.release L T)
+         Phase (net-tcp.connection-state L T)
+      (cases (= Phase net-tcp.closed)
+               (do (net-tcp.release L T)
                    (session.token-> Session 0)
                    (server.closed-> S (fx+ (server.closed S) 1))
                    true)
-             (or (= Phase tcp.timed-out) (= Phase tcp.reset))
+             (or (= Phase net-tcp.timed-out) (= Phase net-tcp.reset))
                (error "dual-stack echo stream stopped at ~A" Phase)
              true (let B (session.scratch Session)
                        Pending (session.pending Session)
                        N (if (and (= Pending 0) (not (session.eof Session)))
-                             (tcp.connection-recv-into L T B (buffer.length B)) 0)
+                             (net-tcp.connection-recv-into L T B (buffer.length B)) 0)
                        Available (if (fx> N 0) N Pending)
-                       Written (if (fx> Available 0) (tcp.connection-send L T B Available) 0)
+                       Written (if (fx> Available 0) (net-tcp.connection-send L T B Available) 0)
                        Left (fx- Available Written)
                     (do (if (= N -1) (session.eof-> Session true) Session)
                         (if (and (fx> Written 0) (fx> Left 0)) (buffer.copy-into! B 0 B Written Left) B)
                         (session.pending-> Session Left)
                         (server.bytes-> S (fx+ (server.bytes S) Written))
-                        (if (and (session.eof Session) (= Left 0) (= Phase tcp.close-wait))
-                            (tcp.connection-shutdown-write L T) false)
+                        (if (and (session.eof Session) (= Left 0) (= Phase net-tcp.close-wait))
+                            (net-tcp.connection-shutdown-write L T) false)
                         true)))))
 
 (define streams
@@ -153,17 +153,17 @@
         (let Payload (server.payload S)
              Status (net-interface.udp-send6 (server.interface S) 7777 Destination 7779
                                              Payload (buffer.length Payload))
-          (cases (= Status udp.sent) (do (server.route-sent-> S true) true)
-                 (= Status udp.would-block) false
+          (cases (= Status net-udp.sent) (do (server.route-sent-> S true) true)
+                 (= Status net-udp.would-block) false
                  true (error "cannot send IPv6 UDP probe via the default router")))))
 
 (define route-received
-  {server --> (list net-ipv6.address) --> udp.recv-info --> boolean}
+  {server --> (list net-ipv6.address) --> net-udp.recv-info --> boolean}
   _ [] _ -> false
   S [Destination] Info ->
-    (and (= (udp.recv-info.family Info) 6) (= (udp.recv-info.port Info) 7779)
-         (= (udp.recv-info.length Info) (buffer.length (server.payload S)))
-         (net-ipv6.same? (udp.recv-info.source6 Info) Destination)
+    (and (= (net-udp.recv-info.family Info) 6) (= (net-udp.recv-info.port Info) 7779)
+         (= (net-udp.recv-info.length Info) (buffer.length (server.payload S)))
+         (net-ipv6.same? (net-udp.recv-info.source6 Info) Destination)
          (do (server.route-reply-> S true) true)))
 
 (define fragment-pattern?
@@ -186,20 +186,21 @@
     (let F (server.interface S)
          B (server.udp-out S)
          Info (server.udp-info S)
-      (if (or (server.udp-pending S) (= (udp.inbox-recv-into (server.inbox S) B Info) udp.received))
+      (if (or (server.udp-pending S) (= (net-udp.inbox-recv-into (server.inbox S) B Info) net-udp.received))
           (if (route-received S (server.offlink S) Info) true
-              (let V4 (= (udp.recv-info.family Info) 4)
-                   N (echo-length B (udp.recv-info.length Info))
-                   Port (udp.recv-info.port Info)
-                   Status (if V4 (net-interface.udp-send F 7777 (udp.recv-info.source Info) Port B N)
-                              (udp.send6 (udp.inbox.peer (server.inbox S))
-                                         (udp.recv-info.destination6 Info) (udp.recv-info.source6 Info) Port B N))
-                (cases (= Status udp.sent)
+              (let V4 (= (net-udp.recv-info.family Info) 4)
+                   N (echo-length B (net-udp.recv-info.length Info))
+                   Port (net-udp.recv-info.port Info)
+                   Status (if V4 (net-interface.udp-send F 7777 (net-udp.recv-info.source Info) Port B N)
+                              (net-udp.send6 (net-udp.inbox.peer (server.inbox S))
+                                         (net-udp.recv-info.destination6 Info) (net-udp.recv-info.source6 Info)
+                                         Port B N))
+                (cases (= Status net-udp.sent)
                          (do (if V4 (server.udp4-> S (fx+ (server.udp4 S) 1))
                                  (server.udp6-> S (fx+ (server.udp6 S) 1)))
                              (server.udp-pending-> S false)
                              true)
-                       (= Status udp.would-block) (do (server.udp-pending-> S true) false)
+                       (= Status net-udp.would-block) (do (server.udp-pending-> S true) false)
                        true (error "dual-stack UDP reply failed at ~A" Status))))
           false)))
 
@@ -224,17 +225,17 @@
              Sent (server.sent S)
              Received (server.received S)
              Length (buffer.length P)
-          (cases (= State tcp.closed)
+          (cases (= State net-tcp.closed)
                    (if (and (= Received Length) (buffer.equal? B P) (net-stream.release Stream))
                        (do (server.outgoing-done-> S true) true)
                        (error "outbound IPv6 TCP echo differed"))
-                 (or (= State tcp.timed-out) (= State tcp.reset))
+                 (or (= State net-tcp.timed-out) (= State net-tcp.reset))
                    (error "outbound IPv6 stream stopped at ~A" State)
                  true (let N (net-stream.write-from Stream P Sent (fx- Length Sent))
                            R (net-stream.read-into Stream B Received (fx- Length Received))
                         (do (server.sent-> S (fx+ Sent N))
                             (if (fx> R 0) (server.received-> S (fx+ Received R)) S)
-                            (if (and (= State tcp.close-wait) (= (server.received S) Length))
+                            (if (and (= State net-tcp.close-wait) (= (server.received S) Length))
                                 (net-stream.shutdown-write Stream) false)
                             true))))
         false))

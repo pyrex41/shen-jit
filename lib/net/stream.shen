@@ -3,7 +3,7 @@
   (use buffer)
   (use net-interface)
   (use net-ipv6)
-  (use tcp)
+  (use net-tcp)
   (import struct defstruct)
   (shadow abort release)
   (export stream-handle make connect connect6 accept state readable? writable? read-into write-from
@@ -21,7 +21,7 @@
       token <- 0))
 
 (define table
-  {stream-handle --> tcp.listener}
+  {stream-handle --> net-tcp.listener}
   S -> (net-interface.interface.listener (stream-handle.interface S)))
 
 (define connect
@@ -42,43 +42,43 @@
   {stream-handle --> fixnum --> boolean}
   S Port ->
     (and (= (stream-handle.token S) 0)
-         (let T (tcp.accept-on (table S) Port)
+         (let T (net-tcp.accept-on (table S) Port)
            (and (fx> T 0) (do (stream-handle.token-> S T) true)))))
 
 (define state
-  {stream-handle --> tcp.phase}
-  S -> (if (= (stream-handle.token S) 0) tcp.closed (tcp.connection-state (table S) (stream-handle.token S))))
+  {stream-handle --> net-tcp.phase}
+  S -> (if (= (stream-handle.token S) 0) net-tcp.closed (net-tcp.connection-state (table S) (stream-handle.token S))))
 
 (define readable?
   {stream-handle --> boolean}
-  S -> (and (fx> (stream-handle.token S) 0) (tcp.connection-readable? (table S) (stream-handle.token S))))
+  S -> (and (fx> (stream-handle.token S) 0) (net-tcp.connection-readable? (table S) (stream-handle.token S))))
 
 (define writable?
   {stream-handle --> boolean}
-  S -> (and (fx> (stream-handle.token S) 0) (tcp.connection-writable? (table S) (stream-handle.token S))))
+  S -> (and (fx> (stream-handle.token S) 0) (net-tcp.connection-writable? (table S) (stream-handle.token S))))
 
 (define read-into
   {stream-handle --> buffer.view --> fixnum --> fixnum --> fixnum}
   S B At N ->
-    (if (= (stream-handle.token S) 0) -1 (tcp.connection-recv-at (table S) (stream-handle.token S) B At N)))
+    (if (= (stream-handle.token S) 0) -1 (net-tcp.connection-recv-at (table S) (stream-handle.token S) B At N)))
 
 (define write-from
   {stream-handle --> buffer.view --> fixnum --> fixnum --> fixnum}
   S B At N ->
-    (if (= (stream-handle.token S) 0) 0 (tcp.connection-send-from (table S) (stream-handle.token S) B At N)))
+    (if (= (stream-handle.token S) 0) 0 (net-tcp.connection-send-from (table S) (stream-handle.token S) B At N)))
 
 (define shutdown-write
   {stream-handle --> boolean}
-  S -> (and (fx> (stream-handle.token S) 0) (tcp.connection-shutdown-write (table S) (stream-handle.token S))))
+  S -> (and (fx> (stream-handle.token S) 0) (net-tcp.connection-shutdown-write (table S) (stream-handle.token S))))
 
 (define abort
   {stream-handle --> boolean}
-  S -> (and (fx> (stream-handle.token S) 0) (tcp.connection-abort (table S) (stream-handle.token S))))
+  S -> (and (fx> (stream-handle.token S) 0) (net-tcp.connection-abort (table S) (stream-handle.token S))))
 
 (define release
   {stream-handle --> boolean}
   S -> (and (fx> (stream-handle.token S) 0)
-            (tcp.release (table S) (stream-handle.token S))
+            (net-tcp.release (table S) (stream-handle.token S))
             (do (stream-handle.token-> S 0) true)))
 
 (preclude [stream-handle.%match])

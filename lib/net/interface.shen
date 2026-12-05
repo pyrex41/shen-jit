@@ -10,8 +10,8 @@
   (use shen-jit)
   (use net-fragments)
   (use net-link)
-  (use tcp)
-  (use udp)
+  (use net-tcp)
+  (use net-udp)
   (use net-wire => wire)
   (import struct defstruct)
   (import layout write-layout)
@@ -55,7 +55,7 @@
   _______________________
   no-address : send-result;
 
-  Result : udp.send-result;
+  Result : net-udp.send-result;
   _________________________
   Result : send-result;)
 
@@ -91,9 +91,9 @@
   (mutable groups : (list net-multicast.membership))
   (fragments : net-fragments.table)
   (errors : error-budget)
-  (listener : tcp.listener)
+  (listener : net-tcp.listener)
   (tcp-ports : (list fixnum))
-  (udp-bindings : (list udp.inbox)))
+  (udp-bindings : (list net-udp.inbox)))
 
 \\ What a host reserves at setup: its TCP ports, the connection slots they share, the bytes of each
 \\ connection's send buffer and of its receive buffer, 0 for eight full segments, and the records that
@@ -139,9 +139,9 @@
       groups <- []
       fragments <- (net-fragments.make 2 (net-link.mtu D))
       errors <- (full-budget)
-      listener <- (tcp.make-listener D IP TcpPort TcpSlots InitialSequence)
+      listener <- (net-tcp.make-listener D IP TcpPort TcpSlots InitialSequence)
       tcp-ports <- [TcpPort]
-      udp-bindings <- [(udp.make-inbox D IP UdpPort UdpSlots)]))
+      udp-bindings <- [(net-udp.make-inbox D IP UdpPort UdpSlots)]))
 
 (define check-ports
   {(list fixnum) --> boolean}
@@ -151,9 +151,9 @@
                    (error "net/interface: ports must be distinct within each transport and in 1..65535")))
 
 (define bind-udp
-  {net-link.device --> fixnum --> (list fixnum) --> fixnum --> (list udp.inbox)}
+  {net-link.device --> fixnum --> (list fixnum) --> fixnum --> (list net-udp.inbox)}
   _ _ [] _ -> []
-  D IP [P | Rest] Slots -> [(udp.make-inbox D IP P Slots) | (bind-udp D IP Rest Slots)])
+  D IP [P | Rest] Slots -> [(net-udp.make-inbox D IP P Slots) | (bind-udp D IP Rest Slots)])
 
 (define make-host
   {net-link.device --> fixnum --> setup --> interface}
@@ -169,7 +169,7 @@
             groups <- []
             fragments <- (net-fragments.make 2 (net-link.mtu D))
             errors <- (full-budget)
-            listener <- (tcp.make-table D IP (setup.tcp-slots S) (setup.key0 S) (setup.key1 S)
+            listener <- (net-tcp.make-table D IP (setup.tcp-slots S) (setup.key0 S) (setup.key1 S)
                                         (setup.tcp-buffer S) (setup.time-waits S))
             tcp-ports <- TcpPorts
             udp-bindings <- (bind-udp D IP UdpPorts (setup.udp-slots S))))))
@@ -285,18 +285,18 @@
 
 (define connect
   {interface --> fixnum --> fixnum --> fixnum}
-  F IP Port -> (tcp.table-connect (interface.listener F) (interface.tcp-ports F) IP Port))
+  F IP Port -> (net-tcp.table-connect (interface.listener F) (interface.tcp-ports F) IP Port))
 
 (define inboxes-empty?
-  {(list udp.inbox) --> boolean}
+  {(list net-udp.inbox) --> boolean}
   [] -> true
-  [Q | Rest] -> (and (not (udp.inbox-ready? Q)) (inboxes-empty? Rest)))
+  [Q | Rest] -> (and (not (net-udp.inbox-ready? Q)) (inboxes-empty? Rest)))
 
 (define reserve-inboxes
-  {(list udp.inbox) --> fixnum --> boolean}
+  {(list net-udp.inbox) --> fixnum --> boolean}
   [] _ -> true
   [Q | Rest] Bytes ->
-    (do (udp.reserve-inbox Q Bytes)
+    (do (net-udp.reserve-inbox Q Bytes)
         (reserve-inboxes Rest Bytes)))
 
 (define enable-ipv6-sized
@@ -329,7 +329,7 @@
     (let Source (net-ndp.source-address (ipv6-state.ndp S) Destination
                                         (net-link.now (interface.device F)))
       (if (net-ipv6.unicast? Source)
-          (tcp.table-connect6 (interface.listener F) (interface.tcp-ports F) Source Destination Port)
+          (net-tcp.table-connect6 (interface.listener F) (interface.tcp-ports F) Source Destination Port)
           0)))
 
 (define connect6
@@ -337,17 +337,18 @@
   F Destination Port -> (open-ipv6 F (interface.ipv6 F) Destination Port))
 
 (define find-binding
-  {(list udp.inbox) --> fixnum --> udp.inbox}
+  {(list net-udp.inbox) --> fixnum --> net-udp.inbox}
   [] _ -> (error "net/interface: unbound UDP port")
-  [Q | Rest] Port -> (if (= (udp.peer.port (udp.inbox.peer Q)) Port) Q (find-binding Rest Port)))
+  [Q | Rest] Port -> (if (= (net-udp.peer.port (net-udp.inbox.peer Q)) Port) Q (find-binding Rest Port)))
 
 (define udp-binding
-  {interface --> fixnum --> udp.inbox}
+  {interface --> fixnum --> net-udp.inbox}
   F Port -> (find-binding (interface.udp-bindings F) Port))
 
 (define udp-send
-  {interface --> fixnum --> fixnum --> fixnum --> buffer.view --> fixnum --> udp.send-result}
-  F LocalPort IP Port Payload Count -> (udp.send (udp.inbox.peer (udp-binding F LocalPort)) IP Port Payload Count))
+  {interface --> fixnum --> fixnum --> fixnum --> buffer.view --> fixnum --> net-udp.send-result}
+  F LocalPort IP Port Payload Count ->
+    (net-udp.send (net-udp.inbox.peer (udp-binding F LocalPort)) IP Port Payload Count))
 
 (define send-ipv6
   {(list ipv6-state) --> interface --> fixnum --> net-ipv6.address --> fixnum --> buffer.view -->
@@ -357,7 +358,7 @@
     (let Source (net-ndp.source-address (ipv6-state.ndp S) Destination
                                         (net-link.now (interface.device F)))
       (if (net-ipv6.unicast? Source)
-          (udp.send6 (udp.inbox.peer (udp-binding F LocalPort)) Source Destination Port Payload Count)
+          (net-udp.send6 (net-udp.inbox.peer (udp-binding F LocalPort)) Source Destination Port Payload Count)
           no-address)))
 
 (define udp-send6
@@ -366,12 +367,12 @@
     (send-ipv6 (interface.ipv6 F) F LocalPort Destination Port Payload Count))
 
 (define udp-recv-into
-  {interface --> fixnum --> buffer.view --> udp.recv-info --> udp.receive-result}
-  F LocalPort Out Info -> (udp.inbox-recv-into (udp-binding F LocalPort) Out Info))
+  {interface --> fixnum --> buffer.view --> net-udp.recv-info --> net-udp.receive-result}
+  F LocalPort Out Info -> (net-udp.inbox-recv-into (udp-binding F LocalPort) Out Info))
 
 (define udp-dropped
   {interface --> fixnum --> fixnum}
-  F LocalPort -> (udp.inbox.dropped (udp-binding F LocalPort)))
+  F LocalPort -> (net-udp.inbox.dropped (udp-binding F LocalPort)))
 
 \\ Write the reply straight into an available packet slot.
 \\ An ICMP message by its type and code.
@@ -437,13 +438,13 @@
            (spend-error (interface.errors F)))))
 
 (define udp-ingress
-  {interface --> (list udp.inbox) --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum -->
+  {interface --> (list net-udp.inbox) --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum -->
    boolean --> boolean}
   F [] _ B I N Now Multicast ->
-    (and (not Multicast) (udp.valid-udp? B I N) (unreachable F B I N port-unreachable Now))
+    (and (not Multicast) (net-udp.valid-udp? B I N) (unreachable F B I N port-unreachable Now))
   F [Q | Rest] Port B I N Now Multicast ->
-    (if (= (udp.peer.port (udp.inbox.peer Q)) Port)
-        (if Multicast (udp.inbox-ingress-multicast Q B I N) (udp.inbox-ingress-checked Q B I N))
+    (if (= (net-udp.peer.port (net-udp.inbox.peer Q)) Port)
+        (if Multicast (net-udp.inbox-ingress-multicast Q B I N) (net-udp.inbox-ingress-checked Q B I N))
         (udp-ingress F Rest Port B I N Now Multicast)))
 
 \\ An echo request is answered; fragmentation needed, quoting our header, may lower a connection's
@@ -456,7 +457,7 @@
          Headers (fx+ (wire.ipv4.size) (wire.icmp.size))
       (and (fx>= N (fx+ Headers Headers))
            (= (net-ipv4.packet-checksum B T (fx- N (wire.ipv4.size))) 0)
-           (tcp.path-mtu (interface.listener F) B (fx+ I Headers) (fx- N Headers)
+           (net-tcp.path-mtu (interface.listener F) B (fx+ I Headers) (fx- N Headers)
                          (wire.icmp-too-big.next-hop-mtu B T) Now)))
   _ _ _ _ _ _ -> false)
 
@@ -476,18 +477,18 @@
                (udp-ingress F (interface.udp-bindings F) (wire.udp.destination-port B T) B I N Now Multicast)
              Multicast false                                     \\ A group's datagrams are UDP.
              (and (= Proto (wire.tcp-protocol)) (fx>= N (fx+ (wire.ipv4.size) (wire.tcp.size))))
-               (tcp.table-ingress-checked (interface.listener F) B I N Now
+               (net-tcp.table-ingress-checked (interface.listener F) B I N Now
                                   (element? (wire.tcp.destination-port B T) (interface.tcp-ports F)))
              (= Proto (wire.icmp-protocol)) (icmp-ingress F B I N Now)
              (or (= Proto (wire.tcp-protocol)) (= Proto (wire.udp-protocol))) false
              true (unreachable F B I N protocol-unreachable Now))))
 
 (define dhcp-broadcast
-  {(list udp.inbox) --> buffer.view --> fixnum --> fixnum --> boolean}
+  {(list net-udp.inbox) --> buffer.view --> fixnum --> fixnum --> boolean}
   [] _ _ _ -> false
   [Q | Rest] B I N ->
-    (if (= (udp.peer.port (udp.inbox.peer Q)) 68)
-        (udp.inbox-ingress-broadcast Q B I N)
+    (if (= (net-udp.peer.port (net-udp.inbox.peer Q)) 68)
+        (net-udp.inbox-ingress-broadcast Q B I N)
         (dhcp-broadcast Rest B I N)))
 
 (define ipv4-deliver
@@ -593,22 +594,22 @@
                       (emit-icmp6 F Local Remote B Body (fx- Count (wire.icmp.size))
                                    129 0 (wire.icmp.rest B At) Now)
                     (= Kind packet-too-big)
-                      (tcp.path-mtu6 (interface.listener F) B Body (fx- Count (wire.icmp.size))
+                      (net-tcp.path-mtu6 (interface.listener F) B Body (fx- Count (wire.icmp.size))
                                      (wire.icmp6-too-big.mtu B At) Now Local)
                     true false)))))
 
 \\ A datagram at At for Port: to the inbox bound to it, or, sent to this host, a port unreachable.
 (define udp-ingress6
-  {interface --> ipv6-state --> (list udp.inbox) --> fixnum --> fixnum --> boolean}
+  {interface --> ipv6-state --> (list net-udp.inbox) --> fixnum --> fixnum --> boolean}
   F S [] _ At ->
     (let A (ipv6-state.arrival S)
       (and (= (arrival.scope A) unicast)
-           (udp.valid-datagram6-at? (arrival.data A) (arrival.start A) (arrival.length A) At)
+           (net-udp.valid-datagram6-at? (arrival.data A) (arrival.start A) (arrival.length A) At)
            (report6 F S (arrival.local A) port-unreachable 0)))
   F S [Q | Rest] Port At ->
-    (if (= (udp.peer.port (udp.inbox.peer Q)) Port)
+    (if (= (net-udp.peer.port (net-udp.inbox.peer Q)) Port)
         (let A (ipv6-state.arrival S)
-          (udp.inbox-ingress6-at Q (arrival.data A) (arrival.start A) (arrival.length A) At))
+          (net-udp.inbox-ingress6-at Q (arrival.data A) (arrival.start A) (arrival.length A) At))
         (udp-ingress6 F S Rest Port At)))
 
 (define mld-ingress
@@ -644,7 +645,7 @@
                                (udp-ingress6 F S (interface.udp-bindings F) (wire.udp.destination-port B At) At)
                              (not (= Scope unicast)) false
                              (and (= Proto (wire.tcp-protocol)) (fx>= Count (wire.tcp.size)))
-                               (tcp.table-ingress6-at (interface.listener F) B I N At (arrival.now A)
+                               (net-tcp.table-ingress6-at (interface.listener F) B I N At (arrival.now A)
                                  (element? (wire.tcp.destination-port B At) (interface.tcp-ports F))
                                  (arrival.local A))
                              (= Proto (wire.icmp6-protocol)) (icmp6 F S Remote At)
@@ -673,7 +674,7 @@
     (let At (net-ipv6-headers.cursor.at Cursor)
          Left (fx- End At)
       (if (= (net-ipv6-headers.cursor.protocol Cursor) (wire.tcp-protocol))
-          (tcp.header-fits? B At Left)
+          (net-tcp.header-fits? B At Left)
           (fx>= Left (wire.udp.size)))))                                    \\ UDP's and ICMPv6's are 8 bytes.
 
 (define fragmented-discovery?
@@ -840,12 +841,12 @@
              (ingress4 F B I N Now))))
 
 (define ipv6-poll
-  {(list ipv6-state) --> tcp.listener --> fixnum --> boolean}
+  {(list ipv6-state) --> net-tcp.listener --> fixnum --> boolean}
   [] _ _ -> false
   [S] L Now ->
     (let H (ipv6-state.ndp S)
       (do (net-ndp.poll H Now)
-          (tcp.expire-addresses6 L (net-ndp.host.link-local H) (net-ndp.local-ready? H)
+          (net-tcp.expire-addresses6 L (net-ndp.host.link-local H) (net-ndp.local-ready? H)
                                   (net-ndp.host.global H) (net-ndp.global-ready? H Now)))))
 
 (define ipv6-deadline
@@ -890,7 +891,7 @@
          Count (receive-ready F (net-link.device.rx D) Now (buffer.index Budget) 0)
       (do (ipv6-poll (interface.ipv6 F) (interface.listener F) Now)
           (multicast-poll (interface.groups F) (interface.ipv6 F) Now)
-          (tcp.listener-transmit (interface.listener F) Now)
+          (net-tcp.listener-transmit (interface.listener F) Now)
           Count)))
 
 \\ Absolute milliseconds, or -1 when only external I/O can make progress.
@@ -899,7 +900,7 @@
   F -> (let D (interface.device F)
             Now (net-link.now D)
             Rx (net-link.head-deadline (net-link.device.rx D))
-            Tcp (tcp.listener-deadline (interface.listener F) Now)
+            Tcp (net-tcp.listener-deadline (interface.listener F) Now)
          (net-link.earlier (multicast-deadline (interface.groups F) (interface.ipv6 F))
                   (net-link.earlier (ipv6-deadline (interface.ipv6 F) Now) (net-link.earlier Rx Tcp)))))
 

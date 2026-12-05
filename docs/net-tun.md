@@ -38,15 +38,15 @@ adapter, or an in-memory peer. Call only `net-interface.poll` to drive this side
 
 | Operation | Meaning |
 | --- | --- |
-| `net-interface.make Device IP TcpPort TcpSlots InitialSequence UdpPort UdpSlots` | Preallocate the TCP listener and a UDP receive queue. Each UDP slot holds one packet of up to the link MTU. Its initial sequence numbers are `tcp.make-listener`'s, which a peer can predict, so use it for tests and links you trust. |
+| `net-interface.make Device IP TcpPort TcpSlots InitialSequence UdpPort UdpSlots` | Preallocate the TCP listener and a UDP receive queue. Each UDP slot holds one packet of up to the link MTU. Its initial sequence numbers are `net-tcp.make-listener`'s, which a peer can predict, so use it for tests and links you trust. |
 | `net-interface.make-host Device IP Setup` | Set up the TCP table, its listeners and the UDP bindings that a `net-interface.setup` record names, as below. |
 | `net-interface.connect Interface RemoteIP RemotePort` | Claim a TCP slot, pick an unused ephemeral port, and start an active open. Returns a token, or zero when no slot or port is free. |
 | `net-interface.next-deadline Interface` | Give the earliest input, TCP, IPv6, or multicast deadline in absolute monotonic milliseconds, or `-1` while waiting for external I/O. |
-| `net-interface.udp-binding Interface Port` | Get an inbox for `udp.inbox-recv-into`, `udp.inbox-ready?`, or `udp.send` with `udp.inbox.peer`. |
+| `net-interface.udp-binding Interface Port` | Get an inbox for `net-udp.inbox-recv-into`, `net-udp.inbox-ready?`, or `net-udp.send` with `net-udp.inbox.peer`. |
 | `net-interface.poll Interface Budget` | Process at most `Budget` ingress packets and return the number examined. Advance IPv6, multicast, and TCP even with a zero ingress budget. |
-| `net-interface.interface.listener Interface` | Get the listener for `tcp.accept` and the [connection operations](net-tcp.md#bounded-listeners). |
-| `net-interface.udp-send Interface LocalPort IP Port View Count` | Send from the bound port `LocalPort`. Returns `udp.sent`, `udp.would-block`, or `udp.too-large`. |
-| `net-interface.udp-recv-into Interface LocalPort Out Info` | Read the next datagram queued for `LocalPort` with reusable `udp.recv-info`. Returns `udp.received`, `udp.empty`, or `udp.too-small`. A short output leaves the datagram queued. |
+| `net-interface.interface.listener Interface` | Get the listener for `net-tcp.accept` and the [connection operations](net-tcp.md#bounded-listeners). |
+| `net-interface.udp-send Interface LocalPort IP Port View Count` | Send from the bound port `LocalPort`. Returns `net-udp.sent`, `net-udp.would-block`, or `net-udp.too-large`. |
+| `net-interface.udp-recv-into Interface LocalPort Out Info` | Read the next datagram queued for `LocalPort` with reusable `net-udp.recv-info`. Returns `net-udp.received`, `net-udp.empty`, or `net-udp.too-small`. A short output leaves the datagram queued. |
 | `net-interface.udp-dropped Interface LocalPort` | Count valid datagrams dropped because `LocalPort`'s receive queue was full. A port the interface does not bind raises, here and in the two above. |
 
 A host's setup names every bound it reserves, and one left out is an error when the code is read:
@@ -168,7 +168,7 @@ so both DNS and HTTP exercise gateway resolution. [DHCP](https://www.rfc-editor.
 | `net-stream.make Interface` | A handle for one stream, holding no connection. |
 | `net-stream.connect Handle IP Port`, `net-stream.connect6 Handle IP Port` | Open a connection. Returns false when the handle holds one or none can be opened. |
 | `net-stream.accept Handle Port` | Take the next established connection to `Port`, 0 for any. |
-| `net-stream.state Handle`, `readable?`, `writable?` | The connection's state, `tcp.closed` for none, and whether a read or write can progress. |
+| `net-stream.state Handle`, `readable?`, `writable?` | The connection's state, `net-tcp.closed` for none, and whether a read or write can progress. |
 | `net-stream.read-into Handle Buffer At Count`, `net-stream.write-from Handle Buffer At Count` | Read into, or write from, `Count` bytes of a view at `At`. A read gives -1 with no connection or after the end; a write gives 0 with none. |
 | `net-stream.shutdown-write Handle`, `net-stream.abort Handle`, `net-stream.release Handle` | Close the sending side, reset the connection, or give a finished connection's slot back so the handle can hold another. |
 
@@ -205,7 +205,7 @@ destination's corresponding Ethernet multicast address.
 | `net-ndp.host.link-local Host`, `net-ndp.host.global Host` | Borrow the host's address records. Check `net-ndp.local-ready?` or `net-ndp.global-ready?` before using them. Copy an address if it must survive host reconfiguration. |
 | `net-interface.connect6 Interface IP Port`, `net-stream.connect6 Stream IP Port` | Open TCP using a usable source address selected for the destination's scope. Existing TCP accept, read, write, and shutdown operations work for both families. |
 | `net-interface.udp-send6 Interface LocalPort IP Port Payload Count` | Send unicast IPv6 over the selected binding. Returns `net-interface.no-address` while no usable address is available for the destination's scope. |
-| `udp.recv-info.family Info`, `udp.recv-info.source6 Info`, `udp.recv-info.destination6 Info` | Read the family (4 or 6) and the reusable source and destination address records for an IPv6 datagram. Consume or copy these records before reusing `Info`. |
+| `net-udp.recv-info.family Info`, `net-udp.recv-info.source6 Info`, `net-udp.recv-info.destination6 Info` | Read the family (4 or 6) and the reusable source and destination address records for an IPv6 datagram. Consume or copy these records before reusing `Info`. |
 
 IPv6 uses a minimum link MTU of 1,280 bytes. TCP, UDP, and ICMPv6 receive through
 Hop-by-Hop Options, Destination Options, Routing headers with zero segments left,
@@ -259,9 +259,9 @@ still be read. A leaving slot is released once its control reports have drained.
 Use `joined4?` and `joined6?` to inspect current membership. The normal interface
 poll and deadline operations drive pending reports.
 
-`udp.recv-info.destination` gives the IPv4 destination of a received datagram.
-For IPv6, use `udp.recv-info.destination6`. Send multicast datagrams with
-`udp.send`, `udp.send6`, or the corresponding interface operation. The IPv4 TTL
+`net-udp.recv-info.destination` gives the IPv4 destination of a received datagram.
+For IPv6, use `net-udp.recv-info.destination6`. Send multicast datagrams with
+`net-udp.send`, `net-udp.send6`, or the corresponding interface operation. The IPv4 TTL
 and IPv6 Hop Limit are 1 on multicast sends. On TAP, the Ethernet adapter maps
 multicast IP destinations to multicast MAC addresses.
 

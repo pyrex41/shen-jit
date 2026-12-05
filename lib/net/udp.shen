@@ -1,5 +1,5 @@
 \\ A typed IPv4/UDP peer over a bounded, single-owner in-memory link.
-(shen.x.namespace udp
+(shen.x.namespace net-udp
   (use buffer)
   (use shen-jit)
   (use net-link)

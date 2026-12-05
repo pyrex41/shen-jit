@@ -10,7 +10,7 @@
   (use net-stream)
   (use net-dhcp)
   (use net-dns)
-  (use tcp)
+  (use net-tcp)
   (use shen-jit)
   (use tun-test)
   (import struct defstruct)
@@ -75,8 +75,8 @@
          Written (request-state.written Q)
          Received (request-state.received Q)
       (cases (request-state.done Q) true
-             (= State tcp.closed) (do (net-stream.release S) (request-state.done-> Q true) true)
-             (or (= State tcp.reset) (= State tcp.timed-out))
+             (= State net-tcp.closed) (do (net-stream.release S) (request-state.done-> Q true) true)
+             (or (= State net-tcp.reset) (= State net-tcp.timed-out))
                (error "HTTP connection stopped at ~A" State)
              true
                (let N (net-stream.write-from S Input Written (fx- (buffer.length Input) Written))

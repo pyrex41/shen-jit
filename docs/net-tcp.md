@@ -22,11 +22,11 @@ writes and partial reads with the same preallocated buffers.
 | --- | --- |
 | `net-link.make Slots Mtu Delay Clock` | Allocate a packet queue in each direction. `Clock` is a frozen computation returning a nonnegative, nondecreasing fixnum in milliseconds. `Delay` is the one-way delivery delay. |
 | `net-link.left Link`, `net-link.right Link` | Create the device handles. One isolate owns the link and both peers. |
-| `net-ipv4.address A B C D` | Pack four octets into the address passed to `tcp.make-peer`. |
-| `tcp.make-peer Device LocalIP LocalPort RemoteIP RemotePort` | Allocate a reusable peer and its stream buffers. Its state starts at `tcp.closed`. Both ports must be in 1 through 65535. |
-| `tcp.listen Peer Sequence`, `tcp.connect Peer Sequence` | Arm a passive or active open from `tcp.closed`. Each returns true if it started. Use an initial sequence fixnum in 0 through 4294967295. |
-| `tcp.poll Peer Budget` | Check the clock, consume at most `Budget` queued packets and send at most one segment. Returns the number of incoming packets consumed. Poll both peers to drive the connection. |
-| `tcp.state Peer` | Inspect the connection state, such as `tcp.established`, `tcp.close-wait`, `tcp.time-wait`, `tcp.closed`, `tcp.timed-out`, or `tcp.reset`. |
+| `net-ipv4.address A B C D` | Pack four octets into the address passed to `net-tcp.make-peer`. |
+| `net-tcp.make-peer Device LocalIP LocalPort RemoteIP RemotePort` | Allocate a reusable peer and its stream buffers. Its state starts at `net-tcp.closed`. Both ports must be in 1 through 65535. |
+| `net-tcp.listen Peer Sequence`, `net-tcp.connect Peer Sequence` | Arm a passive or active open from `net-tcp.closed`. Each returns true if it started. Use an initial sequence fixnum in 0 through 4294967295. |
+| `net-tcp.poll Peer Budget` | Check the clock, consume at most `Budget` queued packets and send at most one segment. Returns the number of incoming packets consumed. Poll both peers to drive the connection. |
+| `net-tcp.state Peer` | Inspect the connection state, such as `net-tcp.established`, `net-tcp.close-wait`, `net-tcp.time-wait`, `net-tcp.closed`, `net-tcp.timed-out`, or `net-tcp.reset`. |
 
 The MTU must be at least 41. A peer sends segments of at most `min(536, Mtu - 40)` bytes, IPv4's default
 size, even on a larger link, and offers that size; a table made with a buffer size `N`, as
@@ -64,7 +64,7 @@ keeps up to three pending gap ACKs when out-of-order packets arrive in one poll.
 The original deadline remains armed after a fast retry. On timeout, the sender doubles
 the interval up to 60 seconds and replays outstanding bytes from the oldest unacknowledged
 byte within the current window. A cumulative ACK can cancel the rest of the replay. The
-peer enters `tcp.timed-out` when the sixth retry expires. One byte can probe a zero window
+peer enters `net-tcp.timed-out` when the sixth retry expires. One byte can probe a zero window
 and recover a lost window update. A segment outside the receive window, such as the other end's
 keepalive or zero-window probe, and an ACK of bytes not yet sent, get an ACK and are dropped.
 The clock makes these transitions reproducible.
@@ -105,9 +105,9 @@ until the affected flight is acknowledged. [TCP slow start and congestion avoida
 
 | Operation | Outcomes |
 | --- | --- |
-| `tcp.send Peer Payload Count` | Accept up to `Count` bytes from the view's prefix into the send buffer. Returns the accepted count, bounded by the space left for queued and unacknowledged bytes. |
-| `tcp.recv-into Peer Out Count` | Copy up to `Count` bytes into the view's prefix. Returns the copied count, zero when no bytes are available, or `-1` on a nonempty read after the peer's FIN and the last buffered byte. |
-| `tcp.shutdown-write Peer` | Queue a FIN, once every accepted byte has been acknowledged. Returns true if it queued one, and false while bytes remain unacknowledged or the connection is not established or in CLOSE-WAIT, so call it again after polling. Continue calling `tcp.poll` to drive shutdown and read remaining bytes in the other direction. |
+| `net-tcp.send Peer Payload Count` | Accept up to `Count` bytes from the view's prefix into the send buffer. Returns the accepted count, bounded by the space left for queued and unacknowledged bytes. |
+| `net-tcp.recv-into Peer Out Count` | Copy up to `Count` bytes into the view's prefix. Returns the copied count, zero when no bytes are available, or `-1` on a nonempty read after the peer's FIN and the last buffered byte. |
+| `net-tcp.shutdown-write Peer` | Queue a FIN, once every accepted byte has been acknowledged. Returns true if it queued one, and false while bytes remain unacknowledged or the connection is not established or in CLOSE-WAIT, so call it again after polling. Continue calling `net-tcp.poll` to drive shutdown and read remaining bytes in the other direction. |
 
 An active close leaves the peer in TIME-WAIT for two minutes of link time, during which it acknowledges a repeated
 FIN. A closed peer with its receive buffer drained can be initialized again with a fresh sequence number.
@@ -122,18 +122,18 @@ their cost follows the connections open more than `Slots`.
 
 | Operation | Meaning |
 | --- | --- |
-| `tcp.make-listener Device LocalIP LocalPort Slots InitialSequence` | Allocate `Slots` connection records and buffers and 16 TIME-WAIT records. `InitialSequence` is the first initial sequence number, in 0 through 4294967295, and each connection's is 65,537 more than the one before, which a peer can predict: use it for tests and links you trust, and [the shared interface](net-tun.md#shared-interface)'s `make-host` with secret keys elsewhere. |
-| `tcp.listener-poll Listener Budget` | Consume at most `Budget` incoming packets and return the number examined. Check timers and rotate output among streams and TIME-WAIT acknowledgments. |
-| `tcp.accept Listener` | Return the next established connection's fixnum token, or `0` if none is ready. |
-| `tcp.connection-index Listener Token` | Return the physical slot index in 1 through `Slots` for caller-owned preallocated buffers. |
-| `tcp.accept-on Listener Port` | Accept an established stream for a particular local port. |
-| `tcp.connection-readable? Listener Token`, `tcp.connection-writable? Listener Token` | Check for a read or write that can progress, including a terminal read. |
-| `tcp.connection-state Listener Token` | Return the state of an accepted connection. |
-| `tcp.connection-send Listener Token Payload Count` | Accept bytes with the same return contract as `tcp.send`. |
-| `tcp.connection-recv-into Listener Token Out Count` | Receive bytes with the same return contract as `tcp.recv-into`. |
-| `tcp.connection-shutdown-write Listener Token` | Queue FIN with the same return contract as `tcp.shutdown-write`. |
-| `tcp.connection-abort Listener Token` | Abort the stream and send a reset when the transmit queue has room. An unestablished active open is canceled locally. |
-| `tcp.release Listener Token` | Recycle a terminal connection or move a TIME-WAIT connection to an available TIME-WAIT record. A successful release discards any unread data and invalidates the token. |
+| `net-tcp.make-listener Device LocalIP LocalPort Slots InitialSequence` | Allocate `Slots` connection records and buffers and 16 TIME-WAIT records. `InitialSequence` is the first initial sequence number, in 0 through 4294967295, and each connection's is 65,537 more than the one before, which a peer can predict: use it for tests and links you trust, and [the shared interface](net-tun.md#shared-interface)'s `make-host` with secret keys elsewhere. |
+| `net-tcp.listener-poll Listener Budget` | Consume at most `Budget` incoming packets and return the number examined. Check timers and rotate output among streams and TIME-WAIT acknowledgments. |
+| `net-tcp.accept Listener` | Return the next established connection's fixnum token, or `0` if none is ready. |
+| `net-tcp.connection-index Listener Token` | Return the physical slot index in 1 through `Slots` for caller-owned preallocated buffers. |
+| `net-tcp.accept-on Listener Port` | Accept an established stream for a particular local port. |
+| `net-tcp.connection-readable? Listener Token`, `net-tcp.connection-writable? Listener Token` | Check for a read or write that can progress, including a terminal read. |
+| `net-tcp.connection-state Listener Token` | Return the state of an accepted connection. |
+| `net-tcp.connection-send Listener Token Payload Count` | Accept bytes with the same return contract as `net-tcp.send`. |
+| `net-tcp.connection-recv-into Listener Token Out Count` | Receive bytes with the same return contract as `net-tcp.recv-into`. |
+| `net-tcp.connection-shutdown-write Listener Token` | Queue FIN with the same return contract as `net-tcp.shutdown-write`. |
+| `net-tcp.connection-abort Listener Token` | Abort the stream and send a reset when the transmit queue has room. An unestablished active open is canceled locally. |
+| `net-tcp.release Listener Token` | Recycle a terminal connection or move a TIME-WAIT connection to an available TIME-WAIT record. A successful release discards any unread data and invalidates the token. |
 
 Half-open handshakes take up slots and are reclaimed on timeout. A repeated SYN gets the SYN-ACK again at once,
 without bringing the timeout closer. A full listener drops new SYNs, allowing
@@ -144,9 +144,9 @@ TIME-WAIT records keep the endpoint tuple, sequence numbers, and timer without
 holding send or receive buffers. A matching retransmitted FIN gets an ACK and
 restarts the two-minute timer. A matching SYN receives the old connection's
 ACK until expiry. On an active open, the local port stays reserved while the
-record exists. If the table fills, `tcp.release` returns false and the caller
+record exists. If the table fills, `net-tcp.release` returns false and the caller
 keeps its token and stream slot. Retry when a TIME-WAIT record expires or the
-connection reaches `tcp.closed`. `net-stream.release` uses the same rule.
+connection reaches `net-tcp.closed`. `net-stream.release` uses the same rule.
 The shared interface can [set the TIME-WAIT capacity](net-tun.md#shared-interface).
 [TCP closing rules](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.6)
 

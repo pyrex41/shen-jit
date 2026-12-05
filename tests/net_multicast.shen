@@ -9,7 +9,7 @@
   (use net-ipv6)
   (use net-ndp)
   (use net-interface)
-  (use udp)
+  (use net-udp)
   (use shen-jit)
   (use tun-test)
   (import struct defstruct)
@@ -32,7 +32,7 @@
   (reply4 : buffer.view)
   (reply6 : buffer.view)
   (scratch : buffer.view)
-  (info : udp.recv-info)
+  (info : net-udp.recv-info)
   (mutable joined : boolean)
   (mutable left : boolean)
   (mutable answered4 : boolean)
@@ -64,7 +64,7 @@
         reply4 <- (buffer.from-string "Shen IPv4 multicast")
         reply6 <- (buffer.from-string "Shen IPv6 multicast")
         scratch <- (buffer.new 128)
-        info <- (udp.make-recv-info)
+        info <- (net-udp.make-recv-info)
         joined <- false
         left <- false
         answered4 <- false
@@ -97,7 +97,7 @@
 (define check-send
   {net-interface.send-result --> boolean}
   Status ->
-    (cases (= Status udp.sent) false
+    (cases (= Status net-udp.sent) false
            true (error "could not send multicast test reply: ~A" Status)))
 
 (define start-ssm
@@ -148,9 +148,9 @@
          Payload (test-host.scratch H)
          Phase (test-host.ssm-phase H)
          Count (if IPv4 (test-host.received4 H) (test-host.received6 H))
-         Port (udp.recv-info.port Info)
-         A (udp.recv-info.source Info)
-         B (udp.recv-info.source6 Info)
+         Port (net-udp.recv-info.port Info)
+         A (net-udp.recv-info.source Info)
+         B (net-udp.recv-info.source6 Info)
          SourceOK (if IPv4
                       (= A (if (= Phase 1) (test-host.source4a H) (test-host.source4b H)))
                       (net-ipv6.same? B (if (= Phase 1) (test-host.source6a H) (test-host.source6b H))))
@@ -168,13 +168,13 @@
     (let F (test-host.interface H)
          Info (test-host.info H)
          B (test-host.scratch H)
-         IPv4 (= (udp.recv-info.family Info) 4)
+         IPv4 (= (net-udp.recv-info.family Info) 4)
          Byte (buffer.u8 B 0)
-         IsGroup (if IPv4 (= (udp.recv-info.destination Info) (test-host.group4 H))
-                     (net-ipv6.same? (udp.recv-info.destination6 Info) (test-host.group6 H)))
-         IsSSM (if IPv4 (= (udp.recv-info.destination Info) (test-host.ssm4 H))
-                   (net-ipv6.same? (udp.recv-info.destination6 Info) (test-host.ssm6 H)))
-      (cases (not (= (udp.recv-info.length Info) 1)) (error "unexpected multicast test payload length")
+         IsGroup (if IPv4 (= (net-udp.recv-info.destination Info) (test-host.group4 H))
+                     (net-ipv6.same? (net-udp.recv-info.destination6 Info) (test-host.group6 H)))
+         IsSSM (if IPv4 (= (net-udp.recv-info.destination Info) (test-host.ssm4 H))
+                   (net-ipv6.same? (net-udp.recv-info.destination6 Info) (test-host.ssm6 H)))
+      (cases (not (= (net-udp.recv-info.length Info) 1)) (error "unexpected multicast test payload length")
              (and IsGroup (test-host.left H)) (error "received data after leaving multicast group")
              (and IsGroup IPv4 (= Byte 52))
                (let P (test-host.reply4 H)
@@ -200,7 +200,7 @@
          _ (Ethernet 8)
          _ (net-interface.poll F 8)
          _ (group-setup H)
-         Stop (and (= (net-interface.udp-recv-into F 7777 (test-host.scratch H) (test-host.info H)) udp.received)
+         Stop (and (= (net-interface.udp-recv-into F 7777 (test-host.scratch H) (test-host.info H)) net-udp.received)
                    (multicast-input H))
          _ (net-interface.poll F 8)
          _ (Ethernet 8)

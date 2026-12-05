@@ -7,9 +7,9 @@
   (use net-interface)
   (use net-ethernet)
   (use net-routes)
-  (use tcp)
+  (use net-tcp)
   (use tcp-test)
-  (use udp)
+  (use net-udp)
   (use shen-jit)
   (import struct defstruct)
   (shadow run)
@@ -26,7 +26,7 @@
   (streams : (vector echo-session))
   (capacity : fixnum)
   (datagram : buffer.view)
-  (info : udp.recv-info)
+  (info : net-udp.recv-info)
   (mutable udp-pending : boolean)
   (mutable udp-full : boolean)
   (mutable udp-echoes : fixnum)
@@ -55,7 +55,7 @@
       streams <- (initialise-streams (vector (fx->number N)) N)
       capacity <- N
       datagram <- (buffer.new (fx- Mtu 28))
-      info <- (udp.make-recv-info)
+      info <- (net-udp.make-recv-info)
       udp-pending <- false
       udp-full <- false
       udp-echoes <- 0
@@ -65,16 +65,16 @@
       bytes <- 0))
 
 (define listener
-  {server --> tcp.listener}
+  {server --> net-tcp.listener}
   S -> (net-interface.interface.listener (server.interface S)))
 
 (define accept-streams
   {server --> boolean}
   S ->
     (let L (listener S)
-         Token (tcp.accept L)
+         Token (net-tcp.accept L)
       (if (= Token 0) true
-          (let Stream (fx<-vector (server.streams S) (tcp.connection-index L Token))
+          (let Stream (fx<-vector (server.streams S) (net-tcp.connection-index L Token))
                Active (fx+ (server.active S) 1)
             (do (echo-session.token-> Stream Token)
                 (echo-session.pending-> Stream 0)
@@ -86,7 +86,7 @@
 (define finish-stream
   {server --> echo-session --> boolean}
   S Stream ->
-    (do (if (tcp.release (listener S) (echo-session.token Stream)) true
+    (do (if (net-tcp.release (listener S) (echo-session.token Stream)) true
             (error "TUN echo could not release a closed stream"))
         (echo-session.token-> Stream 0)
         (server.active-> S (fx- (server.active S) 1))
@@ -98,24 +98,24 @@
   S Stream ->
     (let L (listener S)
          Token (echo-session.token Stream)
-         State (tcp.connection-state L Token)
-      (cases (= State tcp.closed) (finish-stream S Stream)
-             (or (= State tcp.timed-out) (= State tcp.reset))
+         State (net-tcp.connection-state L Token)
+      (cases (= State net-tcp.closed) (finish-stream S Stream)
+             (or (= State net-tcp.timed-out) (= State net-tcp.reset))
                (error "TUN echo connection ~A stopped at ~A" (fx->number Token) State)
              true
                (let Scratch (echo-session.scratch Stream)
                     Pending (echo-session.pending Stream)
                     N (if (and (not (echo-session.eof Stream)) (= Pending 0))
-                          (tcp.connection-recv-into L Token Scratch (buffer.length Scratch)) 0)
+                          (net-tcp.connection-recv-into L Token Scratch (buffer.length Scratch)) 0)
                     Available (if (fx> N 0) N Pending)
-                    Sent (if (fx> Available 0) (tcp.connection-send L Token Scratch Available) 0)
+                    Sent (if (fx> Available 0) (net-tcp.connection-send L Token Scratch Available) 0)
                     Left (fx- Available Sent)
                  (do (if (= N -1) (echo-session.eof-> Stream true) Stream)
                      (if (and (fx> Sent 0) (fx> Left 0)) (buffer.copy-into! Scratch 0 Scratch Sent Left) Scratch)
                      (echo-session.pending-> Stream Left)
                      (server.bytes-> S (fx+ (server.bytes S) Sent))
-                     (if (and (echo-session.eof Stream) (= Left 0) (= State tcp.close-wait))
-                         (tcp.connection-shutdown-write L Token) false)
+                     (if (and (echo-session.eof Stream) (= Left 0) (= State net-tcp.close-wait))
+                         (net-tcp.connection-shutdown-write L Token) false)
                      true)))))
 
 (define echo-streams
@@ -139,14 +139,14 @@
         (let F (server.interface S)
              Out (server.datagram S)
              Info (server.info S)
-             Pending (or (server.udp-pending S) (= (net-interface.udp-recv-into F 7777 Out Info) udp.received))
+             Pending (or (server.udp-pending S) (= (net-interface.udp-recv-into F 7777 Out Info) net-udp.received))
           (if Pending
-              (let Status (net-interface.udp-send F 7777 (udp.recv-info.source Info) (udp.recv-info.port Info)
-                                                    Out (udp.recv-info.length Info))
-                (cases (= Status udp.sent) (do (server.udp-pending-> S false)
+              (let Status (net-interface.udp-send F 7777 (net-udp.recv-info.source Info) (net-udp.recv-info.port Info)
+                                                    Out (net-udp.recv-info.length Info))
+                (cases (= Status net-udp.sent) (do (server.udp-pending-> S false)
                                                (server.udp-echoes-> S (fx+ (server.udp-echoes S) 1))
                                                true)
-                       (= Status udp.would-block) (do (server.udp-pending-> S true) false)
+                       (= Status net-udp.would-block) (do (server.udp-pending-> S true) false)
                        true (error "TUN UDP echo did not fit the MTU")))
               false))))
 

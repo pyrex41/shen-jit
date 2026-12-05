@@ -8238,6 +8238,11 @@ What the review of the libraries found done two ways where one would do, each ma
   a budget. Its deadline, which a caller waits on beside the interface's, could then follow another clock than
   the link's. Both read the clock of the link its inbox is on now, through `udp.peer.device`, which `udp` now
   exports, and `poll` takes a budget. The clients test steps the link's clock: no resend at 999 ms, one at 1000.
+- **`udp.` and `tcp.` are `net-udp.` and `net-tcp.`** Every other `net` module's namespace is `net-` and its name,
+  and these two, the ones written most, were the exceptions. A script renamed 1,046 names and `use` forms in 27
+  files, leaving file names, `net-wire`'s `udp` layout, the layouts named `tcp` in `layout`'s comment and test, a
+  Python socket named `udp` and this log's entries; ten lines it took past 120 columns were reflowed. The modules
+  are still `net/udp` and `net/tcp`, and a namespace keeps the short names with `(use net-udp => udp)`.
 - **The stage 0 files, listed once for C.** `main.c` and `tests/test_kl.c` each listed them, the test with the port
   and the lowerer after the extensions, where the executable loads them before. `src/runtime/stage0.h` holds the
   list, and the test loads what the executable does, in its order: the self-hosting check lowers its 1520 defuns

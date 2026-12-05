@@ -3,7 +3,7 @@
   (use buffer)
   (use net-link)
   (use net-ipv4)
-  (use udp)
+  (use net-udp)
   (use shen-jit)
   (use net-wire => wire)
   (use grammar)
@@ -35,7 +35,7 @@
   (mac : fixnum)
   (out : buffer.view)
   (in : buffer.view)
-  (info : udp.recv-info)
+  (info : net-udp.recv-info)
   (options : options)
   (mutable id : fixnum)
   (mutable state : state)
@@ -75,7 +75,7 @@
           out <- (buffer.new (message-size))
           option-state <- (grammar.state)
           in <- (buffer.new (fx- (net-link.mtu D) (fx+ (wire.ipv4.size) (wire.udp.size))))
-          info <- (udp.make-recv-info)
+          info <- (net-udp.make-recv-info)
           options <- (:options
                         kind <- 0
                         server <- 0
@@ -225,23 +225,24 @@
               N (net-link.head-length R)
               T (fx+ At (wire.ipv4.size))
               Headers (fx+ (wire.ipv4.size) (wire.udp.size))
-              OK (and (udp.valid-datagram? B At N)
+              OK (and (net-udp.valid-datagram? B At N)
                       (= (wire.udp.source-port B T) (server-port)) (= (wire.udp.destination-port B T) (client-port))
                       (accept C B (fx+ At Headers) (fx- N Headers) Now))
            (do (net-link.consume R)
                (or OK (init-input C R Now (fx- Left 1)))))))
 
 (define bound-input
-  {client --> udp.inbox --> fixnum --> fixnum --> boolean}
+  {client --> net-udp.inbox --> fixnum --> fixnum --> boolean}
   _ _ _ 0 -> false
   C Inbox Now Left ->
     (let B (client.in C)
          Info (client.info C)
-         Status (udp.inbox-recv-into Inbox B Info)
-      (cases (= Status udp.empty) false
-             (= Status udp.too-small) (do (udp.inbox-discard Inbox)
+         Status (net-udp.inbox-recv-into Inbox B Info)
+      (cases (= Status net-udp.empty) false
+             (= Status net-udp.too-small) (do (net-udp.inbox-discard Inbox)
                                            (bound-input C Inbox Now (fx- Left 1)))
-             (and (= (udp.recv-info.port Info) (server-port)) (accept C B 0 (udp.recv-info.length Info) Now)) true
+             (and (= (net-udp.recv-info.port Info) (server-port))
+                  (accept C B 0 (net-udp.recv-info.length Info) Now)) true
              true (bound-input C Inbox Now (fx- Left 1)))))
 
 (define clear
@@ -284,7 +285,7 @@
          Delay (shen-jit.shift-left 1000 (if (fx< Attempts 5) Attempts (fixnum 5)))
          Deadline (fx+ Now Delay)
       (if (net-link.full? Tx) false
-          (do (udp.write-packet (net-link.ring.data Tx) (net-link.tail-offset Tx)
+          (do (net-udp.write-packet (net-link.ring.data Tx) (net-link.tail-offset Tx)
                                 (if Configured (client.address C) 0) (client-port)
                                 (if Broadcast (net-ipv4.broadcast) (client.server C)) (server-port)
                                 (write-payload C Configured Broadcast) 0 (message-size))
@@ -322,7 +323,7 @@
           State)))
 
 (define maintain
-  {client --> udp.inbox --> fixnum --> state}
+  {client --> net-udp.inbox --> fixnum --> state}
   C Inbox Budget ->
     (let Now (net-link.now (client.device C))
          State (client.state C)

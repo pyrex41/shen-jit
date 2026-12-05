@@ -1,5 +1,5 @@
 \\ TCP's listeners: tables of connections, TIME-WAIT records, ports, deadlines and the connection API.
-(shen.x.namespace tcp
+(shen.x.namespace net-tcp
   (use buffer)
   (use net-link)
   (use net-ipv4)

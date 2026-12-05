@@ -1,5 +1,5 @@
 \\ Typed TCP over the packet link with preallocated send and receive windows.
-(shen.x.namespace tcp
+(shen.x.namespace net-tcp
   (use buffer)
   (use net-link)
   (use net-ipv4)

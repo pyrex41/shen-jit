@@ -1,5 +1,5 @@
 \\ TCP's sending: options and segments written, timers, congestion control, SACK repair and output.
-(shen.x.namespace tcp
+(shen.x.namespace net-tcp
   (use buffer)
   (use net-link)
   (use net-ipv4)

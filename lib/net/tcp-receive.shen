@@ -1,5 +1,5 @@
 \\ TCP's receiving: segments read and checked, acknowledgements, data, and the dispatch by state.
-(shen.x.namespace tcp
+(shen.x.namespace net-tcp
   (use buffer)
   (use net-link)
   (use net-ipv4)

@@ -1,7 +1,7 @@
 \\ One bounded UDP A lookup, with compression-safe decoding and CNAME following.
 (shen.x.namespace net-dns
   (use buffer)
-  (use udp)
+  (use net-udp)
   (use net-ipv4)
   (use net-link)
   (use shen-jit)
@@ -21,10 +21,10 @@
   State : state;)
 
 (defstruct resolver
-  (socket : udp.inbox)
+  (socket : net-udp.inbox)
   (query : buffer.view)
   (reply : buffer.view)
-  (info : udp.recv-info)
+  (info : net-udp.recv-info)
   (mutable server : fixnum)
   (mutable id : fixnum)
   (mutable query-length : fixnum)
@@ -36,14 +36,14 @@
   (names : grammar.state))
 
 (define make
-  {udp.inbox --> fixnum --> resolver}
+  {net-udp.inbox --> fixnum --> resolver}
   Socket ReceiveBytes ->
     (if (and (fx>= ReceiveBytes 512) (fx<= ReceiveBytes 65507))
         (:resolver
           socket <- Socket
           query <- (buffer.new 271)
           reply <- (buffer.new ReceiveBytes)
-          info <- (udp.make-recv-info)
+          info <- (net-udp.make-recv-info)
           names <- (grammar.state)
           server <- 0
           id <- 0
@@ -81,7 +81,7 @@
 \\ The time by the clock of the link the resolver's inbox is on, as DHCP's client reads its link's.
 (define now
   {resolver --> fixnum}
-  R -> (net-link.now (udp.peer.device (udp.inbox.peer (resolver.socket R)))))
+  R -> (net-link.now (net-udp.peer.device (net-udp.inbox.peer (resolver.socket R)))))
 
 (define start
   {resolver --> fixnum --> fixnum --> buffer.view --> boolean}
@@ -211,12 +211,12 @@
   R Left ->
     (let S (resolver.socket R)
          Info (resolver.info R)
-         Status (udp.inbox-recv-into S (resolver.reply R) Info)
-      (cases (= Status udp.empty) false
-             (= Status udp.too-small) (do (udp.inbox-discard S) (receive-reply R (fx- Left 1)))
-             (and (= (udp.recv-info.source Info) (resolver.server R))
-                  (= (udp.recv-info.port Info) (dns-port))
-                  (accept R (udp.recv-info.length Info))) true
+         Status (net-udp.inbox-recv-into S (resolver.reply R) Info)
+      (cases (= Status net-udp.empty) false
+             (= Status net-udp.too-small) (do (net-udp.inbox-discard S) (receive-reply R (fx- Left 1)))
+             (and (= (net-udp.recv-info.source Info) (resolver.server R))
+                  (= (net-udp.recv-info.port Info) (dns-port))
+                  (accept R (net-udp.recv-info.length Info))) true
              true (receive-reply R (fx- Left 1)))))
 
 \\ While pending, take at most Budget replies from the inbox, then send again when due.
@@ -228,14 +228,14 @@
              (receive-reply R (buffer.index Budget)) (resolver.state R)
              (fx< Now (resolver.deadline R)) pending
              (= (resolver.attempts R) 4) (finish R failed)
-             true (let Status (udp.send (udp.inbox.peer (resolver.socket R)) (resolver.server R) (dns-port)
+             true (let Status (net-udp.send (net-udp.inbox.peer (resolver.socket R)) (resolver.server R) (dns-port)
                                          (resolver.query R) (resolver.query-length R))
-                    (cases (= Status udp.sent)
+                    (cases (= Status net-udp.sent)
                              (let N (resolver.attempts R)
                                (do (resolver.deadline-> R (fx+ Now (shen-jit.shift-left 1000 N)))
                                    (resolver.attempts-> R (fx+ N 1))
                                    pending))
-                           (= Status udp.would-block) pending
+                           (= Status net-udp.would-block) pending
                            true (finish R failed))))))
 
 (preclude [resolver.%match])
