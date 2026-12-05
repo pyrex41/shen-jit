@@ -66,6 +66,14 @@
   (:result.ok Info) -> (fs.kind Info)
   (:result.err E) -> (if (absent-error? E) absent (unwrap (:result.err E))))
 
+\\ Whether Path is a directory, or a link to one.
+(define stat-directory?
+  Path -> (stat-directory-result (fs.stat Path)))
+
+(define stat-directory-result
+  (:result.ok Info) -> (= (fs.kind Info) directory)
+  (:result.err _) -> false)
+
 (define read-view
   Path Limit -> (unwrap (io.read-file Path Limit)))
 

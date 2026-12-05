@@ -4,7 +4,7 @@
   (use option)
   (use shen-jit)
   (import struct defstruct)
-  (externals [file directory symlink])
+  (externals [file directory symlink *sterror*])
   (export open-repo init repo repo? repo.root repo.dir repo.common repo.width resolve-from
     ref-value refs set-ref! delete-ref! head-ref any null-id config-value set-config!)
 
@@ -278,8 +278,15 @@
              object-dirs <- Objects shallow <- Shallow pack-indexes <- [] base-size <- 0
              object-cache <- (dictionary) cache-size <- 0 index-stamp <- [] clear <- [])))
 
+\\ The object directory, then its alternates, each once. An alternate that is not a directory is left
+\\ out, with a warning, as Git leaves it out.
 (define object-paths
   [] Found _ -> (reverse Found)
+  [Path | More] Found Count ->
+    (do (pr (make-string "git: object directory ~A does not exist; check .git/objects/info/alternates~%" Path)
+            (value *sterror*))
+        (object-paths More Found Count))
+    where (and (> Count 0) (not (stat-directory? Path)))
   [Path | More] Found Count ->
     (let Dir (real-path Path)
       (if (element? Dir Found) (object-paths More Found Count)

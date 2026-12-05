@@ -926,7 +926,7 @@ def exercise_config(root):
                      '[remote "Origin"]\n\turl = first \\\n second\n'
                      '[Section.Sub]\n\tkey = old style\r\n\tcrlf = one \\\r\n two\r\n')
     (repo / ".git/objects/info/alternates").write_text(
-        f"# objects of another repository\n\n{other / '.git/objects'}\n")
+        f"# objects of another repository, and of one gone\n\n{other / '.git/objects'}\n{root / 'gone/objects'}\n")
     for key in ("user.name", "user.nick", "remote.Origin.url", "core.filemode", "section.sub.key",
                 "section.sub.crlf"):
         assert_git_equal(repo, "config", key)
@@ -949,6 +949,9 @@ def exercise_config(root):
     git(repo, "config", "--add", "user.nick", "second")
     app(repo, "config", "user.nick", "one", error="cannot overwrite multiple values")
     assert app(repo, "cat-file", "-p", shared) == b"from an alternate\n"
+    # The alternate that is gone is left out, with a warning, as Git leaves it out.
+    result = subprocess.run([str(APP), "cat-file", "-p", shared], cwd=repo, env=ENV, capture_output=True, timeout=35)
+    assert result.returncode == 0 and b"gone/objects does not exist" in result.stderr, result
     (repo / "tool").chmod(0o644)
     write(repo, ".gitignore", b"*.LOG\n")
     write(repo, "debug.log", b"ignored when case is folded\n")

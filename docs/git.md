@@ -143,7 +143,8 @@ quotes a path the same way, and also for spaces, as status does, when `QuoteSpac
 
 ## Format support
 
-- Reads ordinary, bare, linked, and alternate-object repositories. Reads loose objects, pack versions
+- Reads ordinary, bare, linked, and alternate-object repositories; an alternate that is gone is left
+  out with a warning on standard error, as Git leaves it out. Reads loose objects, pack versions
   2 and 3 with index version 2, and offset and reference deltas. Packs and their indexes are mapped,
   so only the pages an object lies in are read, and unmapped once nothing reaches them. A pack is
   checked against the checksum its index records; an index's own checksum is not checked, as Git does
