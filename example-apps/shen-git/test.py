@@ -908,8 +908,11 @@ def exercise_status(root):
     write(repo, "tracked/file", b"changed\n")
     assert_git_equal(repo, "status", "--porcelain")
     # core.excludesFile from the user's own config.
+    # Git before 2.32 has no GIT_CONFIG_GLOBAL and reads ~/.gitconfig, so HOME holds the same file.
     excludes = write(root, "status-excludes", b"fresh/\n")
-    user = {"GIT_CONFIG_GLOBAL": str(write(root, "status-config", f"[core]\n\texcludesFile = {excludes}\n".encode()))}
+    home = root / "status-home"
+    config = write(home, ".gitconfig", f"[core]\n\texcludesFile = {excludes}\n".encode())
+    user = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "GIT_CONFIG_GLOBAL": str(config)}
     status = git(repo, "status", "--porcelain", env=user)
     assert b"fresh/" not in status and app(repo, "status", "--porcelain", env=user) == status, status
     print("PASS nested and negated ignore rules, the user's excludes file, and status of untracked files")
