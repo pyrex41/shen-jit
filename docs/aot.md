@@ -1,0 +1,78 @@
+# Executables in C and Wasm
+
+`tools/aot-build.sh` compiles a program ahead of time: its bytecode becomes C, which a C compiler builds with a small
+runtime into a native executable or a `wasm32-wasi` module. Nothing in it compiles code as it runs, so it needs no
+SLJIT and runs where that cannot, such as in a WebAssembly engine.
+
+The program comes as a slice shaken by [Yggdrasil](https://github.com/pyrex41/yggdrasil): the KLambda its entry point
+can reach and nothing else, with a manifest that says which files hold the program and whether it evaluates code.
+
+```sh
+yggdrasil shake app.shen out/
+tools/aot-build.sh out/ app
+tools/aot-build.sh out/ app.wasm --target wasm32-wasi
+```
+
+The build lowers the slice with the Shen/JIT in `build/`, building it first if it must, writes the C with `aot-emit`,
+and compiles it with `cc`, or `CC`. It finds the kernel's KLambda in Yggdrasil's checkout, with `YGGDRASIL_ROOT`, or
+in `KERNEL_DIR`, as `make` does, or in `.deps/kernel`; `--kernel-dir` names it instead.
+
+| Option | Meaning |
+| --- | --- |
+| `--target native` or `wasm32-wasi` | What to build; native by default |
+| `--opt -O2` or `-Os` | The C compiler's optimisation, `-O2` by default |
+| `--portable-mem` | A heap that `malloc` gives, as on Wasm, instead of reserved address space |
+| `--stack-size SIZE` | The stack calls nest on, such as `64M`: see [How deep calls nest](#how-deep-calls-nest) |
+| `--no-stack-check` | Natively, no check that calls stay within the C stack |
+| `--emit-c FILE`, `--c-only` | Keep the C, or stop there |
+| `--keep-build` | Keep the scratch directory beside the output |
+
+## What it leaves out
+
+An executable holds the slice's functions, compiled, and the runtime's collector and primitives. It cannot evaluate
+or define code: a slice whose manifest says `needs-eval=true` is refused, and so is one that defines a function
+twice. Isolates, the foreign function interface and `save-executable` are not there either, and raise an error that
+says so. The settings `SHEN_JIT_MAX_HEAP` and `SHEN_JIT_GC_STRESS` apply as they do to `shen-jit`.
+
+Its code runs two to five times slower than the JIT's on the benchmark programs (`make bench-aot`). What it gives is
+a small executable that runs where native code cannot be generated: a program of 170 functions, the kernel's parts it
+uses among them, builds to about 270 KB natively and 360 KB as Wasm.
+
+## How deep calls nest
+
+Every Shen call is a C call in an executable built this way, so calls nest on the C stack, which cannot grow, not on
+the guest stack that the JIT grows as it needs. A program that recurses deeply can therefore run under `shen-jit` and
+stop here with the error "stack overflow", which `trap-error` catches as any other.
+
+Natively, each function compares the C stack with what is left before it runs. On the system's 8 MB stack, that
+allows about 150,000 frames of a simple function, where the JIT goes past a million. `--stack-size` gives the program
+more: it then runs on a thread with that stack, so that `--stack-size 256M` takes a million frames. `--no-stack-check`
+leaves the comparison out, which saves a little on each call, and recursion too deep then crashes the process.
+
+On Wasm, calls nest on the engine's own stack, which the module can neither see nor set. `--stack-size` says how much
+the engine will give, 512 KB by default, which is wasmtime's, and the guest stack is capped at what that holds, so
+that a call past it raises "stack overflow" before the engine traps. On 512 KB that is about 1,400 frames of a simple
+function, and fewer for calls through closures or `thaw`. Give the engine as much when running the module:
+
+```sh
+tools/aot-build.sh out/ app.wasm --target wasm32-wasi --stack-size 64M
+wasmtime run -W max-wasm-stack=67108864 app.wasm
+SHEN_JIT_WASM_STACK_MB=64 node tools/run-wasi.mjs app.wasm
+```
+
+`tools/run-wasi.mjs` runs a module under Node's WASI, in a worker with that stack when `SHEN_JIT_WASM_STACK_MB` is set.
+A browser's stack, about 1 MB, cannot be raised.
+
+## Wasm toolchains
+
+`--target wasm32-wasi` uses the WASI SDK in `.deps/wasi-sdk` where there is one, or the compiler that `WASI_CC` names,
+with the flags in `WASI_FLAGS`. Nix gives a compiler for that target alone, which needs no flags, and its linker:
+
+```sh
+nix build --out-link .deps/wasi-cc nixpkgs#pkgsCross.wasi32.stdenv.cc
+nix build --out-link .deps/lld nixpkgs#lld
+PATH=$PWD/.deps/lld/bin:$PATH WASI_CC=$PWD/.deps/wasi-cc/bin/wasm32-unknown-wasip1-clang make test-aot
+```
+
+`make test-aot` runs the Wasm cases where it finds such a compiler and a runtime: wasmtime, or Node 24 or newer.
+Node 22.23 crashed on modules that both of those run.

@@ -397,7 +397,7 @@ check-docs:
 
 # The guide, docs/guide.md, with the documents that have a page of their own, as GitHub Pages
 # serves them and release archives carry them.
-GUIDE_PAGES := design semantics bytecode ffi performance structs modules numbers floats word words bignum smt refine prop egraph option result buffers bytes layout codec grammar regex io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
+GUIDE_PAGES := design semantics bytecode ffi performance structs modules aot numbers floats word words bignum smt refine prop egraph option result buffers bytes layout codec grammar regex io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
 PANDOC ?= pandoc
 GUIDE_PANDOC := $(PANDOC) -f gfm -t html --standalone --toc --toc-depth=2 --section-divs --wrap=none \
   --template=site/template.html --lua-filter=site/guide.lua
@@ -919,3 +919,42 @@ $(BUILD)/load_kernel: tests/load_kernel.c $(RUNTIME_OBJ) $(SLJIT_OBJ) $(RUNTIME_
 load-kernel: $(BUILD)/load_kernel $(BUILD)/shen-jit.img
 	cd $(BUILD) && ./load_kernel stage0/*.sbc && cmp kernel-code.img kernel-code2.img && echo "image round trip identical"
 	cd $(BUILD) && ./load_kernel --image shen-jit.img && cmp shen-jit.img image2.img && echo "kernel-scale image round trip identical"
+
+# Ahead-of-time (AOT) bytecode-to-C compiler and tests (for Yggdrasil slices and Wasm).
+AOT_RT_SRC := src/aot/rt.c src/runtime/heap.c src/runtime/objects.c src/runtime/program.c \
+              src/runtime/dict.c src/runtime/prims.c
+AOT_RT_HDR := src/aot/rt.h src/runtime/value.h src/runtime/vm.h src/runtime/ops.h src/runtime/jit.h \
+              src/runtime/win32.h src/runtime/file.h
+
+.PHONY: aot-emit test-aot bench-aot
+aot-emit: $(BUILD)/aot-emit
+
+$(BUILD)/aot-emit: src/aot/emit.c $(AOT_RT_SRC) src/runtime/reader.c src/runtime/loader.c $(AOT_RT_HDR) src/runtime/reader.h | $(BUILD)
+	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_AOT_HAS_LOADER -DSJ_NO_THREADS -Isrc -o $@ \
+	  src/aot/emit.c $(AOT_RT_SRC) src/runtime/reader.c src/runtime/loader.c $(LDLIBS)
+
+$(BUILD)/aot_ops.c: $(BUILD)/aot-emit $(BUILD)/kl/ops.sbc
+	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc --no-main -o $@
+
+$(BUILD)/aot_programs.c: $(BUILD)/aot-emit $(BUILD)/bench/programs.sbc
+	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --no-main -o $@
+
+$(BUILD)/test_aot_ops: tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) $(AOT_RT_HDR)
+	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
+
+$(BUILD)/test_aot_ops_portable: tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) $(AOT_RT_HDR)
+	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_PORTABLE_MEM -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops.c $(AOT_RT_SRC) -lm
+
+$(BUILD)/test_aot_bench: tests/test_aot_bench.c $(BUILD)/aot_programs.c $(AOT_RT_SRC) $(AOT_RT_HDR)
+	$(CC) $(CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -Isrc -o $@ tests/test_aot_bench.c $(BUILD)/aot_programs.c $(AOT_RT_SRC) -lm
+
+test-aot: $(BUILD)/test_aot_ops $(BUILD)/test_aot_ops_portable $(BUILD)/test_aot_bench $(BUILD)/shen-jit $(BUILD)/aot-emit
+	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_ops
+	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_ops_portable
+	SHEN_JIT_MAX_HEAP=1G $(BUILD)/test_aot_bench
+	SHEN_JIT_MAX_HEAP=1G KERNEL_DIR=$(abspath $(KERNEL_DIR)) bash tests/aot.sh
+
+bench-aot: $(BUILD)/test_aot_bench $(BUILD)/test_jit $(BUILD)/bench/programs.sbc
+	$(BUILD)/test_aot_bench --measure
+	cd $(BUILD) && ./test_jit bench/programs.sbc --measure
+

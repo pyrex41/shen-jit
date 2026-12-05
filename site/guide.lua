@@ -11,6 +11,7 @@ local PAGES = {
   performance = 'Writing fast programs',
   structs = 'Managed structs',
   modules = 'Modules',
+  aot = 'Executables in C and Wasm',
   numbers = 'Numbers by kind',
   floats = 'Arrays of doubles',
   word = '64-bit words',
@@ -51,7 +52,7 @@ local PAGES = {
   curl = 'HTTP clients with libcurl',
 }
 local GROUPS = {
-  { label = 'Internals & performance', pages = { 'design', 'semantics', 'bytecode', 'performance', 'ffi' } },
+  { label = 'Internals & performance', pages = { 'design', 'semantics', 'bytecode', 'performance', 'ffi', 'aot' } },
   { label = 'Language & types', pages = { 'structs', 'modules', 'numbers', 'floats', 'word', 'words', 'bignum', 'smt', 'refine', 'prop', 'egraph', 'option', 'result' } },
   { label = 'Bytes & parsing', pages = { 'buffers', 'bytes', 'layout', 'codec', 'grammar', 'regex', 'json', 'tree-sitter' } },
   { label = 'I/O & systems', pages = { 'io', 'framing', 'deadlines', 'fs', 'processes', 'io-sockets', 'parallel' } },

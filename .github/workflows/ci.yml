@@ -108,6 +108,10 @@ jobs:
             make "KERNEL_DIR=$KERNEL_DIR" "$suite"
             echo "::endgroup::"
           done
+      # Executables compiled to C ahead of time (docs/aot.md), native only: no WASI compiler here.
+      - name: AOT
+        if: runner.os != 'Windows'
+        run: make "KERNEL_DIR=$KERNEL_DIR" test-aot
       # A real Ctrl-C, which tests/cli.sh cannot send there. The runner's own Python, for ctypes.windll.
       - name: Ctrl-C
         if: runner.os == 'Windows'

@@ -507,6 +507,9 @@ compiled so wherever it loads ([Typed programs](modules.md#typed-programs)).
 With `--closed` the executable holds only what `app.main` can reach, and is refused if that can evaluate or define
 anything ([Closed builds](modules.md#closed-builds)).
 
+`tools/aot-build.sh` compiles a program shaken by Yggdrasil to C instead, and builds that into a native executable or a
+`wasm32-wasi` module that compiles nothing as it runs ([Executables in C and Wasm](aot.md)).
+
 Typed clients can construct a result with `(result.ok V)` or `(result.err E)` and match it with
 `(:result.ok X)` or `(:result.err E)`. When building similar tuple rows from values of
 different member types, `map` can establish their common type once.

@@ -3,7 +3,9 @@
    Shen value equals, so callers can raise "out of memory". */
 #include "vm.h"
 
+#if !defined(__wasm__) && !defined(SJ_NO_THREADS)
 #include <pthread.h>
+#endif
 
 #include <string.h>
 
@@ -27,7 +29,7 @@ V make_pair(VM *vm, V head, V tail)
 
 static V make_byte_object(VM *vm, unsigned type, const void *bytes, size_t len)
 {
-    if (len >= HEADER_SIZE_LIMIT)
+    if ((uint64_t)len >= HEADER_SIZE_LIMIT)
         return FAILED;
     uint64_t h = HEADER(type, len);
     uint64_t *p = vm_alloc_object(vm, obj_words(h));
@@ -66,7 +68,7 @@ V make_float(VM *vm, double d)
 
 V make_vector(VM *vm, size_t n, V fill)
 {
-    if (n >= HEADER_SIZE_LIMIT)
+    if ((uint64_t)n >= HEADER_SIZE_LIMIT)
         return FAILED;
     uint64_t h = HEADER(T_VECTOR, n);
     vm_root(vm, &fill);
@@ -318,11 +320,16 @@ V cell_symbol(VM *vm, size_t cell)
 }
 
 /* New symbols and global numbers, once isolates exist: any isolate makes them. */
+#if defined(__wasm__) || defined(SJ_NO_THREADS)
+void program_shared_lock(void) {}
+void program_shared_unlock(void) {}
+#else
 static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* For a walk of the program space that must not meet an object half made (jit.c). */
 void program_shared_lock(void) { pthread_mutex_lock(&shared_lock); }
 void program_shared_unlock(void) { pthread_mutex_unlock(&shared_lock); }
+#endif
 
 /* For a lookup that makes nothing and must not miss: a miss while another isolate grows the
    published table is looked up again under the lock that growth takes. */
@@ -330,9 +337,9 @@ static V published_sure(VM *vm, V found, uint64_t hash, const char *bytes, size_
 {
     if (found || !vm->program->isolates)
         return found;
-    pthread_mutex_lock(&shared_lock);
+    program_shared_lock();
     found = table_find(&vm->program->published, hash, bytes, len);
-    pthread_mutex_unlock(&shared_lock);
+    program_shared_unlock();
     return found;
 }
 
@@ -376,7 +383,7 @@ static void release_cell(VM *vm, size_t cell)
    space, under the lock: every isolate sees one symbol for a name. */
 static V intern_shared(VM *vm, V name, uint64_t hash)
 {
-    pthread_mutex_lock(&shared_lock);
+    program_shared_lock();
     V found = table_find(&vm->program->published, hash, string_bytes(name), string_length(name));
     V sym = found;
     uint64_t *p = found ? NULL : program_symbol_slot(vm);
@@ -406,7 +413,7 @@ static V intern_shared(VM *vm, V name, uint64_t hash)
             sym = 0;
         }
     }
-    pthread_mutex_unlock(&shared_lock);
+    program_shared_unlock();
     return sym ? sym : FAILED;
 }
 
@@ -452,9 +459,9 @@ V *global_slot_new(VM *vm, V sym)
         return &vm->globals[n];
     bool shared = vm->program->isolates != NULL;
     if (shared) {
-        pthread_mutex_lock(&shared_lock);
+        program_shared_lock();
         if ((n = symbol_global(sym))) {
-            pthread_mutex_unlock(&shared_lock);
+            program_shared_unlock();
             return &vm->globals[n];
         }
     }
@@ -475,7 +482,7 @@ V *global_slot_new(VM *vm, V sym)
         slot = &vm->globals[n];
     }
     if (shared)
-        pthread_mutex_unlock(&shared_lock);
+        program_shared_unlock();
     return slot;
 }
 

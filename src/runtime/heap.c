@@ -5,7 +5,12 @@
 
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#if defined(__wasm__) || defined(SJ_PORTABLE_MEM)
+#define SJ_PORTABLE_MEM_ACTIVE 1
+#else
+#define SJ_PORTABLE_MEM_ACTIVE 0
+#endif
+#if !defined(_WIN32) && !SJ_PORTABLE_MEM_ACTIVE
 #include <sys/mman.h>
 #endif
 #include <time.h>
@@ -43,13 +48,34 @@ static void fill_cleared(V *from, V *to)
    and stays in the cache, where two semispaces taking turns would be twice as
    much. The area lies between the spaces, so that one range holds what a
    collection may move, and not where it copies to: the collector need not know. */
+#if SJ_PORTABLE_MEM_ACTIVE
+#define RESERVED_WORDS ((size_t)1 << 24)
+#define ISOLATE_RESERVED_WORDS ((size_t)1 << 22)
+#define STAGGER_WORDS ((size_t)0)
+#else
 #define RESERVED_WORDS ((size_t)1 << 33) /* 64 GiB for each region */
 /* An isolate's (isolate.c): reserving and releasing the builder's took about 200 us of each
    spawn, and this about 30 (measured on macOS, 2026-11-12). */
 #define ISOLATE_RESERVED_WORDS ((size_t)1 << 30) /* 8 GiB */
 #define STAGGER_WORDS (((size_t)33 << 17) + (1 << 13)) /* 33 MiB and 64 KiB, so whole pages */
+#endif
 #define HEAP_BYTES(words) ((3 * (words) + 2 * STAGGER_WORDS) * sizeof(uint64_t))
 
+#if SJ_PORTABLE_MEM_ACTIVE
+static uint64_t *reserve_heap(size_t min_words, size_t most_words, size_t *words)
+{
+    (void)most_words;
+    *words = min_words;
+    return malloc(3 * min_words * sizeof(uint64_t));
+}
+
+static bool commit_space(uint64_t *space, size_t words)
+{
+    (void)space;
+    (void)words;
+    return true;
+}
+#else
 static uint64_t *reserve_heap(size_t min_words, size_t most_words, size_t *words)
 {
     for (*words = min_words > most_words ? min_words : most_words; *words >= min_words; *words /= 2) {
@@ -80,6 +106,7 @@ static bool commit_space(uint64_t *space, size_t words)
     return mprotect(space, words * sizeof(uint64_t), PROT_READ | PROT_WRITE) == 0;
 #endif
 }
+#endif
 
 /* What holds this much live data: four times as much room for new objects. A collection then copies
    a word for every four allocated, at most. */
@@ -105,8 +132,46 @@ V *vm_cleared_stack(size_t words)
 #define MAX_GLOBALS ((size_t)1 << 24)
 #define GLOBALS_STEP ((size_t)1 << 13) /* slots committed at a time: 64 KB */
 
+#if !SJ_PORTABLE_MEM_ACTIVE
 static size_t page_round(size_t bytes) { return (bytes + 65535) & ~(size_t)65535; }
+#endif
 
+#if SJ_PORTABLE_MEM_ACTIVE
+#ifndef SJ_PORTABLE_MAX_GLOBALS
+#define SJ_PORTABLE_MAX_GLOBALS ((size_t)16384)
+#endif
+
+bool vm_globals_commit(VM *vm, size_t n)
+{
+    if (n <= vm->globals_committed)
+        return true;
+    if (n > SJ_PORTABLE_MAX_GLOBALS)
+        return false;
+    size_t want = (n + 255) & ~(size_t)255;
+    if (want > SJ_PORTABLE_MAX_GLOBALS)
+        want = SJ_PORTABLE_MAX_GLOBALS;
+    fill_cleared(vm->globals + vm->globals_committed, vm->globals + want);
+    vm->globals_committed = want;
+    return true;
+}
+
+static VM *vm_block(void)
+{
+    size_t bytes = offsetof(VM, globals) + SJ_PORTABLE_MAX_GLOBALS * sizeof(V);
+    VM *vm = calloc(1, bytes);
+    if (!vm)
+        return NULL;
+    vm->block_bytes = bytes;
+    return vm;
+}
+
+/* The heap and stack of a new VM, whose program is set. */
+static VM *vm_heap(VM *vm, size_t semispace_words, size_t stack_words, size_t reserved_words)
+{
+    vm->space = reserve_heap(semispace_words, reserved_words, &vm->reserved_words);
+    vm->area = vm->space ? vm->space + vm->reserved_words : NULL;
+    vm->other = vm->space ? vm->area + vm->reserved_words : NULL;
+#else
 bool vm_globals_commit(VM *vm, size_t n)
 {
     if (n <= vm->globals_committed)
@@ -156,6 +221,7 @@ static VM *vm_heap(VM *vm, size_t semispace_words, size_t stack_words, size_t re
     vm->space = reserve_heap(semispace_words, reserved_words, &vm->reserved_words);
     vm->area = vm->space ? vm->space + vm->reserved_words + STAGGER_WORDS : NULL;
     vm->other = vm->space ? vm->area + vm->reserved_words + STAGGER_WORDS : NULL;
+#endif
     vm->stack = vm_cleared_stack(stack_words);
     /* An isolate numbering a global meanwhile commits this one's slot too, under the isolates' lock
        (isolates_commit_globals), once this context is listed. */
@@ -224,7 +290,9 @@ void vm_destroy(VM *vm)
         return;
     ffi_drain_roots(vm);
     if (vm->space) {
-#ifdef _WIN32
+#if SJ_PORTABLE_MEM_ACTIVE
+        free(vm->space < vm->other ? vm->space : vm->other);
+#elif defined(_WIN32)
         win_release(vm->space < vm->other ? vm->space : vm->other);
 #else
         munmap(vm->space < vm->other ? vm->space : vm->other, HEAP_BYTES(vm->reserved_words));
@@ -259,7 +327,9 @@ void vm_destroy(VM *vm)
         free(p->sealed_slot);
         free(p);
     }
-#ifdef _WIN32
+#if SJ_PORTABLE_MEM_ACTIVE
+    free(vm);
+#elif defined(_WIN32)
     win_release(vm);
 #else
     munmap(vm, vm->block_bytes);
@@ -905,6 +975,29 @@ bool vm_collect(VM *vm, size_t need_words)
         if (!vm->large[i].spare)
             live += vm->large[i].words;
     size_t want = vm_semispace_for(live + need_words);
+#if SJ_PORTABLE_MEM_ACTIVE
+    size_t limit = vm->max_words ? vm->max_words : SIZE_MAX / (3 * sizeof(uint64_t));
+    if (want > limit)
+        want = limit;
+    if (want < vm->space_words)
+        want = vm->space_words;
+    if (want != vm->space_words) {
+        if (want < vm->space_words * 2 && vm->space_words * 2 <= limit)
+            want = vm->space_words * 2;
+        uint64_t *nb = malloc(3 * want * sizeof(uint64_t));
+        if (nb) {
+            uint64_t *old_base = vm->space < vm->other ? vm->space : vm->other;
+            collect_into(vm, nb);
+            free(old_base);
+            vm->space = nb;
+            vm->area = nb + want;
+            vm->other = nb + 2 * want;
+            vm->space_words = vm->reserved_words = want;
+            vm->collections--;
+            vm_fresh_area(vm);
+        }
+    }
+#else
     size_t limit = vm->max_words && vm->max_words < vm->reserved_words ? vm->max_words : vm->reserved_words;
     if (want > limit)
         want = limit;
@@ -915,6 +1008,7 @@ bool vm_collect(VM *vm, size_t need_words)
         vm->space_words = want;
         vm_fresh_area(vm);
     }
+#endif
     /* At SHEN_JIT_MAX_HEAP, the last tenth of the heap is a reserve: an
        allocation that does not fit below it fails, and raising the "out of
        memory" error may then use it. Without it, a heap full of live data

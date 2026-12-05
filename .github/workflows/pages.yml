@@ -15,6 +15,7 @@ on:
       - docs/performance.md
       - docs/structs.md
       - docs/modules.md
+      - docs/aot.md
       - docs/numbers.md
       - docs/floats.md
       - docs/word.md
