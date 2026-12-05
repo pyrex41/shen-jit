@@ -634,7 +634,7 @@ test-io: $(BUILD)/shen-jit
 	$(BUILD)/shen-jit eval -m tools/frame-echo.shenmod -l tests/io_socket.shen | $(FFI_RESULT)
 	sh tests/frame_image.sh $(SHEN_JIT)
 	sh tests/io_socket_image.sh $(SHEN_JIT)
-	$(BUILD)/shen-jit eval -m deadline -l tests/deadline.shen | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m deadline -m io -l tests/deadline.shen | $(FFI_RESULT)
 	$(BUILD)/shen-jit eval -m http -l tests/http_head.shen | $(FFI_RESULT)
 	$(BUILD)/shen-jit eval -m clock -m io/socket -l tests/io_deadline.shen | $(FFI_RESULT)
 	$(BUILD)/shen-jit eval -m clock -m io/socket -m http \

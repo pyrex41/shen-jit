@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name mmap)
-  (requires ffi result io/file)
+  (requires ffi result io/file io)
   (sources tc- "mmap.shen"))

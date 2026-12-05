@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name fs)
-  (requires ffi buffer bytes io io/file result)
+  (requires ffi buffer bytes io io/file result option)
   (sources tc- "fs.shen" tc+ "fs-paths.shen" tc+ "fs-typed.shen" tc+ "fs-operations.shen"))

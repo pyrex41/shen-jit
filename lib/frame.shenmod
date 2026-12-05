@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name frame)
-  (requires buffer io layout)
+  (requires buffer io layout option result)
   (sources tc+ "frame-encode.shen" tc- "frame.shen" tc+ "frame-read.shen"))

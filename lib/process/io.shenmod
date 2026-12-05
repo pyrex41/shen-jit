@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name process/io)
-  (requires process result)
+  (requires process result buffer clock deadline io)
   (sources tc- "io.shen" tc+ "report-typed.shen" "io-typed.shen"))

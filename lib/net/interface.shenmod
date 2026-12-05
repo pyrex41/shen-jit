@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/interface)
-  (requires net/tcp net/udp net/fragments net/ndp net/wire net/ipv6-headers net/fragments6 net/multicast)
+  (requires net/tcp net/udp net/fragments net/ndp net/wire net/ipv6-headers net/fragments6 net/multicast buffer net/ipv4 net/ipv6 net/link)
   (typed)
   (sources tc+ "interface.shen"))

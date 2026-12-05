@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/stream)
-  (requires net/interface net/ipv6)
+  (requires net/interface net/ipv6 buffer net/tcp)
   (typed)
   (sources tc+ "stream.shen"))

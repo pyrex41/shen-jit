@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/ndp)
-  (requires net/ipv6 net/link net/wire grammar)
+  (requires net/ipv6 net/link net/wire grammar buffer)
   (typed)
   (sources tc+ "ndp.shen"))

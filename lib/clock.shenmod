@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name clock)
-  (requires ffi buffer io deadline)
+  (requires ffi buffer deadline)
   (sources tc- "clock.shen" tc+ "clock-typed.shen"))

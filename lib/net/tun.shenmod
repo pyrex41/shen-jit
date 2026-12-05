@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/tun)
-  (requires net/link ffi)
+  (requires net/link ffi buffer)
   (typed)
   (sources tc- "tun-native.shen" tc+ "tun.shen"))

@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/fragments)
-  (requires net/ipv4 net/wire)
+  (requires net/ipv4 net/wire buffer)
   (typed)
   (sources tc+ "fragments.shen"))

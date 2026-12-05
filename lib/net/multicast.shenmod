@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/multicast)
-  (requires net/link net/ipv6 net/wire layout)
+  (requires net/link net/ipv6 net/wire layout buffer net/ipv4)
   (typed)
   (sources tc+ "multicast.shen"))

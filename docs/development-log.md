@@ -8163,6 +8163,20 @@ share, and checked by the suites of each.
   `implies-within` the other with its budget. The 46 checks of `tests/check_opt.shen` give the same verdicts. 13
   lines fewer.
 
+### Coherence across the libraries (2026-12-05, Apple M3 Max)
+
+What the review of the libraries found done two ways where one would do, each made one way.
+
+- **A module requires what it names.** The loader gives a source the rules of everything its module requires,
+  directly or through another, so a module that named `result.t` while requiring only `io` worked, and
+  `docs/modules.md` asks for each module whose rules a source uses. A scan of each module's qualified names
+  against its descriptor found 28 that named another's functions or types while requiring only a module that
+  loads it, most of the net modules `buffer` and `net/ipv4`, and three that required one they named nothing of:
+  `deadline` and `clock` required `io`, left from when deadlines were `io.record`s, and `net/ipv6-headers`
+  `net/ipv6`. The missing ones go at the end of each list, where they have loaded by then, so what loads, and in
+  which order, is the same, but for `-m deadline` and `-m clock`, which no longer load `io` and `result`;
+  `tests/deadline.shen` loads `io` for its recorded clock.
+
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
 - **Image and startup.** The image is 1,339,584 bytes against 1,179,472 (+14%), most of it the lowerer, whose

@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/tcp)
-  (requires net/link net/ipv6 net/wire grammar net/seq net/marks)
+  (requires net/link net/ipv6 net/wire grammar net/seq net/marks buffer net/ipv4)
   (typed)
   (sources tc+ "tcp.shen" "tcp-send.shen" "tcp-receive.shen" "tcp-listener.shen"))

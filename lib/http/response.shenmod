@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name http/response)
-  (requires buffer io deadline http/request result)
+  (requires buffer io deadline http/request result bytes option)
   (sources tc- "response.shen" tc+ "response-metadata.shen"))

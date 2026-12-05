@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net/dhcp)
-  (requires net/udp net/wire grammar)
+  (requires net/udp net/wire grammar buffer net/ipv4 net/link)
   (typed)
   (sources tc+ "dhcp.shen"))

@@ -1,7 +1,7 @@
 (shen.module
   (version 1)
   (name hyperloglog)
-  (requires buffer words native)
+  (requires buffer words native word)
   (typed)
   (sources tc- "hyperloglog/native.shen" "hyperloglog/string.shen"
     tc+ "hyperloglog/hash.shen" "hyperloglog/sketch.shen" "hyperloglog/bias.shen"

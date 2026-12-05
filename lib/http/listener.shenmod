@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name http/listener)
-  (requires socket http/server)
+  (requires socket http/server buffer clock deadline grammar io io/socket result)
   (sources tc- "listener.shen" tc+ "listener-typed.shen"))

@@ -3,7 +3,6 @@
 
 (shen.x.namespace deadline
   (use buffer)
-  (use io)
   (use shen-jit)
   (import struct defstruct)
   (externals [deadline])
