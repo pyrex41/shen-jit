@@ -5945,6 +5945,12 @@ Workloads people run, sampled with `sample` every millisecond under `SHEN_JIT_PE
   each run is a byte, 6.34 to 6.43 → 6.54 to 6.64, a call to `span` for each.
   - **Not done: UTF-8 by the decoder's `<utf8>` rule,** in place of `scan-utf8-width`, JSON's second table of
     it. `grammar` runs a rule over a whole range only, and a sequence ends inside one.
+- **A number token checked where it is** (2026-12-05, Apple M3 Max, against main 7e4ef3e9 with its `lib/`).
+  `json.number` copied each token into a view to parse it, and `json.integer` copied it again to read its digits;
+  `grammar.parse-range` parses the string in place, and the digits are read from it. 20,000 tokens, best of 15,
+  three rounds alternated: `json.integer` 1.49 to 1.55 → 1.06 to 1.08 ms, decoding their array and reading each
+  3.80 to 3.85 → 2.95 to 3.02, encoding them 1.34 to 1.40 → 1.06 to 1.07; 20,000 floats encoded 13.8 to 14.0 →
+  13.5 to 13.6, most of it `str`.
 - **Rejected: a view whole from when it is made, and a `check` of only what can change.** `check` tests that it has
   a view, that its storage is not a string, that a pointer is not closed and that the storage reaches the view's end.
   None of it guards memory: the byte primitives test the storage's type and bounds at each access, and a closed

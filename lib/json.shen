@@ -274,16 +274,16 @@
   Values -> Values where (or (= Values []) (cons? Values))
   _ -> (error "json: not an array"))
 
+\\ A token is checked where it is, and an integer's digits read there.
 (define json.number
-  Token -> (grammar.parse <token> (buffer.from-string Token) (/. At Message (error "json: invalid number token"))))
+  Token -> (grammar.parse-range <token> Token 0 (shen-jit.bytes-length Token)
+             (/. At Message (error "json: invalid number token"))))
 
 (define integer
   [number Token] ->
     (let _ (json.number Token)
-         B (shen-jit.string->bytes Token)
-         N (shen-jit.bytes-length B)
-         Negative (= (shen-jit.u8 B 0) 45)
-         Value (integer-digits B (if Negative 1 0) N 0 (if Negative 2 1))
+         Negative (= (shen-jit.u8 Token 0) 45)
+         Value (integer-digits Token (if Negative 1 0) (shen-jit.bytes-length Token) 0 (if Negative 2 1))
       (if Negative Value (- 0 Value)))
   N -> (shen-jit.bit-or N 0) where (number? N)
   _ -> (error "json: expected an integer"))
