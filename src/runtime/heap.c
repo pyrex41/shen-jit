@@ -966,7 +966,10 @@ bool vm_collect(VM *vm, size_t need_words)
     }
 
     /* Grow so that live data and the request are a fifth of a semispace at most, up to
-       the limit. Live large objects count: every collection scans them. With its own
+       the limit. Live large objects count, and so does the stack, though it is not in
+       the heap: every collection scans them, and a deep recursion that keeps little alive would otherwise
+       collect as often at any depth, the cost of its collections growing with the
+       square of its depth. With its own
        area the heap need not grow in steps, which made the cost of what is live a
        sawtooth: right after a doubling, half of what it is just before. */
     size_t kept = (size_t)(vm->live_end - vm->space);
@@ -974,7 +977,7 @@ bool vm_collect(VM *vm, size_t need_words)
     for (size_t i = 0; i < vm->nlarge; i++)
         if (!vm->large[i].spare)
             live += vm->large[i].words;
-    size_t want = vm_semispace_for(live + need_words);
+    size_t want = vm_semispace_for(live + (size_t)(vm->top - vm->stack) + need_words);
 #if SJ_PORTABLE_MEM_ACTIVE
     size_t limit = vm->max_words ? vm->max_words : SIZE_MAX / (3 * sizeof(uint64_t));
     if (want > limit)
