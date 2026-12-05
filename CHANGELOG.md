@@ -24,6 +24,10 @@ All notable changes to this project are documented in this file. The format is b
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 
+### Removed
+
+- `io.eof?` and `io.tag?`, which nothing used and no page described.
+
 ### Fixed
 
 - A `SHEN_JIT_MAX_HEAP` below 32 MB is one limit: small objects stopped at the 32 MB the heap started at, while large ones stopped at the limit. The heap now starts no larger than the limit, unless the image or `SHEN_JIT_SEMISPACE` needs more, which raises the limit to that.

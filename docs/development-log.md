@@ -8225,6 +8225,9 @@ What the review of the libraries found done two ways where one would do, each ma
   `shen-jit.foreign:` and `foreign:`, which follow the runtime's rule, the primitive's own name for a description
   it cannot take, which `define-foreign` never gives it, and `foreign:` for what was declared and for calls, as
   `lib/ffi.shen`'s errors say.
+- **Exports nothing used.** `io.eof?` and `io.tag?` had no caller and no page; `git` exported its index and pack
+  headers' accessors, which only its own files read, as the namespace lets them without; and `prop` defined
+  `min-fixnum` and `max-fixnum` and used neither. All gone.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

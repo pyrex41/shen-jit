@@ -3,8 +3,6 @@
 (shen.x.namespace git
   (use buffer)
   (import layout deflayout write-layout)
-  (export index-header.signature index-header.version index-header.count
-    pack-header.signature pack-header.version pack-header.count)
 
 (deflayout index-header
   (signature 32)

@@ -12,7 +12,7 @@
   (externals [callback chunk-size closed flush library
     read-write shen timeout write])
   (shadow count min)
-  (export available buffer-options check io.close => close eof? transfer
+  (export available buffer-options check io.close => close transfer
     close-result consume endpoint endpoint-check endpoint.busy endpoint.busy-> endpoint.close-result
     endpoint.context endpoint.context-> endpoint.guard endpoint.guard-> endpoint.mode endpoint.name
     endpoint.state reader-status io.error => error error-code error-domain
@@ -20,15 +20,11 @@
     io.flush => flush input-buffer join min native-error no-read no-write output-buffer
     peek peek-some peek-up-to pending position progress read-all read-chunk
     read-exact read-into read-some reader reader-check reader-exact reader-terminal
-    record result secondary tag? transfer-options window window-fill window-size
+    record result secondary transfer-options window window-fill window-size
     with-endpoint io.write => write write-all write-some writer ok err)
 
 \\ An exact read gives the count even when EOF prevents it from completing.
 (defstruct transfer (_ : boolean) (_ : fixnum))
-
-(define eof?
-  (:ok []) -> true
-  _ -> false)
 
 (define min
   A B -> (if (< A B) A B))
@@ -39,9 +35,6 @@
 (define fill
   V _ [] -> V
   V I [X | Rest] -> (fill (address-> V I X) (+ I 1) Rest))
-
-(define tag?
-  V Tag -> (trap-error (and (absvector? V) (= (<-address V 0) Tag)) (/. E false)))
 
 (define capacity
   N ->
