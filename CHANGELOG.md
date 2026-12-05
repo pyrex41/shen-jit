@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - `curl` loads `http`, whose field syntax it now shares, and `http` loads `bytes`.
+- `mmap`, `sqlite` and curl's `ca-file` take a path as `io/file` does, which they now load: an empty path or one with a NUL raises `io`'s error, a relative one is joined to the directory `cd` set with a separator where that has none, and on Windows a drive with no separator after it, as in `C:name`, is refused, where they took it as a root.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 
 ### Fixed

@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name sqlite)
-  (requires ffi)
+  (requires ffi io/file)
   (sources tc- "sqlite.shen"))

@@ -118,16 +118,17 @@
 (mmap-test.check "and mmap reads it again" 104 (freeze (shen-jit.u8 (value wide) 0)))
 (mmap.close (value wide))
 
-\\ A relative path is taken from the directory cd sets, as open takes it; an absolute one as it is.
+\\ A path is taken as io/file takes it: a relative one from the directory cd sets, as open takes it.
 (cd "../tests")
 (mmap-test.check "a relative path is from cd's directory" (length (read-file-as-bytelist "mmap.shen"))
                  (freeze (let M (mmap.read "mmap.shen")
                               N (shen-jit.bytes-length M)
                               _ (mmap.close M)
                            N)))
-(mmap-test.check "an absolute one is as it is" "/a/b" (freeze (mmap.at-home "/a/b")))
-(mmap-test.check "a drive is the root on Windows alone" (if (= (value *os*) "Windows") "C:/a" "../tests/C:/a")
-                 (freeze (mmap.at-home "C:/a")))
+(mmap-test.raises "an empty path, as io/file refuses it" "io: path is empty" (freeze (mmap.read "")))
+(mmap-test.raises "a drive with no root after it, on Windows alone"
+                  (if (= (value *os*) "Windows") "io: Windows drive-relative" "mmap: C:mmap.shen: ")
+                  (freeze (mmap.read "C:mmap.shen")))
 (cd "")
 
 \\ ---------------------------------------------------------------------------

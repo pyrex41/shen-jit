@@ -29,6 +29,8 @@
 \\ what it never calls without harm.
 
 (shen.x.namespace mmap
+  (import result ok err)
+  (use io)
   (use shen-jit)
   (externals [bytes define-foreign int32 int64 pointer])
   (shadow close fail map open read)
@@ -55,8 +57,6 @@
 (define-foreign c-map-view kernel32 "MapViewOfFile" (int64 int32 int32 int32 int64) --> pointer)
 (define-foreign c-unmap-view kernel32 "UnmapViewOfFile" (pointer) --> int32)
 (define-foreign c-close-handle kernel32 "CloseHandle" (int64) --> int32)
-(define-foreign c-wide-size kernel32 "MultiByteToWideChar" (int32 int32 string int32 pointer int32) --> int32)
-(define-foreign c-wide-fill kernel32 "MultiByteToWideChar" (int32 int32 string int32 bytes int32) --> int32)
 
 (define fail
   Path -> (raise Path (shen-jit.c-errno)))
@@ -71,32 +71,14 @@
 (define open
   Path Flags -> (c-open (native Path) (if (windows?) (+ Flags 32768) Flags)))
 
-\\ What C is given for a path: a relative one taken from *home-directory*, which cd sets, as io/file
-\\ takes it, and on Windows as UTF-16.
+\\ What C is given for a path, as io/file gives it to open: a relative one taken from *home-directory*,
+\\ which cd sets, and on Windows as UTF-16.
 (define native
-  Path -> (wide (at-home Path)))
+  Path -> (native-name Path (io.file-native-name (io.file-path-at Path (value *home-directory*)))))
 
-(define at-home
-  Path -> Path where (absolute? Path)
-  Path -> (cn (value *home-directory*) Path))
-
-\\ From the root, as io/file decides: a slash, or on Windows a backslash or a drive.
-(define absolute?
-  (@s "/" _) -> true
-  (@s "c#92;" _) -> (windows?)
-  (@s _ ":" _) -> (windows?)
-  _ -> false)
-
-\\ UTF-16, from UTF-8 (65001), refusing what is not (MB_ERR_INVALID_CHARS is 8).
-(define wide
-  Path -> Path where (not (windows?))
-  Path -> (let Size (c-wide-size 65001 8 Path -1 [] 0)
-            (if (= Size 0)
-                (windows-fail Path (shen-jit.errno))
-                (let Out (shen-jit.bytes (* Size 2))
-                  (if (= 0 (c-wide-fill 65001 8 Path -1 Out Size))
-                      (windows-fail Path (shen-jit.errno))
-                      Out)))))
+(define native-name
+  _ (:ok Native) -> Native
+  Path (:err E) -> (error "mmap: ~A: ~A" Path (io.error-message E)))
 
 (define read
   Path -> (map Path (open Path 0) false))

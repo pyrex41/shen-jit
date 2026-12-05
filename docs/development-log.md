@@ -8111,6 +8111,13 @@ share, and checked by the suites of each.
   Windows message now ends where the conversion did, where the buffer's zeros ended it. Both build with `-Wall
   -Wextra -Werror` here; the header's Windows branch was checked with `clang -fsyntax-only` against declarations of
   the calls it makes, as no Windows compiler is at hand, so CI's Windows job is its first build there. 37 lines fewer.
+- **Paths through `io/file` in mmap, sqlite and curl.** Each of the three took a relative path from
+  `*home-directory*` with its own copy of io/file's test for a root, and mmap converted it to UTF-16 on Windows as
+  `io.file-native-name` does. They now call `io.file-path-at`, and mmap `io.file-native-name`, so a path means the
+  same to all four: an empty one or one with a NUL raises io's error, a directory `cd` set without a separator gets
+  one, and on Windows `C:name` is refused, where the copies took a drive as a root whatever followed it. mmap,
+  sqlite and curl now require `io/file`; loading mmap alone took 14 to 18 ms and with `io/file` 14 to 15, the same.
+  mmap's tests of its own helper became tests through `mmap.read`, the empty path's failing before. 35 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

@@ -33,6 +33,7 @@
 \\ sent.
 
 (shen.x.namespace sqlite
+  (use io)
   (use shen-jit)
   (externals [blocking bytes define-foreign done double int32 int64 pointer row skip sqlite3
     sqlite3-statement])
@@ -89,22 +90,14 @@
                   (do (c-close Db)
                       (error "sqlite: cannot open ~A: ~A" Path Message))))))
 
-\\ A relative path is taken from *home-directory*, which cd sets, as io/file and mmap take it.
-\\ What SQLite reads as no file, "" for a temporary database, ":memory:" and a "file:" URI, goes to
-\\ it as it is.
+\\ A path as io/file and mmap take it: a relative one from *home-directory*, which cd sets. What
+\\ SQLite reads as no file, "" for a temporary database, ":memory:" and a "file:" URI, goes to it as
+\\ it is.
 (define at-home
   "" -> ""
   ":memory:" -> ":memory:"
   (@s "file:" Rest) -> (@s "file:" Rest)
-  Path -> Path where (absolute? Path)
-  Path -> (cn (value *home-directory*) Path))
-
-\\ From the root, as io/file decides: a slash, or on Windows a backslash or a drive.
-(define absolute?
-  (@s "/" _) -> true
-  (@s "c#92;" _) -> (= (value *os*) "Windows")
-  (@s _ ":" _) -> (= (value *os*) "Windows")
-  _ -> false)
+  Path -> (io.file-path-at Path (value *home-directory*)))
 
 (define close
   Db -> (if (= (c-close Db) 0)

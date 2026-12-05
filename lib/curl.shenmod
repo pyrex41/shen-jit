@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name curl)
-  (requires ffi buffer bytes io http result)
+  (requires ffi buffer bytes io io/file http result)
   (sources tc- "curl.shen" tc+ "curl-typed.shen"))

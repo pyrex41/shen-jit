@@ -114,20 +114,10 @@
                (text Value (if (= I 6) 4096 8192))
                (numeric-option I Value Stream))
          _ (if (and (= I 6) (= V "")) (error "curl: empty CA file") true)
-         _ (address-> Config I (if (= I 6) (text (at-home V) 4096) V))
+         _ (address-> Config I (if (= I 6) (text (io.file-path-at V (value *home-directory*)) 4096) V))
       (configure Config Rest [Name | Seen] Stream))
   _ _ _ _ -> (error "curl: options must be [Name Value] pairs"))
 
-\\ A relative CA file is taken from *home-directory*, which cd sets, as io/file takes a path.
-(define at-home
-  Path -> Path where (absolute? Path)
-  Path -> (cn (value *home-directory*) Path))
-
-(define absolute?
-  (@s "/" _) -> true
-  (@s "c#92;" _) -> (= (value *os*) "Windows")
-  (@s _ ":" _) -> (= (value *os*) "Windows")
-  _ -> false)
 
 (define numeric-option
   I Value Stream ->
