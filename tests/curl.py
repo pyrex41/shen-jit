@@ -178,6 +178,7 @@ def main():
                 base_args = ['-s','curl-test.base',shen_string(base)]
                 tls_args = ['-s','curl-test.tls',shen_string(f'https://127.0.0.1:{tls.server_port}/binary'),
                             '-s','curl-test.ca',shen_string(cert),
+                            '-s','curl-test.ca-directory',shen_string(str(directory)),
                             '-s','curl-test.wrong-host',shen_string(f'https://localhost:{tls.server_port}/binary'),
                             '-s','curl-test.downgrade',shen_string(f'https://127.0.0.1:{tls.server_port}/downgrade')]
                 check_lines(run(args+base_args+['-l','tests/curl.shen','-l','tests/curl_stream.shen']

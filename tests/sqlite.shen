@@ -231,4 +231,15 @@
        (freeze (sqlite.with-database ":memory:" (/. D (do (set sqlite-test.kept D) (error "inside"))))))
      (trap-error (do (sqlite.exec (value sqlite-test.kept) "SELECT 1") false) (/. E true))]))
 
+\\ A relative path is taken from the directory cd set, as io/file takes it: under a directory that does
+\\ not exist it cannot open, where it used to open in the process's own. ":memory:" stays in memory.
+(let Home (value *home-directory*)
+     _ (set *home-directory* "sqlite-test-missing/")
+     Relative (trap-error (do (sqlite.close (sqlite.open "relative.db")) opened) (/. E (error-to-string E)))
+     Memory (trap-error (do (sqlite.close (sqlite.open ":memory:")) opened) (/. E (error-to-string E)))
+     _ (set *home-directory* Home)
+  (do (sqlite-test.message-starts "a relative path is from cd's directory" "sqlite: cannot open relative.db"
+        (freeze (if (= Relative opened) opened (error Relative))))
+      (sqlite-test.check ":memory: whatever cd set" opened (freeze Memory))))
+
 (output "~A passed, ~A failed~%" (value sqlite-test.*passed*) (value sqlite-test.*failed*))

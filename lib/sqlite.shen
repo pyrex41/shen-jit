@@ -9,7 +9,8 @@
 \\         (sqlite.run Db "INSERT INTO people VALUES (?, ?)" ["Ann" 30])
 \\         (output "~S~%" (sqlite.query Db "SELECT name, age FROM people WHERE age > ?" [20])))))
 \\
-\\ sqlite.open            (sqlite.open Path), ":memory:" for a database in memory
+\\ sqlite.open            (sqlite.open Path), ":memory:" for a database in memory; a relative
+\\                        path is from the directory cd set
 \\ sqlite.close           raises if a prepared statement is still open
 \\ sqlite.with-database   (sqlite.with-database Path F) gives F the database, closed however F ends
 \\ sqlite.exec            (sqlite.exec Db Sql) runs statements with no parameters or results
@@ -35,7 +36,7 @@
   (use shen-jit)
   (externals [blocking bytes define-foreign done double int32 int64 pointer row skip sqlite3
     sqlite3-statement])
-  (shadow bind close fail open run step value version)
+  (shadow bind close fail open run step version)
   (export bind close each exec finalize last-insert-id open prepare query reset sqlite.row => row
     run step transaction version with-database)
 
@@ -80,13 +81,30 @@
 \\ Opening can fail and still give a handle, which holds the message and must be closed.
 (define open
   Path -> (let Out (shen-jit.bytes 8)
-               Rc (c-open Path Out)
+               Rc (c-open (at-home Path) Out)
                Db (shen-jit.bytes->pointer Out 0 sqlite3)
             (if (= Rc 0)
                 (do (c-busy-timeout Db 5000) Db)
                 (let Message (if (= Db []) "out of memory" (c-errmsg Db))
                   (do (c-close Db)
                       (error "sqlite: cannot open ~A: ~A" Path Message))))))
+
+\\ A relative path is taken from *home-directory*, which cd sets, as io/file and mmap take it.
+\\ What SQLite reads as no file, "" for a temporary database, ":memory:" and a "file:" URI, goes to
+\\ it as it is.
+(define at-home
+  "" -> ""
+  ":memory:" -> ":memory:"
+  (@s "file:" Rest) -> (@s "file:" Rest)
+  Path -> Path where (absolute? Path)
+  Path -> (cn (value *home-directory*) Path))
+
+\\ From the root, as io/file decides: a slash, or on Windows a backslash or a drive.
+(define absolute?
+  (@s "/" _) -> true
+  (@s "c#92;" _) -> (= (value *os*) "Windows")
+  (@s _ ":" _) -> (= (value *os*) "Windows")
+  _ -> false)
 
 (define close
   Db -> (if (= (c-close Db) 0)
@@ -153,11 +171,11 @@
 
 (define columns
   _ -1 Row -> Row
-  Stmt I Row -> (columns Stmt (- I 1) [(value Stmt I (c-column-type Stmt I)) | Row]))
+  Stmt I Row -> (columns Stmt (- I 1) [(column-value Stmt I (c-column-type Stmt I)) | Row]))
 
 \\ By SQLite's codes for INTEGER, FLOAT, TEXT and BLOB; 5 is NULL. Text has its length, as it
 \\ can hold NUL bytes.
-(define value
+(define column-value
   Stmt I 1 -> (c-column-int64 Stmt I)
   Stmt I 2 -> (c-column-double Stmt I)
   Stmt I 3 -> (let B (column-bytes Stmt I (c-column-text Stmt I))

@@ -823,7 +823,7 @@ shen-jit eval -m sqlite -l people.shen
 | Function | What it does |
 | --- | --- |
 | `(sqlite.with-database Path F)` | Opens a database, gives it to F, and closes it however F ends, with [shen-jit.finally](#cleaning-up) |
-| `(sqlite.open Path)`, `(sqlite.close Db)` | `":memory:"` is a database in memory. Closing raises if a statement is still open |
+| `(sqlite.open Path)`, `(sqlite.close Db)` | `":memory:"` is a database in memory, and a relative path is from the directory `cd` set. Closing raises if a statement is still open |
 | `(sqlite.exec Db Sql)` | Runs statements with no parameters or results |
 | `(sqlite.run Db Sql Params)` | Runs one, and gives the rows it changed |
 | `(sqlite.query Db Sql Params)` | Gives its rows, each a list |

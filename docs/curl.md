@@ -201,7 +201,7 @@ values must be nonnegative fixnums in the ranges below; timeouts must be positiv
 | `timeout` | 30000 | 1–2147483647 ms for the entire transfer, including redirects |
 | `connect-timeout` | 5000 | 1–2147483647 ms for connection setup, within the total timeout |
 | `redirect-limit` | 0 | 0 disables automatic redirects; 1–20 follows at most that many, for GET/HEAD only |
-| `ca-file` | libcurl's default | Nonempty CA file path, at most 4096 bytes |
+| `ca-file` | libcurl's default | Nonempty CA file path, at most 4096 bytes, a relative one from the directory `cd` set |
 | `proxy` | libcurl's environment/defaults | Proxy URL, at most 8192 bytes; `""` disables proxies |
 | `chunk-size` | 16384 | Streaming only: 1–65536 bytes per managed delivery chunk; libcurl may deliver smaller pieces |
 
