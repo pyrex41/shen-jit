@@ -840,7 +840,14 @@ def exercise_hostile(root):
     app(repo, "add", "-A")
     staged = git(repo, "ls-files", "-s")
     assert b"dir/planted" not in staged and b"120000 " in staged, staged
-    print("PASS hostile trees, indexes and linked parents refused")
+    # An absolute path through a link to the worktree is in it, as Git takes it; one outside is not.
+    alias = root / "hostile-alias"
+    alias.symlink_to(repo)
+    write(repo, "aliased", b"through a link\n")
+    app(repo, "add", str(alias / "aliased"))
+    assert git(repo, "ls-files", "aliased") == b"aliased\n"
+    app(repo, "add", str(outside / "planted"), error="path outside worktree")
+    print("PASS hostile trees, indexes and linked parents refused, and paths through a link taken")
 
 
 def exercise_status(root):

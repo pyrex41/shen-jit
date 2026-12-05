@@ -39,10 +39,23 @@
   Repo Cwd Text ->
     (let Root (work-root Repo)
          _ (ensure (> (size Text) 0) "empty path argument")
-         Rel (if (prefix? "/" Text) (relative-to Root Text)
+         Rel (if (prefix? "/" Text) (inside-worktree Root Text)
                  (let Prefix (relative-to Root Cwd)
                    (if (= Prefix "") Text (cn Prefix (cn "/" Text)))))
       (normalize-path (split Rel 47) [])))
+
+\\ An absolute path in the worktree, as Git takes it: as written, or past the first of its directories
+\\ that is the worktree once links are resolved, as /tmp is /private/tmp on macOS.
+(define inside-worktree
+  Root Text -> (if (covers? Text Root) (relative-to Root Text) (through-links Root Text "" (tl (split Text 47)))))
+
+(define through-links
+  Root Text _ [] -> (relative-to Root Text)
+  Root Text Prefix [P | Ps] ->
+    (let Next (cn Prefix (cn "/" P))
+      (if (= (trap-error (real-path Next) (/. E "")) Root)
+          (join-text "/" Ps)
+          (through-links Root Text Next Ps))))
 
 (define parents-clear?
   _ "" -> true
