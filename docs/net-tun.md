@@ -45,9 +45,9 @@ adapter, or an in-memory peer. Call only `net-interface.poll` to drive this side
 | `net-interface.udp-binding Interface Port` | Get an inbox for `udp.inbox-recv-into`, `udp.inbox-ready?`, or `udp.send` with `udp.inbox.peer`. |
 | `net-interface.poll Interface Budget` | Process at most `Budget` ingress packets and return the number examined. Advance IPv6, multicast, and TCP even with a zero ingress budget. |
 | `net-interface.interface.listener Interface` | Get the listener for `tcp.accept` and the [connection operations](net-tcp.md#bounded-listeners). |
-| `net-interface.udp-send Interface IP Port View Count` | Send from the bound port. Returns `udp.sent`, `udp.would-block`, or `udp.too-large`. |
-| `net-interface.udp-recv-into Interface Out Info` | Read the next queued datagram with reusable `udp.recv-info`. Returns `udp.received`, `udp.empty`, or `udp.too-small`. A short output leaves the datagram queued. |
-| `net-interface.udp-dropped Interface` | Count valid datagrams dropped because this port's receive queue was full. |
+| `net-interface.udp-send Interface LocalPort IP Port View Count` | Send from the bound port `LocalPort`. Returns `udp.sent`, `udp.would-block`, or `udp.too-large`. |
+| `net-interface.udp-recv-into Interface LocalPort Out Info` | Read the next datagram queued for `LocalPort` with reusable `udp.recv-info`. Returns `udp.received`, `udp.empty`, or `udp.too-small`. A short output leaves the datagram queued. |
+| `net-interface.udp-dropped Interface LocalPort` | Count valid datagrams dropped because `LocalPort`'s receive queue was full. A port the interface does not bind raises, here and in the two above. |
 
 A host's setup names every bound it reserves, and one left out is an error when the code is read:
 

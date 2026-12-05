@@ -8210,12 +8210,11 @@ What the review of the libraries found done two ways where one would do, each ma
   `results`, where each family has its own. Left as they are: DHCP's ports, written in the interface, which sits
   below `net/dhcp` and routes its broadcasts before an address is set, once each with a comment; and IPv4
   reassembly, whose slots expire after 30 s, as IPv6's do after 60, without IPv6's `expire` and its ICMPv6 Time
-  Exceeded, which RFC 8200 asks for and RFC 1122 only advises for IPv4, a feature rather than a fold. Left for
-  the owner, as each changes the stack's API: `udp.` and `tcp.` without the `net-` of the other net modules, 942
-  uses in 36 files; `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` acting on the first binding where
-  `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and Ethernet's `pump` read
-  the device's clock and take a budget: DNS sits on a socket the interface fills, as the layers below it do,
-  which take the time too.
+  Exceeded, which RFC 8200 asks for and RFC 1122 only advises for IPv4, a feature rather than a fold. Three more
+  change the stack's API, so they went to the owner, who took all three, below: `udp.` and `tcp.` without the
+  `net-` of the other net modules; `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` acting on the
+  first binding where `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and
+  Ethernet's `pump` read the device's clock and take a budget.
 - **A word too large for a fixnum, and `SHEN_JIT_GC_STRESS`, said one way.** A word that does not fit a fixnum said
   "the word N does not fit in an integer" where native or typed code boxes it, "foreign: the result N is too big
   for an integer" from C, and "shen-jit.s64: the value at I does not fit in an integer", which named the index
@@ -8228,6 +8227,12 @@ What the review of the libraries found done two ways where one would do, each ma
 - **Exports nothing used.** `io.eof?` and `io.tag?` had no caller and no page; `git` exported its index and pack
   headers' accessors, which only its own files read, as the namespace lets them without; and `prop` defined
   `min-fixnum` and `max-fixnum` and used neither. All gone.
+- **The interface's UDP calls name their port.** `net-interface.udp-send`, `udp-recv-into` and `udp-dropped`
+  were written when `net-interface.make` bound one UDP port, and kept acting on the first once `make-host` bound
+  a list: a host on 53 and 5353 read only 53's queue through them, and 5353's filled and dropped. Each now takes
+  the local port after the interface, as `udp-send6` does, and finds its binding as `udp-binding` does, a walk
+  of the few ports a host binds; a loop that wants none takes the binding once. The multiport test receives
+  on, counts the drops of and sends from the second of two ports.
 - **The stage 0 files, listed once for C.** `main.c` and `tests/test_kl.c` each listed them, the test with the port
   and the lowerer after the extensions, where the executable loads them before. `src/runtime/stage0.h` holds the
   list, and the test loads what the executable does, in its order: the self-hosting check lowers its 1520 defuns

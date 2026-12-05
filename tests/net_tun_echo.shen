@@ -127,7 +127,7 @@
 
 (define report-udp-full
   {server --> boolean}
-  S -> (if (and (not (server.udp-full S)) (fx> (net-interface.udp-dropped (server.interface S)) 0))
+  S -> (if (and (not (server.udp-full S)) (fx> (net-interface.udp-dropped (server.interface S) 7777) 0))
            (do (server.udp-full-> S true) (notify 1))
            false))
 
@@ -139,9 +139,9 @@
         (let F (server.interface S)
              Out (server.datagram S)
              Info (server.info S)
-             Pending (or (server.udp-pending S) (= (net-interface.udp-recv-into F Out Info) udp.received))
+             Pending (or (server.udp-pending S) (= (net-interface.udp-recv-into F 7777 Out Info) udp.received))
           (if Pending
-              (let Status (net-interface.udp-send F (udp.recv-info.source Info) (udp.recv-info.port Info)
+              (let Status (net-interface.udp-send F 7777 (udp.recv-info.source Info) (udp.recv-info.port Info)
                                                     Out (udp.recv-info.length Info))
                 (cases (= Status udp.sent) (do (server.udp-pending-> S false)
                                                (server.udp-echoes-> S (fx+ (server.udp-echoes S) 1))
@@ -194,7 +194,7 @@
           (do (output "~A echo ~A TCP bytes on ~A connections (peak ~A), UDP echoed ~A and dropped ~A, ~A heap words (control ~A)~%"
                       Label (fx->number Count) (fx->number (server.closed S)) (fx->number (server.peak S))
                       (fx->number (server.udp-echoes S))
-                      (fx->number (net-interface.udp-dropped (server.interface S)))
+                      (fx->number (net-interface.udp-dropped (server.interface S) 7777))
                       (fx->number Words) (fx->number Control)) true)
           (error "TUN echo used ~A heap words (-1 means a collection)" (fx->number Words)))))
 

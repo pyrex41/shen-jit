@@ -93,7 +93,7 @@
 
 (define recv
   {fixture --> udp.receive-result}
-  F -> (net-interface.udp-recv-into (fixture.interface F) (fixture.out F) (fixture.info F)))
+  F -> (net-interface.udp-recv-into (fixture.interface F) 7 (fixture.out F) (fixture.info F)))
 
 (define payload?
   {fixture --> boolean}

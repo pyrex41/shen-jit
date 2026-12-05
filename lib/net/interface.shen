@@ -345,14 +345,9 @@
   {interface --> fixnum --> udp.inbox}
   F Port -> (find-binding (interface.udp-bindings F) Port))
 
-(define default-udp
-  {(list udp.inbox) --> udp.inbox}
-  [] -> (error "net/interface: no UDP bindings")
-  [Q | _] -> Q)
-
 (define udp-send
-  {interface --> fixnum --> fixnum --> buffer.view --> fixnum --> udp.send-result}
-  F IP Port Payload Count -> (udp.send (udp.inbox.peer (default-udp (interface.udp-bindings F))) IP Port Payload Count))
+  {interface --> fixnum --> fixnum --> fixnum --> buffer.view --> fixnum --> udp.send-result}
+  F LocalPort IP Port Payload Count -> (udp.send (udp.inbox.peer (udp-binding F LocalPort)) IP Port Payload Count))
 
 (define send-ipv6
   {(list ipv6-state) --> interface --> fixnum --> net-ipv6.address --> fixnum --> buffer.view -->
@@ -371,12 +366,12 @@
     (send-ipv6 (interface.ipv6 F) F LocalPort Destination Port Payload Count))
 
 (define udp-recv-into
-  {interface --> buffer.view --> udp.recv-info --> udp.receive-result}
-  F Out Info -> (udp.inbox-recv-into (default-udp (interface.udp-bindings F)) Out Info))
+  {interface --> fixnum --> buffer.view --> udp.recv-info --> udp.receive-result}
+  F LocalPort Out Info -> (udp.inbox-recv-into (udp-binding F LocalPort) Out Info))
 
 (define udp-dropped
-  {interface --> fixnum}
-  F -> (udp.inbox.dropped (default-udp (interface.udp-bindings F))))
+  {interface --> fixnum --> fixnum}
+  F LocalPort -> (udp.inbox.dropped (udp-binding F LocalPort)))
 
 \\ Write the reply straight into an available packet slot.
 \\ An ICMP message by its type and code.
