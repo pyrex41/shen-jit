@@ -43,7 +43,8 @@ def process_state(pid):
     if sys.platform.startswith('linux'):
         try:
             return Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1][0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # Gone, or reaped between opening the file and reading it.
             return ''
     return subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
 
