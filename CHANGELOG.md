@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - `curl` loads `http`, whose field syntax it now shares, and `http` loads `bytes`.
+- `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 
 ### Fixed
 

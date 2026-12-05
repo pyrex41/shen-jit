@@ -272,6 +272,16 @@
   (do (dpp.check "a database in parts does not take facts" true (dpp.raises? (freeze (datalog.add Db [[edge 1 2]]))))
       (dpp.check "nor explain" true (dpp.raises? (freeze (datalog.explain Db [path 7 0]))))))
 
+\* A part that raises gives its own error, after the map's. *\
+(defdatalog dpp.numbers
+  (relation text [integer string])
+  (relation number [integer integer])
+  (rule (number K N) <-- (text K S) (= N (to-number S))))
+(dpp.check "a part that raises gives its error"
+  "parallel.map: datalog: arithmetic gave 99999999999999, outside 32 bits"
+  (trap-error (datalog.run-parallel 2 dpp.numbers [[text 1 "12"] [text 2 "99999999999999"] [text 3 "7"]])
+              (/. E (error-to-string E))))
+
 \* The program is defined, and can change, once a run in parts has ended. *\
 (defdatalog dpp.later
   (relation a [integer])

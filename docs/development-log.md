@@ -8097,6 +8097,13 @@ share, and checked by the suites of each.
   as the line reader did. depends found its deepest functions in Shen, though it exists to show Datalog: a rule,
   `(deepest F D) <-- (depth F D) (= D (max E (depth _ E)))`, gives them. Over the kernel's KL from `shen.shen`,
   `load` and `eval`, the report is the same, 1 deepest at 12 calls, in the same 0.09 s. 26 lines fewer.
+- **Datalog's parts through `parallel.map`.** A program that runs in parts spawned an isolate for each, with a channel
+  for its database and a monitor for its end, and gathered them itself, which `parallel.map` does with the same
+  isolates; datalog now requires `parallel`, and its gather, the replies' channels and their pairing with the
+  monitors are gone. A part that raises gives its error after `parallel.map: `, where it was "a part ended without its
+  database" and the isolate wrote the error as well; a new check says so. Best of five, three rounds alternated, a
+  closure over 300 nodes in 4 parts 1.56 to 1.79 → 1.60 to 1.62 ms and over 40 nodes 0.27 to 0.32 → 0.26 to 0.27: the
+  same. 28 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

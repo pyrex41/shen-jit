@@ -251,7 +251,8 @@ shen-jit eval -m datalog -m io/file -l deps.shen -l imports.shen
   key, with no negation, aggregate, record, equivalence or relation of one tuple a key, only relations of symbols,
   strings and integers, and none named `part-key`, which the copy uses: a transitive closure from each node, say. Then no key's tuples need another's, and `(datalog.run-parallel N Name Facts)` gives the keys to at most `N`
   isolates in turn, each running a copy of the program whose rules hold only for its keys, on every input fact and the
-  derived facts of its keys, and keeps the databases they send back. Counts, membership and queries read them all, or the
+  derived facts of its keys, and keeps the databases they send back. It runs them with [`parallel.map`](parallel.md),
+  so a part that raises raises its error after `parallel.map: `. Counts, membership and queries read them all, or the
   first for an input relation, which each has whole; `add`, `remove`, `explain` and `stats` raise, and `datalog.run` makes a
   database that answers them. A program with fewer than two keys runs as `datalog.run` does. The first run in parts
   defines and shares the copy, so it is made in the builder, while no other isolate runs.

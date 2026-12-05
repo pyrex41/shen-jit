@@ -62,6 +62,7 @@
 (shen.x.namespace datalog
   (use shen-jit)
   (use bytes)
+  (use parallel)
   (import struct defstruct)
   (externals [!= % a absent again aggregate all any assign b band bit-and bit-or bit-xor block
     bor bshl bshr bxor c cat check choice compare count csv d db defdatalog define-native demand
@@ -5021,37 +5022,20 @@
               | (map (/. R [rule (hd R) [[part-key (hd (tl (hd R)))] | (map (function literal->data) (hd (tl R)))]])
                      Rules)]))
 
-\\ The parts' databases, from an isolate for each part, with a channel for its database and a
-\\ monitor for its end. If anything raises, spawn-each stops the isolates, each killed and waited
-\\ for, and the replies' channels are closed here, some of which the wait closed already. After a
-\\ Ctrl-C, the REPL kills them instead.
+\\ The parts' databases, each from an isolate of its own (lib/parallel.shen).
 (define part-databases
-  Shared Split K
-  -> (let Replies (part-replies 0 K)
-       (shen-jit.on-error
-         (freeze (isolate.spawn-each run-part (part-args Shared Split Replies 0)
-                   (/. Started (gather-parts (with-replies Replies Started)))))
-         (freeze (close-quietly Replies)))))
-
-(define part-replies
-  K K -> []
-  I K -> [(channel.new 1) | (part-replies (+ I 1) K)])
+  Shared Split K -> (parallel.map K run-part (part-args Shared Split 0 K)))
 
 (define part-args
-  _ _ [] _ -> []
-  Shared Split [Reply | Replies] I
-  -> [[Shared (<-address Split I) (channel.sender Reply)] | (part-args Shared Split Replies (+ I 1))])
-
-(define with-replies
-  [] [] -> []
-  [Reply | Replies] [[P | Down] | Started] -> [[Reply Down P] | (with-replies Replies Started)])
+  _ _ K K -> []
+  Shared Split I K -> [[Shared (<-address Split I)] | (part-args Shared Split (+ I 1) K)])
 
 (define close-quietly
   [] -> true
   [E | Endpoints] -> (do (trap-error (channel.close E) (/. X skip)) (close-quietly Endpoints)))
 
 (define run-part
-  [Shared Facts Out] -> (channel.send Out (cleared (run (use Shared) Facts))))
+  [Shared Facts] -> (cleared (run (use Shared) Facts)))
 
 \\ Indexes hold closures, which do not cross, and are made again when a query wants one.
 (define cleared
@@ -5067,18 +5051,6 @@
 
 (define clear-slots
   Rec I Room -> (if (>= I Room) Rec (do (address-> Rec I 0) (clear-slots Rec (+ I 1) Room))))
-
-(define gather-parts
-  [] -> []
-  [[Reply Down _] | Rest]
-  -> (let Got (channel.receive-any [Reply Down])
-          End (if (= (hd Got) Reply) (channel.receive Down) (hd (tl Got)))
-          _ (channel.close Reply)
-          _ (channel.close Down)
-          Others (gather-parts Rest)
-       (if (= (hd Got) Reply)
-           [(hd (tl Got)) | Others]
-           (error "datalog: a part ended without its database: ~A" (nth 3 End)))))
 
 (define sum-counts
   [] _ N -> N
