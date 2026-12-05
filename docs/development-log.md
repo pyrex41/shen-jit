@@ -8156,6 +8156,12 @@ share, and checked by the suites of each.
   returns: in a typed FNV loop over a million bytes, twenty times, the constant through it took 3.48 s against 2.44
   written as `word.+` of `word.shl`, so the guide's FNV example keeps the operations in its loop and uses it for the
   basis. 52 lines fewer.
+- **check-opt's pairs, folded by the check they take.** `implies` and `implies-within`, and the feasibility tests
+  under them, differed in calling `smt.check` or `smt.check-within` a budget, and `equiv` and `same-raise` repeated
+  `implies`' steps with another formula. `refutes` takes the check, the assumptions and the formula to refute, and
+  the four call it; `smt.check` is `smt.check-within` the default budget, so `implies` passes `smt.check` and
+  `implies-within` the other with its budget. The 46 checks of `tests/check_opt.shen` give the same verdicts. 13
+  lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

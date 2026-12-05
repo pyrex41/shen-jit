@@ -12,20 +12,14 @@
   R -> [counterexample (smt.model R)] where (smt.sat? R)
   R -> [unknown (smt.reason R)])
 
-\\ Check whether Assumptions are satisfiable: ok, vacuous, or [unknown Reason].
+\\ Check whether Assumptions are satisfiable by Check, smt.check or smt.check-within a budget: ok,
+\\ vacuous, or [unknown Reason].
 (define check-assumptions
-  [] -> ok
-  Assumptions -> (let R (smt.check Assumptions)
-                   (cases (smt.sat? R) ok
-                          (smt.unsat? R) vacuous
-                          true [unknown (smt.reason R)])))
-
-(define check-assumptions-within
   _ [] -> ok
-  Budget Assumptions -> (let R (smt.check-within Budget Assumptions)
-                          (cases (smt.sat? R) ok
-                                 (smt.unsat? R) vacuous
-                                 true [unknown (smt.reason R)])))
+  Check Assumptions -> (let R (Check Assumptions)
+                         (cases (smt.sat? R) ok
+                                (smt.unsat? R) vacuous
+                                true [unknown (smt.reason R)])))
 
 \\ If feasibility of Assumptions is unknown, a concrete counterexample still refutes the goal
 \\ (since its model witnesses feasibility of Assumptions), whereas an unsat verdict cannot be
@@ -37,34 +31,31 @@
   Unknown vacuous -> vacuous
   Unknown _ -> Unknown)
 
+\\ Whether Assumptions leave Formula unsatisfiable, by Check: proved, vacuous if Assumptions are
+\\ contradictory, a counterexample, or [unknown Reason] as with-feasibility gives it.
+(define refutes
+  Check Assumptions Formula
+  -> (let Feas (check-assumptions Check Assumptions)
+       (if (= Feas vacuous)
+           vacuous
+           (with-feasibility Feas (verdict (Check (append Assumptions [Formula])))))))
+
 (define implies-raw
   Assumptions Goal -> (verdict (smt.check (append Assumptions [[not Goal]]))))
 
 \\ Whether Assumptions imply Goal; returns vacuous if Assumptions are contradictory,
 \\ or [unknown Reason] if feasibility is unresolved and would distinguish proved from vacuous.
 (define implies
-  Assumptions Goal
-  -> (let Feas (check-assumptions Assumptions)
-       (if (= Feas vacuous) vacuous (with-feasibility Feas (implies-raw Assumptions Goal)))))
+  Assumptions Goal -> (refutes (fn smt.check) Assumptions [not Goal]))
 
 \\ The same with an explicit smt budget.
 (define implies-within
-  Budget Assumptions Goal
-  -> (let Feas (check-assumptions-within Budget Assumptions)
-       (if (= Feas vacuous)
-           vacuous
-           (with-feasibility Feas (verdict (smt.check-within Budget (append Assumptions [[not Goal]])))))))
+  Budget Assumptions Goal -> (refutes (smt.check-within Budget) Assumptions [not Goal]))
 
 \\ Boolean equivalence: Assumptions => (CondA <=> CondB).
 (define equiv
   Assumptions CondA CondB
-  -> (let Feas (check-assumptions Assumptions)
-       (if (= Feas vacuous)
-           vacuous
-           (with-feasibility Feas
-             (verdict (smt.check (append Assumptions
-                                         [[or [and CondA [not CondB]]
-                                              [and [not CondA] CondB]]])))))))
+  -> (refutes (fn smt.check) Assumptions [or [and CondA [not CondB]] [and [not CondA] CondB]]))
 
 \\ Integer term equality: Assumptions => (= TermA TermB).
 (define same
@@ -96,7 +87,7 @@
 \\ When both can raise (e.g. two guards swapped), same-raise checks which error each raises.
 (define rewrite-safe
   Assumptions OldOk NewOk OldCond NewCond
-  -> (if (= (check-assumptions Assumptions) vacuous)
+  -> (if (= (check-assumptions (fn smt.check) Assumptions) vacuous)
          vacuous
          [no-new-raise (implies (append Assumptions [OldOk]) NewOk)
           no-lost-raise (implies (append Assumptions [NewOk]) OldOk)
@@ -114,11 +105,7 @@
 \\ raises the same error in the same states.
 (define same-raise
   Assumptions OldGuards NewGuards
-  -> (let Feas (check-assumptions Assumptions)
-          Both [or | (differing (raises OldGuards []) (raises NewGuards []))]
-       (if (= Feas vacuous)
-           vacuous
-           (with-feasibility Feas (verdict (smt.check (append Assumptions [Both])))))))
+  -> (refutes (fn smt.check) Assumptions [or | (differing (raises OldGuards []) (raises NewGuards []))]))
 
 \\ Each guard with the formula under which it is the first to fail.
 (define raises
@@ -144,7 +131,7 @@
 \\ or any probe is unresolved instead of discarding half the range.
 (define max-valid
   Assumptions MakeGoal Lo Hi
-  -> (let Feas (check-assumptions Assumptions)
+  -> (let Feas (check-assumptions (fn smt.check) Assumptions)
        (cases (= Feas vacuous) vacuous
               (not (= Feas ok)) Feas
               (> Lo Hi) none
@@ -165,7 +152,7 @@
 \\ or any probe is unresolved instead of discarding half the range.
 (define min-valid
   Assumptions MakeGoal Lo Hi
-  -> (let Feas (check-assumptions Assumptions)
+  -> (let Feas (check-assumptions (fn smt.check) Assumptions)
        (cases (= Feas vacuous) vacuous
               (not (= Feas ok)) Feas
               (> Lo Hi) none
