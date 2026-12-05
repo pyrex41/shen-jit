@@ -3,6 +3,7 @@
   (use buffer)
   (use udp)
   (use net-ipv4)
+  (use net-link)
   (use shen-jit)
   (use net-wire => wire)
   (use grammar)
@@ -77,9 +78,14 @@
   {grammar.state --> buffer.view --> fixnum --> fixnum --> boolean --> fixnum}
   S B I End Compressed -> (<name>.end-at Compressed S B I End))
 
+\\ The time by the clock of the link the resolver's inbox is on, as DHCP's client reads its link's.
+(define now
+  {resolver --> fixnum}
+  R -> (net-link.now (udp.peer.device (udp.inbox.peer (resolver.socket R)))))
+
 (define start
-  {resolver --> fixnum --> fixnum --> buffer.view --> fixnum --> boolean}
-  R Server Id Name Now ->
+  {resolver --> fixnum --> fixnum --> buffer.view --> boolean}
+  R Server Id Name ->
     (let N (buffer.length Name)
          Q (resolver.query R)
       (if (and (not (= (resolver.state R) pending)) (net-ipv4.unicast? Server)
@@ -94,7 +100,7 @@
               (resolver.ip-> R 0)
               (resolver.ttl-> R 0)
               (resolver.attempts-> R 0)
-              (resolver.deadline-> R Now)
+              (resolver.deadline-> R (now R))
               (resolver.state-> R pending)
               true)
           false)))
@@ -213,22 +219,24 @@
                   (accept R (udp.recv-info.length Info))) true
              true (receive-reply R (fx- Left 1)))))
 
+\\ While pending, take at most Budget replies from the inbox, then send again when due.
 (define poll
   {resolver --> fixnum --> state}
-  R Now ->
-    (cases (not (= (resolver.state R) pending)) (resolver.state R)
-           (receive-reply R 4) (resolver.state R)
-           (fx< Now (resolver.deadline R)) pending
-           (= (resolver.attempts R) 4) (finish R failed)
-           true (let Status (udp.send (udp.inbox.peer (resolver.socket R)) (resolver.server R) (dns-port)
-                                       (resolver.query R) (resolver.query-length R))
-                  (cases (= Status udp.sent)
-                           (let N (resolver.attempts R)
-                             (do (resolver.deadline-> R (fx+ Now (shen-jit.shift-left 1000 N)))
-                                 (resolver.attempts-> R (fx+ N 1))
-                                 pending))
-                         (= Status udp.would-block) pending
-                         true (finish R failed)))))
+  R Budget ->
+    (let Now (now R)
+      (cases (not (= (resolver.state R) pending)) (resolver.state R)
+             (receive-reply R (buffer.index Budget)) (resolver.state R)
+             (fx< Now (resolver.deadline R)) pending
+             (= (resolver.attempts R) 4) (finish R failed)
+             true (let Status (udp.send (udp.inbox.peer (resolver.socket R)) (resolver.server R) (dns-port)
+                                         (resolver.query R) (resolver.query-length R))
+                    (cases (= Status udp.sent)
+                             (let N (resolver.attempts R)
+                               (do (resolver.deadline-> R (fx+ Now (shen-jit.shift-left 1000 N)))
+                                   (resolver.attempts-> R (fx+ N 1))
+                                   pending))
+                           (= Status udp.would-block) pending
+                           true (finish R failed))))))
 
 (preclude [resolver.%match])
 )

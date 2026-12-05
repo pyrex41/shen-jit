@@ -239,7 +239,7 @@
     (let _ (tap-poll Device Eth)
          _ (net-interface.poll F 8)
          NewState (net-dhcp.maintain D (net-interface.udp-binding F 68) 8)
-         DNS (net-dns.poll R (net-tun.monotonic 0))
+         DNS (net-dns.poll R 8)
          Active (or Started
                     (and (= DNS net-dns.resolved)
                          (= (net-dns.resolver.ip R) (net-dhcp.client.dns D))
@@ -276,7 +276,7 @@
          Now (net-tun.monotonic 0)
          Initial (net-dhcp.client.expires D)
          _ (tun-test.mark 0)
-         _ (if (net-dns.start R DNS 38111 Name Now) true (error "cannot start DNS request"))
+         _ (if (net-dns.start R DNS 38111 Name) true (error "cannot start DNS request"))
          Good (tap-loop Device Eth F D R Q (fx+ Now 12000) Initial false)
          Heap (tun-test.words 0)
       (if Good (report Heap Control "TAP gateway DNS, outbound HTTP, and DHCP renewal")

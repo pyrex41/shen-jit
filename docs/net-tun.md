@@ -135,10 +135,11 @@ renewal, rebinding, and lease expiry. A client whose lease expired stays in
 `net-dhcp.make` to acquire an address before configuring it again.
 
 `net-dns.make` reserves storage for one lookup. Pass it a dedicated UDP inbox
-and the maximum size of the response buffer. `net-dns.start Resolver Server Id Name Now`
-takes a resolver IP, an unsigned 16-bit transaction ID, a buffer containing a DNS wire-format
-name, and the time in monotonic milliseconds. For instance, `"c#4;testc#0;"` encodes the
-name `test`. Call `net-dns.poll Resolver Now` with the time until it reports a result. The UDP resolver
+and the maximum size of the response buffer. `net-dns.start Resolver Server Id Name`
+takes a resolver IP, an unsigned 16-bit transaction ID and a buffer containing a DNS wire-format
+name. For instance, `"c#4;testc#0;"` encodes the name `test`. Call `net-dns.poll Resolver Budget`
+after polling the interface until it reports a result. The resolver times its tries by the clock of
+the link its inbox is on, as the DHCP client does. The UDP resolver
 follows bounded CNAME chains and exposes the IPv4 address and TTL on success.
 A truncated reply reports failure. Choose the source port and a fresh transaction
 ID at the application boundary.
@@ -161,8 +162,8 @@ so both DNS and HTTP exercise gateway resolution. [DHCP](https://www.rfc-editor.
 | `net-dhcp.maintain Client Inbox Budget` | Once bound, read at most `Budget` replies from the UDP inbox of port 68 and renew or rebind when due. Returns the state. |
 | `net-dhcp.client.address`, `.mask`, `.gateway`, `.dns`, `.deadline`, `.expires` | The lease, and when the client next acts and when the lease ends. |
 | `net-dns.make Inbox Bytes` | A resolver over a dedicated UDP inbox, with a reply buffer of 512 through 65,507 bytes. |
-| `net-dns.start Resolver Server Id Name Now` | Ask `Server` for the A record of `Name`, 1 through 255 bytes in wire format. |
-| `net-dns.poll Resolver Now` | Read replies and send again when due, four tries in all. Returns `net-dns.pending`, `resolved`, `not-found` or `failed`. |
+| `net-dns.start Resolver Server Id Name` | Ask `Server` for the A record of `Name`, 1 through 255 bytes in wire format, at the next poll. |
+| `net-dns.poll Resolver Budget` | Read at most `Budget` replies and send again when due, four tries in all, a second, two and four apart. Returns `net-dns.pending`, `resolved`, `not-found` or `failed`. |
 | `net-dns.resolver.ip`, `.ttl`, `.deadline` | The address found and its lifetime, and when the resolver next sends. |
 | `net-stream.make Interface` | A handle for one stream, holding no connection. |
 | `net-stream.connect Handle IP Port`, `net-stream.connect6 Handle IP Port` | Open a connection. Returns false when the handle holds one or none can be opened. |

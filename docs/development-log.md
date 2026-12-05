@@ -8233,6 +8233,11 @@ What the review of the libraries found done two ways where one would do, each ma
   the local port after the interface, as `udp-send6` does, and finds its binding as `udp-binding` does, a walk
   of the few ports a host binds; a loop that wants none takes the binding once. The multiport test receives
   on, counts the drops of and sends from the second of two ports.
+- **DNS reads its link's clock.** `net-dns.start` and `net-dns.poll` took the time from the caller, where DHCP's
+  client and the Ethernet and TUN pumps read their link's, and `poll` read up to 4 replies, where the others take
+  a budget. Its deadline, which a caller waits on beside the interface's, could then follow another clock than
+  the link's. Both read the clock of the link its inbox is on now, through `udp.peer.device`, which `udp` now
+  exports, and `poll` takes a budget. The clients test steps the link's clock: no resend at 999 ms, one at 1000.
 - **The stage 0 files, listed once for C.** `main.c` and `tests/test_kl.c` each listed them, the test with the port
   and the lowerer after the extensions, where the executable loads them before. `src/runtime/stage0.h` holds the
   list, and the test loads what the executable does, in its order: the self-hosting check lowers its 1520 defuns

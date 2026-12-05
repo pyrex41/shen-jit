@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. The format is b
 - `prop.smt-models` and `prop.smt-gen` give models as `smt` does, `[[Var Value] ...]`, typed `smt.model` and read with `smt.integer`. `prop.smt-value` and `prop.smt-model` are gone.
 - `SHEN_JIT_GC_STRESS` that is not a count, such as `abc` or `1M`, is refused, as the size settings refuse what is not a size, where it meant none or 1. A C function's result, or `shen-jit.s64`'s, that does not fit a fixnum says so as native code does, `... does not fit in an integer`, with the word.
 - `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` take the local port after the interface, as `udp-send6` does. They acted on the first port a host binds, so a host bound to several could not reach the others through them.
+- `net-dns.start` and `net-dns.poll` read the time from the clock of the link the resolver's inbox is on, as `net-dhcp.poll` does, where each took it as an argument, and `poll` takes the most replies to read, as DHCP's does, where it read up to 4. They are `start Resolver Server Id Name` and `poll Resolver Budget`.
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 

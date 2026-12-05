@@ -9,7 +9,7 @@
   (import struct defstruct)
   (import layout write-layout)
   (shadow bind)
-  (export link device peer peer.port recv-info recv-info.source recv-info.destination recv-info.family recv-info.source6 recv-info.destination6 recv-info.port recv-info.length
+  (export link device peer peer.device peer.port recv-info recv-info.source recv-info.destination recv-info.family recv-info.source6 recv-info.destination6 recv-info.port recv-info.length
           make-link left right ipv4 bind make-recv-info packet-send packet-recv-into
           send send6 recv-into echo-step valid-datagram6-at? inbox-ingress6-at reserve-inbox
           sent would-block too-large received empty budget-exhausted too-small send-result receive-result
