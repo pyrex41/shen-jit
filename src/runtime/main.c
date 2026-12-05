@@ -21,10 +21,11 @@
          SHEN_JIT_SEMISPACE=SIZE (bytes, or with K, M or G) starts each
          semispace at SIZE instead of 32 MB, or at what the image needs if
          that is more: less collects more often and uses less memory.
-         SHEN_JIT_MAX_HEAP=SIZE stops the heap growing past SIZE, at least the
-         initial semispace: an allocation that does not fit then raises "out
-         of memory". The collector copies, so the process can use two to three
-         times SIZE. */
+         SHEN_JIT_MAX_HEAP=SIZE stops the heap growing past SIZE: an
+         allocation that does not fit then raises "out of memory". The heap
+         starts no larger than SIZE, unless the image or SHEN_JIT_SEMISPACE
+         needs more, which raises SIZE to that. The collector copies, so the
+         process can use two to three times SIZE. */
 #define _DEFAULT_SOURCE /* access, sigaction */
 #include "file.h"
 #include "jit.h"
@@ -354,7 +355,14 @@ static int run(int argc, char **argv)
         image = self;
     Jit *jit = jit_create();
     size_t semispace = size_setting("SHEN_JIT_SEMISPACE");
-    VM *vm = jit ? image_load(image, semispace ? semispace : 1 << 22, 1 << 16, jit_compile_stub(jit), jit_foreign_stub(jit)) : NULL;
+    /* A limit below the first semispace starts the heap at the limit: the reserve for small
+       objects is a tenth of the semispace, and for large ones a tenth of the limit, which must be
+       one. A heap the image or SHEN_JIT_SEMISPACE makes larger raises the limit to it, below. */
+    size_t max_heap = size_setting("SHEN_JIT_MAX_HEAP");
+    size_t start = semispace ? semispace : 1 << 22;
+    if (max_heap && !semispace && max_heap < start)
+        start = max_heap;
+    VM *vm = jit ? image_load(image, start, 1 << 16, jit_compile_stub(jit), jit_foreign_stub(jit)) : NULL;
     if (!vm) {
         fprintf(stderr, "shen-jit: cannot load an image from %s\n", image);
         return 1;
@@ -378,7 +386,7 @@ static int run(int argc, char **argv)
     V datatypes = global_value(vm, intern_cstr(vm, "shen.*datatypes*"));
     if (datatypes != V_CLEARED)
         *startup = datatypes;
-    vm->max_words = size_setting("SHEN_JIT_MAX_HEAP");
+    vm->max_words = max_heap && max_heap < vm->space_words ? vm->space_words : max_heap;
     /* A binary with an entry point (shen-jit.save-executable) is a program:
        its arguments are all its own, and it runs instead of the launcher. */
     V entry = intern_cstr(vm, "shen-jit.*entry*");

@@ -379,8 +379,9 @@ come before those arguments.
   consistent because its regions are always the same size. The process aborts only if the collector itself
   cannot complete.
 - **The heap's size,** what a collection keeps and the room for new objects
-  together, starts at 32 MiB and grows after a collection to five times what
-  is live, if that is more. It never shrinks.
+  together, starts at 32 MiB, or at `SHEN_JIT_MAX_HEAP` if that is less, and
+  grows after a collection to five times what is live, if that is more. It
+  never shrinks.
 - **Large objects:** vectors, strings and byte buffers of 32K words or more are allocated
   apart and copied only into an image; collections mark them, scan them in place and
   free the dead ones. They count as live data for that rule, and once

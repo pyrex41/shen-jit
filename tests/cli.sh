@@ -719,6 +719,18 @@ EOF
 SHEN_JIT_GC_STRESS= SHEN_JIT_MAX_HEAP=64M "$SHEN" script "$dir/made.shen" > "$dir/made.out" 2>&1
 check limit-float "$dir/made.out" "floats: out of memory"
 check limit-string "$dir/made.out" "strings: out of memory"
+# A limit below the first semispace starts the heap at the limit. Small objects stopped at the
+# 32 MB semispace while large ones stopped at the limit: 16 MB of pairs fitted under 8 MB, and a
+# 300 KB buffer beside them did not.
+cat > "$dir/below.shen" <<'EOF'
+(define mk N Acc -> (if (= N 0) Acc (mk (- N 1) [N | Acc])))
+(output "pairs past it: ~A~%" (trap-error (length (mk 1000000 [])) (/. E (error-to-string E))))
+(let Kept (mk 100000 [])
+  (output "large within it: ~A~%" (trap-error (shen-jit.bytes-length (shen-jit.bytes 300000)) (/. E (error-to-string E)))))
+EOF
+SHEN_JIT_GC_STRESS= SHEN_JIT_MAX_HEAP=8M "$SHEN" script "$dir/below.shen" > "$dir/below.out" 2>&1
+check limit-below-semispace "$dir/below.out" "pairs past it: out of memory"
+check limit-below-semispace-large "$dir/below.out" "large within it: 300000"
 # A large string from compiled tlstr is a large object, which the limit refuses when the heap is full,
 # though the reserve a caught "out of memory" leaves the area has room for it.
 cat > "$dir/tail.shen" <<'EOF'
@@ -743,8 +755,9 @@ cat > "$dir/failed-load.shen" <<'EOF'
 EOF
 SHEN_JIT_GC_STRESS= SHEN_JIT_MAX_HEAP=8M "$SHEN" script "$dir/failed-load.shen" > "$dir/failed-load.out" 2>&1
 check failed-install-gives-back-constants "$dir/failed-load.out" "done"
-# Size settings: less than a word is a word, not no limit, and what is not a size is refused.
-SHEN_JIT_GC_STRESS= SHEN_JIT_MAX_HEAP=1 "$SHEN" eval -e '(trap-error (do (absvector 100000) allocated) (/. E (error-to-string E)))' \
+# Size settings: less than a word is a word, raised to what the image needs, not no limit, and what
+# is not a size is refused.
+SHEN_JIT_GC_STRESS= SHEN_JIT_MAX_HEAP=1 "$SHEN" eval -e '(trap-error (do (absvector 1000000) allocated) (/. E (error-to-string E)))' \
     > "$dir/size.out" 2>&1
 check size-below-a-word "$dir/size.out" "out of memory"
 for setting in garbage -1 8MBogus 17179869184G; do
