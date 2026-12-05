@@ -766,6 +766,22 @@ def exercise_diff(root):
     git(single, "commit", "-qm", "base")
     write(single, "multi", b"".join(changed))
     assert_git_equal(single, "diff")
+    # Hunks named by the last line before them that starts with a letter, _ or $, cut to 80 bytes,
+    # or by the hunk before's name: none at the top, the same for two hunks of one function.
+    named = root / "diff-named"
+    git(root, "init", "-q", "-b", "main", named)
+    lines = [b"// header\n"]
+    for header in (b"static int function_1(void)    \n", b"_private(void)\n", b"$sigil:\n",
+                   b"x" * 78 + b"   y\n", b"\xc3\xa9t\xc3\xa9(void)\n"):
+        lines += [header, b"{\n"] + [b"\tstep(%d);\n" % (len(lines) + i) for i in range(20)] + [b"}\n"]
+    write(named, "code.c", b"".join(lines))
+    git(named, "add", ".")
+    git(named, "commit", "-qm", "base")
+    for at in (0, 11, 29, 41, 54, 77, 100):
+        lines[at] = b"\tchanged();\n"
+    write(named, "code.c", b"".join(lines))
+    assert_git_equal(named, "diff")
+    assert app(named, "diff").count(b" @@ _private(void)\n") == 2
     # A file that becomes a link and a link that becomes a file: each a deletion then a creation.
     kinds = root / "diff-kinds"
     git(root, "init", "-q", "-b", "main", kinds)

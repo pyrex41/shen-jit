@@ -131,7 +131,10 @@ the one-character change code. The readers `git.change.path`, `git.change.before
 `(git.write-patch Repo FromWorktree Change Emit)` passes the unified patch text in chunks to
 `Emit`. Pass true for a change from `git.worktree-changes` and false for the other comparisons.
 Text changes are diffed with Myers' minimal algorithm, in linear space, with three lines of context,
-and changes at most six lines apart share a hunk, as in Git. Paths are quoted as Git quotes them,
+and changes at most six lines apart share a hunk, as in Git. A hunk's header names it as Git does by
+default: by the last line before it that starts with a letter, `_` or `$`, cut to 80 bytes, or else as
+the hunk before. Where the same lines repeat, Git may place a change elsewhere among them. Paths are
+quoted as Git quotes them,
 for control characters, `"`, `\` and bytes from 127, and a name with a space ends its `---` and `+++`
 lines with a tab. Binary differences are identified in the output. `(git.quote-path Path QuoteSpaces)`
 quotes a path the same way, and also for spaces, as status does, when `QuoteSpaces` is true.

@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file. The format is b
 - The `git` library takes `core.excludesFile` from the user's own config too, as Git does, where status and staging read it only from the repository's. The user's config can be any file that reads, such as `GIT_CONFIG_GLOBAL=/dev/null`, which a commit refused when it looked there for a name.
 - `git.relative-path`, and so `shen-git add` and `restore`, takes an absolute path that reaches the worktree through a link, as Git does, such as one under `/tmp` on macOS, where `/tmp` is `/private/tmp`: it was refused as outside the worktree.
 - `git.resolve-revision` looks a name up under `refs/` and as a remote's `HEAD`, as Git does, so `heads/main`, `tags/v1` and `origin` name what they name in Git, where they were unknown.
+- `git.write-patch`, and so `shen-git diff`, names each hunk as Git does by default, after its `@@ ... @@`, by the last line before it that starts with a letter, `_` or `$`, where it named none.
 
 ## [0.15] - 2026-12-04
 

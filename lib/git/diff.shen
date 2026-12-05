@@ -312,17 +312,41 @@
         (show-lines Emit "+" New Y0 Y1)
         (show-blocks Emit Old New X1 End Blocks)))
 
+(define hunk-start
+  [[X0 | _] | _] -> (if (> X0 3) (- X0 3) 0))
+
 (define show-hunk
-  Emit Old New Group ->
+  Emit Old New Group Name ->
     (let First (hd Group)
          Last (hd (reverse Group))
-         Start (if (> (hd First) 3) (- (hd First) 3) 0)
+         Start (hunk-start Group)
          End (if (> (- (limit Old) (nth 2 Last)) 3) (+ (nth 2 Last) 3) (limit Old))
          NewStart (- (nth 3 First) (- (hd First) Start))
          NewEnd (+ (nth 4 Last) (- End (nth 2 Last)))
-      (do (emit-line Emit (make-string "@@ -~A +~A @@" (patch-range Start (- End Start))
-                                                       (patch-range NewStart (- NewEnd NewStart))))
+      (do (emit-line Emit (make-string "@@ -~A +~A @@~A" (patch-range Start (- End Start))
+                                                         (patch-range NewStart (- NewEnd NewStart))
+                                                         (if (= Name "") "" (cn " " Name))))
           (show-blocks Emit Old New Start End Group))))
+
+\\ Each hunk is named as Git names it by default: by the last line before it, and after the line the
+\\ hunk before looked from, that starts with a letter, _ or $, else as the hunk before.
+(define show-hunks
+  _ _ _ [] _ _ -> true
+  Emit Old New [Group | Groups] From Name ->
+    (let Line (- (hunk-start Group) 1)
+         Found (function-line Old Line From Name)
+      (do (show-hunk Emit Old New Group Found)
+          (show-hunks Emit Old New Groups Line Found))))
+
+(define function-line
+  _ At Floor Name -> Name where (or (< At 0) (<= At Floor))
+  Old At Floor Name -> (let S (<-vector Old (+ At 1))
+                         (if (function-start? (shen-jit.u8 S 0))
+                             (trim-end (if (> (size S) 80) (nth-byte S 0 80) S))
+                             (function-line Old (- At 1) Floor Name))))
+
+(define function-start?
+  B -> (or (and (>= B 97) (<= B 122)) (and (>= B 65) (<= B 90)) (= B 95) (= B 36)))
 
 (define unified-hunks
   Emit Before After ->
@@ -332,7 +356,7 @@
          New (line-vector After)
          A (line-vector (map (line-code D Next) Before))
          B (line-vector (map (line-code D Next) After))
-      (map (show-hunk Emit Old New) (hunk-groups (line-blocks A B (<-vector Next 1))))))
+      (show-hunks Emit Old New (hunk-groups (line-blocks A B (<-vector Next 1))) -1 "")))
 
 (define patch-object
   _ [] -> (buffer.new 0)
