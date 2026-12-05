@@ -3,8 +3,9 @@
 
 (shen.x.namespace regex
   (use shen-jit)
-  (externals [? *? +? ?? any any-byte bol bos cap digit empty eol eos nocase not nwb or range
-              repeat repeat? seq set space wb word none])
+  (externals [? *? +? ?? alnum alpha any any-byte ascii blank bol bos cap cntrl digit empty eol
+              eos lower nocase not nwb or print punct range repeat repeat? seq set space upper wb
+              word xdigit none])
   (export parse)
 
 \\ Parser state is [Bytes Pos End Flags], where Flags is [CaseInsensitive DotAll Multiline].
@@ -221,13 +222,22 @@
   116 _ P _ F _  -> [9 P F]                     \\ \t
   102 _ P _ F _  -> [12 P F]                    \\ \f
   118 _ P _ F _  -> [11 P F]                    \\ \v
+  97  _ P _ F _  -> [7 P F]                     \\ \a
   48  _ P _ F _  -> [0 P F]                     \\ \0
   120 B P E F CI -> (let R (parse-hex-byte B P E)
                          Val (nth 1 R)
                       [(if CI [nocase Val] Val) (nth 2 R) F])
-  C   _ P _ F CI -> (if (and (>= C 49) (<= C 57))
-                        (error "regex: backreferences are not supported")
-                        [(if CI [nocase C] C) P F]))
+  C   _ P _ F _  -> (cases (and (>= C 49) (<= C 57)) (error "regex: backreferences are not supported")
+                           (reserved-escape? C) (unsupported-escape C (- P 2))
+                           true [C P F]))
+
+\\ An escaped letter or digit that is not one of the escapes above is an error, as in RE2,
+\\ rather than the byte itself: \Z, \p or \e would otherwise match Z, p or e.
+(define reserved-escape?
+  C -> (or (and (>= C 48) (<= C 57)) (and (>= C 65) (<= C 90)) (and (>= C 97) (<= C 122))))
+
+(define unsupported-escape
+  C Pos -> (error "regex: unsupported escape '\~A' at byte ~A" (n->string C) Pos))
 
 (define hex-val
   C -> (cases (and (>= C 48) (<= C 57))  (- C 48)
@@ -237,11 +247,11 @@
 
 (define parse-hex-byte
   B Pos End -> (if (> (+ Pos 2) End)
-                   (error "regex: incomplete \\x escape at byte ~A" Pos)
+                   (error "regex: incomplete \x escape at byte ~A" Pos)
                    (let H (hex-val (shen-jit.u8 B Pos))
                         L (hex-val (shen-jit.u8 B (+ Pos 1)))
                      (if (or (< H 0) (< L 0))
-                         (error "regex: invalid \\x hex digits at byte ~A" Pos)
+                         (error "regex: invalid \x hex digits at byte ~A" Pos)
                          [(+ (shen-jit.shift-left H 4) L) (+ Pos 2)]))))
 
 \\ Character class '[...]' parsing directly into an SRE [set ...] / [not [set ...]].
@@ -274,16 +284,51 @@
                              Val2 (nth 2 R2)
                              P2 (nth 3 R2)
                           (if (and (= Kind2 byte) (<= Val1 Val2))
-                              (parse-cc-items B P2 End false [[Val1 Val2] | Acc])
+                              (parse-cc-items B P2 End false [[range Val1 Val2] | Acc])
                               (error "regex: invalid range in character class at byte ~A" P1)))
                         (parse-cc-items B P1 End false [Val1 | Acc]))))))
 
 (define parse-cc-atom
   B Pos End ->
     (let C (p-at B Pos End)
-      (if (= C 92) \\ '\'
-          (parse-cc-escape B (+ Pos 1) End)
-          [byte C (+ Pos 1)])))
+      (cases (= C 92) (parse-cc-escape B (+ Pos 1) End)                                \\ '\'
+             (and (= C 91) (= (p-at B (+ Pos 1) End) 58)) (parse-posix-class B Pos End) \\ '[:'
+             true [byte C (+ Pos 1)])))
+
+\\ [:name:] or [:^name:] inside a class. A '[' that opens no such name is the byte itself.
+(define parse-posix-class
+  B Pos End ->
+    (let Neg (= (p-at B (+ Pos 2) End) 94)
+         NameStart (if Neg (+ Pos 3) (+ Pos 2))
+         NameEnd (posix-name-end B NameStart End)
+      (if (and (= (p-at B NameEnd End) 58) (= (p-at B (+ NameEnd 1) End) 93))
+          (let Name (shen-jit.bytes->string B NameStart (- NameEnd NameStart))
+               Cls (posix-class Name)
+            (if (= Cls none)
+                (error "regex: unknown class '[:~A:]' at byte ~A" Name Pos)
+                [cls (if Neg [not Cls] Cls) (+ NameEnd 2)]))
+          [byte 91 (+ Pos 1)])))
+
+(define posix-name-end
+  B I End -> (let C (p-at B I End)
+               (if (and (>= C 97) (<= C 122)) (posix-name-end B (+ I 1) End) I)))
+
+(define posix-class
+  "alnum" -> alnum
+  "alpha" -> alpha
+  "ascii" -> ascii
+  "blank" -> blank
+  "cntrl" -> cntrl
+  "digit" -> digit
+  "graph" -> [range 33 126]
+  "lower" -> lower
+  "print" -> print
+  "punct" -> punct
+  "space" -> space
+  "upper" -> upper
+  "word" -> word
+  "xdigit" -> xdigit
+  _ -> none)
 
 (define parse-cc-escape
   B Pos End ->
@@ -304,8 +349,9 @@
   116 _ P _ -> [byte 9 P]
   102 _ P _ -> [byte 12 P]
   118 _ P _ -> [byte 11 P]
+  97  _ P _ -> [byte 7 P]
   48  _ P _ -> [byte 0 P]
   120 B P E -> (let R (parse-hex-byte B P E) [byte (nth 1 R) (nth 2 R)])
-  C   _ P _ -> [byte C P])
+  C   _ P _ -> (if (reserved-escape? C) (unsupported-escape C (- P 2)) [byte C P]))
 
 )

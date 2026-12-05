@@ -35,7 +35,19 @@
 (define rxp.at-word?
   S I N -> (and (>= I 0) (< I N) (rxp.word-byte? (shen-jit.u8 S I))))
 
+\\ Under Fold a class holds a byte when it holds either case of it, and [not C] holds what C
+\\ does not: (?i)[^a] holds neither a nor A.
 (define rxp.in-class?
+  B [not C] Fold -> (not (rxp.in-class? B C Fold))
+  B C true -> (or (rxp.in-leaf? B C) (rxp.in-leaf? (rxp.other-case B) C))
+  B C false -> (rxp.in-leaf? B C))
+
+(define rxp.other-case
+  B -> (cases (and (>= B 65) (<= B 90)) (+ B 32)
+              (and (>= B 97) (<= B 122)) (- B 32)
+              true B))
+
+(define rxp.in-leaf?
   B any -> (not (= B 10))
   _ any-byte -> true
   B digit -> (and (>= B 48) (<= B 57))
@@ -45,7 +57,6 @@
   B space -> (or (= B 32) (and (>= B 9) (<= B 13)))
   B [range Lo Hi] -> (and (>= B Lo) (<= B Hi))
   B [set Str] -> (rxp.str-has-byte? Str 0 (shen-jit.bytes-length Str) B)
-  B [not C] -> (not (rxp.in-class? B C))
   B C -> (= B C) where (shen-jit.fixnum? C)
   _ _ -> false)
 
@@ -103,14 +114,8 @@
   [cap P] S Pos N Fold Cont -> (rxp.bt P S Pos N Fold Cont)
   [nocase P] S Pos N _ Cont -> (rxp.bt P S Pos N true Cont)
   Cls S Pos N Fold Cont ->
-    (if (< Pos N)
-        (let B (shen-jit.u8 S Pos)
-             Hit (if Fold
-                     (or (rxp.in-class? B Cls)
-                         (and (>= B 65) (<= B 90) (rxp.in-class? (+ B 32) Cls))
-                         (and (>= B 97) (<= B 122) (rxp.in-class? (- B 32) Cls)))
-                     (rxp.in-class? B Cls))
-          (if Hit (Cont (+ Pos 1)) none))
+    (if (and (< Pos N) (rxp.in-class? (shen-jit.u8 S Pos) Cls Fold))
+        (Cont (+ Pos 1))
         none))
 
 (define rxp.bt-str
@@ -183,11 +188,11 @@
 
 (define rxp.leaf-by-tag
   0 -> (rxp.elements ["a" "b" "c" "ab" "ba" ""])
-  1 -> (rxp.elements [any any-byte digit lower word space])
+  1 -> (rxp.elements [any any-byte digit lower word space [not digit] [not word] [not space] [not lower]])
   2 -> (prop.constant [set "ab"])
   3 -> (prop.constant [not [set "a"]])
   4 -> (prop.constant [range 97 98])
-  5 -> (prop.constant [nocase "a"])
+  5 -> (rxp.elements [[nocase "a"] [nocase [not [set "aB"]]] [nocase [not lower]] [nocase [range 97 98]]])
   6 -> (rxp.elements [97 98 65])
   7 -> (rxp.elements [bos eos])
   8 -> (rxp.elements [bol eol])
@@ -324,6 +329,10 @@
   S -> S where (string? S)
   [set Str] -> (cn "[" (cn Str "]"))
   [not [set Str]] -> (cn "[^" (cn Str "]"))
+  [not digit] -> "[\D]"
+  [not word] -> "[\W]"
+  [not space] -> "[\S]"
+  [not lower] -> "[^[:lower:]]"
   [range 97 98] -> "[a-b]"
   [nocase P] -> (cn "(?i:" (cn (rxp.sre->str P) ")"))
   [seq A B] -> (cn "(?:" (cn (rxp.sre->str A) (cn (rxp.sre->str B) ")")))
@@ -348,6 +357,39 @@
           (/. S (and (= (regex.match-string? R1 S) (regex.match-string? R2 S))
                      (= (regex.find-string R1 S) (regex.find-string R2 S))
                      (= (regex.captures-string R1 S) (regex.captures-string R2 S))))
+          Inputs)))))
+
+\\ ---------------------------------------------------------------------------
+\\ Property 4: the PikeVM's prefilter jumps change no result, with assertions and captures.
+
+(define rxp.same-slots?
+  none none _ -> true
+  none _ _ -> false
+  _ none _ -> false
+  A B N -> (= (rxp.slots A 0 N) (rxp.slots B 0 N)))
+
+(define rxp.slots
+  _ I N -> [] where (>= I N)
+  V I N -> [(<-address V I) | (rxp.slots V (+ I 1) N)])
+
+(rxp.check-prop "PikeVM with its prefilter agrees with PikeVM without it"
+  (prop.check-seed "pike prefilter" 8104 150
+    (prop.tuple [(rxp.sre-gen 2 true) (prop.list-of-length 6 (rxp.input-gen))])
+    (/. Case
+      (let Pat (nth 1 Case)
+           Inputs (nth 2 Case)
+           R (regex.sre Pat)
+           Nfa (regex.t.nfa R)
+           Kind (regex.t.prefilter-kind R)
+           Byte (regex.t.prefilter-byte R)
+           Class (regex.t.prefilter-class R)
+        (rxp.all?
+          (/. S (let Len (shen-jit.bytes-length S)
+                  (and (= (regex.pike-run Nfa S 0 Len 0 false false false Kind Byte Class)
+                          (regex.pike-run Nfa S 0 Len 0 false false false 0 0 ""))
+                       (rxp.same-slots? (regex.pike-run Nfa S 0 Len 0 false false true Kind Byte Class)
+                                        (regex.pike-run Nfa S 0 Len 0 false false true 0 0 "")
+                                        (* 2 (regex.capture-count R))))))
           Inputs)))))
 
 (output "~A passed, ~A failed (regex prop)~%" (value rxp.*passed*) (value rxp.*failed*))

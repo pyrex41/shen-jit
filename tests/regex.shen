@@ -265,4 +265,59 @@
     [true [[[(@p 0 5)] [(@p 3 5)]]]]
     (channel.receive Ch)))
 
+\\ ---------------------------------------------------------------------------
+\\ 10. Classes, escapes and groups as RE2 reads them.
+
+\\ Under (?i) a class takes both cases before [^...] inverts it.
+(rx-test.check "(?i)[^a] rejects a and A, takes b" [false false true]
+  (let R (regex.compile "(?i)[^a]")
+    [(regex.match-string? R "a") (regex.match-string? R "A") (regex.match-string? R "b")]))
+(rx-test.check "(?i)[^a-z] rejects letters of both cases" [false false true]
+  (let R (regex.compile "(?i)[^a-z]")
+    [(regex.match-string? R "q") (regex.match-string? R "Q") (regex.match-string? R "1")]))
+(rx-test.check "SRE [nocase [not ...]] rejects both cases" [false false]
+  (let R (regex.sre [nocase [not [set "a" [not [not "b"]]]]])
+    [(regex.match-string? R "A") (regex.match-string? R "B")]))
+
+\\ Negated escapes and other classes inside brackets.
+(rx-test.check "[\D] in a class" [(@p 1 2)] (regex.find-string (regex.compile "[\D]") "1x"))
+(rx-test.check "[\W_]+ in a class" [(@p 2 4)] (regex.find-string (regex.compile "[\W_]+") "ab_ c"))
+(rx-test.check "[^\S\n] in a class" [(@p 2 3)] (regex.find-string (regex.compile "[^\S\n]") "ac#10; b"))
+(rx-test.check "SRE set of a negated class" [(@p 1 2)]
+  (regex.find-string (regex.sre [set [not digit] "_"]) "1_"))
+(rx-test.check "[[:digit:]]+" [(@p 1 3)] (regex.find-string (regex.compile "[[:digit:]]+") "x12"))
+(rx-test.check "[[:^alpha:]]" [(@p 2 3)] (regex.find-string (regex.compile "[[:^alpha:]]") "ab1"))
+(rx-test.check "[[:graph:]]+" [(@p 1 3)] (regex.find-string (regex.compile "[[:graph:]]+") " a~ "))
+(rx-test.check "(?i)[^[:lower:]]" [(@p 2 3)] (regex.find-string (regex.compile "(?i)[^[:lower:]]") "aB1"))
+(rx-test.check "[[:x] is the bytes [ : x" [(@p 0 1)] (regex.find-string (regex.compile "[[:x]") "x"))
+(rx-test.raises "unknown POSIX class" "regex: unknown class" (freeze (regex.compile "[[:foo:]]")))
+
+\\ An escaped letter is one of the escapes, or an error; escaped punctuation is the byte.
+(rx-test.check "\a is the bell byte" true (regex.match-string? (regex.compile "\a") (n->string 7)))
+(rx-test.check "escaped punctuation" [(@p 1 4)] (regex.find-string (regex.compile "\.\-\_") "a.-_"))
+(rx-test.raises "\Z rejected" "regex: unsupported escape" (freeze (regex.compile "a\Z")))
+(rx-test.raises "\p rejected" "regex: unsupported escape" (freeze (regex.compile "\pL")))
+(rx-test.raises "\q in a class rejected" "regex: unsupported escape" (freeze (regex.compile "[\q]")))
+
+\\ A branch that cannot match keeps its groups, so later groups keep their numbers.
+(let R (regex.compile "(a)[^\x00-\xff]|(b)")
+  (do
+    (rx-test.check "dead branch keeps its group in the count" 3 (regex.capture-count R))
+    (rx-test.check "group after a dead branch keeps its number" [[[(@p 0 1)] [] [(@p 0 1)]]]
+      (regex.captures-string R "b"))))
+
+\\ PikeVM: after a candidate dies, the prefilter finds the next one.
+(let R1 (regex.compile "foo\b")
+     R2 (regex.compile "(f)oo\b")
+     R3 (regex.compile "x[ab]*a[ab]{10}")
+  (do
+    (rx-test.check "assertions run in the PikeVM" [false false false]
+      [(regex.dfa? R1) (regex.dfa? R2) (regex.dfa? R3)])
+    (rx-test.check "PikeVM find-all past dead candidates" [(@p 2 5) (@p 11 14)]
+      (regex.find-all-string R1 "fofoo foox foo" 10))
+    (rx-test.check "PikeVM captures past a dead candidate" [[[(@p 5 8)] [(@p 5 6)]]]
+      (regex.captures-string R2 "foox foo"))
+    (rx-test.check "DFA overflow fallback past a dead candidate" [(@p 4 17)]
+      (regex.find-string R3 "xbbcxbabbbbbbbbbb"))))
+
 (output "~A passed, ~A failed (regex)~%" (value rx-test.*passed*) (value rx-test.*failed*))

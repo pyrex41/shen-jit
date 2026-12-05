@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `regex`, linear-time regular expressions over byte views and strings, written as RE2-style strings, SRE lists or typed constructors: a bounded DFA where it fits, and a Thompson NFA simulation for word and line assertions, captures and larger patterns.
+
 ## [0.15] - 2026-12-04
 
 ### Added

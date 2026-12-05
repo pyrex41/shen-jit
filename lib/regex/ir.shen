@@ -195,22 +195,27 @@
        where (string? S)
   X -> (error "regex: invalid range bound ~S" X))
 
+\\ A byte class as a set. Under Fold each leaf takes both cases before a [not ...] inverts it,
+\\ so (?i)[^a] leaves out both a and A.
 (define sre->class-bs
-  [not C] -> (bs-invert (sre->class-bs C))
-  [range Lo Hi] -> (bs-range (byte-bound Lo) (byte-bound Hi))
-  [set | Items] -> (sre-set-items (bs-empty) Items)
-  [or | Items] -> (sre-set-items (bs-empty) Items)
-  B -> (bs-single-byte B) where (and (shen-jit.fixnum? B) (>= B 0) (<= B 255))
-  S -> (bs-add-string! (bs-empty) S) where (string? S)
-  Name -> (let C (named-class-bs Name)
-            (if (= C none) (error "regex: unknown character class ~S" Name) C))
-          where (symbol? Name)
-  Other -> (error "regex: ~S is not a byte class expression" Other))
+  [not C] Fold -> (bs-invert (sre->class-bs C Fold))
+  [range Lo Hi] Fold -> (fold-bs Fold (bs-range (byte-bound Lo) (byte-bound Hi)))
+  [set | Items] Fold -> (sre-set-items (bs-empty) Items Fold)
+  [or | Items] Fold -> (sre-set-items (bs-empty) Items Fold)
+  B Fold -> (fold-bs Fold (bs-single-byte B)) where (and (shen-jit.fixnum? B) (>= B 0) (<= B 255))
+  S Fold -> (fold-bs Fold (bs-add-string! (bs-empty) S)) where (string? S)
+  Name Fold -> (let C (named-class-bs Name)
+                 (if (= C none) (error "regex: unknown character class ~S" Name) (fold-bs Fold C)))
+               where (symbol? Name)
+  Other _ -> (error "regex: ~S is not a byte class expression" Other))
 
 (define sre-set-items
-  Acc [] -> Acc
-  Acc [[Lo Hi] | Rest] -> (sre-set-items (bs-union! Acc (bs-range (byte-bound Lo) (byte-bound Hi))) Rest)
-  Acc [Item | Rest] -> (sre-set-items (bs-union! Acc (sre->class-bs Item)) Rest))
+  Acc [] _ -> Acc
+  Acc [Item | Rest] Fold -> (sre-set-items (bs-union! Acc (sre->class-bs Item Fold)) Rest Fold))
+
+(define fold-bs
+  true B -> (bs-fold-ascii-case B)
+  false B -> B)
 
 (define string->ir
   S Fold -> (let Raw (shen-jit.string->bytes S)
@@ -230,11 +235,10 @@
   B false -> [ir-byte B])
 
 (define class->ir
-  Bs Fold -> (let F (if Fold (bs-fold-ascii-case Bs) Bs)
-                  Single (bs-single F)
-               (cases (= Single -1) [ir-fail]
-                      (>= Single 0) [ir-byte Single]
-                      true          [ir-class F])))
+  Bs -> (let Single (bs-single Bs)
+          (cases (= Single -1) [ir-fail]
+                 (>= Single 0) [ir-byte Single]
+                 true          [ir-class Bs])))
 
 (define check-repeat-bounds
   Min none -> (if (and (shen-jit.fixnum? Min) (>= Min 0) (<= Min 1000))
@@ -249,7 +253,7 @@
   [ir-empty] _ -> [ir-empty]
   [ir-fail] _ -> [ir-fail]
   [ir-byte B] Fold -> (byte->ir B Fold)
-  [ir-class Bs] Fold -> (class->ir Bs Fold)
+  [ir-class Bs] Fold -> (class->ir (fold-bs Fold Bs))
   [ir-assert K] _ -> [ir-assert K]
   [ir-seq Ps] Fold -> (norm-seq (map (/. P (sre->ir P Fold)) Ps))
   [ir-or Ps] Fold -> (norm-or (map (/. P (sre->ir P Fold)) Ps))
@@ -268,7 +272,7 @@
   S Fold -> (string->ir S Fold) where (string? S)
   B Fold -> (byte->ir B Fold) where (and (shen-jit.fixnum? B) (>= B 0) (<= B 255))
   Name Fold -> (let C (named-class-bs Name)
-                 (if (= C none) (error "regex: unknown SRE atom ~S" Name) (class->ir C Fold)))
+                 (if (= C none) (error "regex: unknown SRE atom ~S" Name) (class->ir (fold-bs Fold C))))
                where (symbol? Name)
   [seq | Ps] Fold -> (norm-seq (map (/. P (sre->ir P Fold)) Ps))
   [or | Ps] Fold -> (norm-or (map (/. P (sre->ir P Fold)) Ps))
@@ -284,15 +288,17 @@
   [repeat? M N P] Fold -> (do (check-repeat-bounds M N) [ir-rep M N false (sre->ir P Fold)])
   [cap P] Fold -> [ir-cap (sre->ir P Fold)]
   [nocase P] _ -> (sre->ir P true)
-  [set | Items] Fold -> (class->ir (sre-set-items (bs-empty) Items) Fold)
-  [range Lo Hi] Fold -> (class->ir (bs-range (byte-bound Lo) (byte-bound Hi)) Fold)
-  [not C] Fold -> (class->ir (bs-invert (sre->class-bs C)) Fold)
+  [set | Items] Fold -> (class->ir (sre->class-bs [set | Items] Fold))
+  [range Lo Hi] Fold -> (class->ir (sre->class-bs [range Lo Hi] Fold))
+  [not C] Fold -> (class->ir (sre->class-bs [not C] Fold))
   Other _ -> (error "regex: invalid SRE expression ~S" Other))
 
+\\ A sequence that cannot match becomes [ir-fail] unless it holds a group: dropped, its groups
+\\ would no longer count, and those after it would take their numbers.
 (define norm-seq
   Ps -> (let Flat (flatten-seq Ps)
           (cases (empty? Flat) [ir-empty]
-                 (has-fail? Flat) [ir-fail]
+                 (and (has-fail? Flat) (not (ir-caps? Flat))) [ir-fail]
                  (empty? (tl Flat)) (hd Flat)
                  true [ir-seq Flat])))
 
@@ -306,6 +312,17 @@
   [] -> false
   [[ir-fail] | _] -> true
   [_ | Rest] -> (has-fail? Rest))
+
+(define ir-caps?
+  [] -> false
+  [P | Ps] -> (or (ir-cap? P) (ir-caps? Ps)))
+
+(define ir-cap?
+  [ir-cap _] -> true
+  [ir-seq Ps] -> (ir-caps? Ps)
+  [ir-or Ps] -> (ir-caps? Ps)
+  [ir-rep _ _ _ P] -> (ir-cap? P)
+  _ -> false)
 
 (define norm-or
   Ps -> (let Flat (flatten-or Ps)

@@ -7894,6 +7894,45 @@ The two facts that conditions on the network code lacked.
     found and `rewrite-safe` checked. Its cost is a query per match, which associativity and commutativity make by
     the thousand. Worth building when the typed optimiser rewrites loop arithmetic under invariants.
 
+### Regular expressions (2026-12-05, Apple M3 Max)
+
+- **Built:** `lib/regex/`, regular expressions over bytes in Shen alone. RE2-style strings, SRE lists and typed
+  constructors compile to one IR, then a Thompson NFA; patterns with no assertion inside become a DFA of at most 512
+  states over byte classes, run by typed loops over `shen-jit.bytes` tables, with `bytes.find` or `bytes.span` for
+  a required first byte. Assertions, captures and patterns the DFA cannot hold run in a PikeVM. Measured when it was
+  written, over 1 MB: a prefiltered `find` of `z[0-9]+` in 0.24 ms, `match?` of `[a-z0-9]+` in 1.39 ms (a loop
+  written with `define-native` took 0.77 ms, left out so the library needs no native code) and `(a+)+b` in 2.09 ms.
+- **What a review found, fixed the same day.**
+  - `(?i)` added the other case to a class after `[^...]` inverted it, so `(?i)[^a]` matched "a" and `(?i)[^a-z]`
+    matched every byte. The property tests' backtracking oracle folded the same way and agreed. Each part of a
+    class takes both cases before `not` now, in the library and the oracle.
+  - `[\D]`, `[\W_]`, `[^\S\n]` and the SRE `[set [not digit] "_"]` raised "invalid range bound not": a set read
+    any two-element list as a range. The parser writes `[range Lo Hi]`, and a set's items are classes.
+  - An escaped letter with no meaning was the letter: `a\Z` matched "aZ", and `\a`, RE2's bell, matched "a". It is
+    an error now, and `\a` is byte 7.
+  - `[[:digit:]]+` read as a set of the bytes of `[:digt` followed by `]+`, matching "d]]" and not "12". POSIX
+    classes are read now, `[:^name:]` too.
+  - A sequence that could never match was dropped with its groups: `(a)[^\x00-\xff]|(b)` gave "b" as group 1 of 2.
+    It keeps its groups, and "b" is group 2 of 3, as in RE2 and Python.
+  - The PikeVM used the prefilter only until a first thread started, then started one at every byte. `foo\b` over
+    "f" and 1 MB of "a" took 41 ms, and 0.16 now. `find-all` over 1 MB of "foo bar baz qux " repeated, three runs
+    each, the old library and the new in turn: `bar\B` 49 to 26 ms, `qux\b\d` 46 to 17.5, neither matching; `qux\b`,
+    which matches at each candidate, 21 ms both, and `(?m)^foo`, where the assertion ends each attempt and the old
+    code already jumped, 1.9 to 2.0 ms both.
+- **Checked against Python's `re` over bytes:** random patterns nested up to 8 deep, over inputs up to 30 bytes,
+  comparing `find-all` spans and every group of `captures`, some behind a prefix that overflows the DFA so that the
+  PikeVM runs them. About 5,600 patterns before the fixes, leaving out the syntax they fix, and 2,600 after them,
+  with that syntax, differed nowhere but in loops whose body can match empty, where a backtracking engine and Thompson's construction
+  give different spans and groups; the oracle in `tests/regex_prop.shen` leaves those out too. A fourth property
+  compares the PikeVM with its prefilter and without, and a planted jump one byte too far fails it and a unit case.
+- **Left as it is.**
+  - Successive matches can take time quadratic in the input: `find-all` of `(?:a.*z|a)` over 2 KB of "a" took 4 ms
+    and over 8 KB 62 ms, as each search reads to the end for a `z`. RE2 and Rust's `regex` do the same; the page
+    says so.
+  - The parser refuses `(?:^)*` and `(?i:$)?` ("cannot repeat anchor") and `a{` ("expected repeat count"), which
+    RE2 accepts, reading a `{` that starts no count as itself. Errors, not wrong matches.
+  - `\s` holds `\v`, as POSIX `space` does; RE2's does not. The page says so.
+
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
 - **Image and startup.** The image is 1,339,584 bytes against 1,179,472 (+14%), most of it the lowerer, whose

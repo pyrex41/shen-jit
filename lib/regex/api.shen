@@ -198,24 +198,35 @@
 \\ If WantCaps? is true, returns Slots absvector (2 * NumCaps) or none.
 (define pike-run
   Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? PfKind PfByte PfClass ->
-    (let NStates (nfa-prog.num-states Nfa)
-         NumCaps (nfa-prog.num-caps Nfa)
-         NSlots (* NumCaps 2)
-         Vis (make-zero-absvector NStates)
+    (let NSlots (* (nfa-prog.num-caps Nfa) 2)
+         Vis (make-zero-absvector (nfa-prog.num-states Nfa))
          GenBox (address-> (absvector 1) 0 1)
-         StartPos (if (and (not AnchStart?) (not (= PfKind 0)))
-                      (if (= PfKind 1)
-                          (bytes.find Input SearchFrom End PfByte)
-                          (bytes.span Input SearchFrom End PfClass))
-                      SearchFrom)
-         S0 (if (> StartPos End) End StartPos)
-         Slots0 (if WantCaps? (make-slots NumCaps S0) S0)
-         R0 (if (and (not AnchStart?) (not (= PfKind 0)) (>= StartPos End))
-                [false none []]
-                (pike-add Nfa (nfa-prog.start Nfa) Slots0
-                          Input Start End S0 AnchEnd? WantCaps? NSlots Vis (next-gen GenBox) none []))
-      (pike-loop Nfa Input Start End S0 AnchStart? AnchEnd? WantCaps? NSlots
-                 PfKind PfByte PfClass Vis GenBox (nth 2 R0) (reverse (nth 3 R0)))))
+      (if (or AnchStart? (= PfKind 0))
+          (pike-start Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? NSlots
+                      PfKind PfByte PfClass Vis GenBox)
+          (pike-jump Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? NSlots
+                     PfKind PfByte PfClass Vis GenBox))))
+
+\\ No thread is left and none has matched: a match can only start at a byte the prefilter
+\\ accepts, so the search goes on from the next one at or after From.
+(define pike-jump
+  Nfa Input Start End From AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox ->
+    (let Jump (if (= PfKind 1)
+                  (bytes.find Input From End PfByte)
+                  (bytes.span Input From End PfClass))
+      (if (>= Jump End)
+          none
+          (pike-start Nfa Input Start End Jump AnchStart? AnchEnd? WantCaps? NSlots
+                      PfKind PfByte PfClass Vis GenBox))))
+
+\\ Starts a thread at Pos, with no match yet, and runs from there.
+(define pike-start
+  Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox ->
+    (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) Pos) Pos)
+         R (pike-add Nfa (nfa-prog.start Nfa) Slots
+                     Input Start End Pos AnchEnd? WantCaps? NSlots Vis (next-gen GenBox) none [])
+      (pike-loop Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots
+                 PfKind PfByte PfClass Vis GenBox (nth 2 R) (reverse (nth 3 R)))))
 
 (define pike-loop
   _ _ _ End Pos _ _ _ _ _ _ _ _ _ Best _ -> Best where (>= Pos End)
@@ -224,32 +235,27 @@
     (cases (and (empty? Cur) (not (= Best none))) Best
            (and (empty? Cur) AnchStart?) none
            (and (empty? Cur) (not (= PfKind 0)))
-             (let Jump (if (= PfKind 1)
-                           (bytes.find Input (+ Pos 1) End PfByte)
-                           (bytes.span Input (+ Pos 1) End PfClass))
-               (if (>= Jump End)
-                   Best
-                   (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) Jump) Jump)
-                        R (pike-add Nfa (nfa-prog.start Nfa) Slots
-                                    Input Start End Jump AnchEnd? WantCaps? NSlots Vis (next-gen GenBox) Best [])
-                     (pike-loop Nfa Input Start End Jump AnchStart? AnchEnd? WantCaps? NSlots
-                                PfKind PfByte PfClass Vis GenBox (nth 2 R) (reverse (nth 3 R))))))
+             (pike-jump Nfa Input Start End (+ Pos 1) AnchStart? AnchEnd? WantCaps? NSlots
+                        PfKind PfByte PfClass Vis GenBox)
            true
              (let Byte (shen-jit.u8 Input Pos)
                   NextPos (+ Pos 1)
                   Gen (next-gen GenBox)
                   R1 (pike-step-threads Nfa Cur Byte Input Start End NextPos
                                         AnchEnd? WantCaps? NSlots Vis Gen Best [])
-                  Hit1 (nth 1 R1)
                   Best1 (nth 2 R1)
                   Next1 (nth 3 R1)
-                  R2 (if (and (not Hit1) (= Best1 none) (not AnchStart?))
-                         (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) NextPos) NextPos)
-                           (pike-add Nfa (nfa-prog.start Nfa) Slots
-                                     Input Start End NextPos AnchEnd? WantCaps? NSlots Vis Gen Best1 Next1))
-                         R1)
-               (pike-loop Nfa Input Start End NextPos AnchStart? AnchEnd? WantCaps? NSlots
-                          PfKind PfByte PfClass Vis GenBox (nth 2 R2) (reverse (nth 3 R2))))))
+                  Restart (and (= Best1 none) (not AnchStart?))
+               (if (and Restart (empty? Next1) (not (= PfKind 0)))
+                   (pike-jump Nfa Input Start End NextPos AnchStart? AnchEnd? WantCaps? NSlots
+                              PfKind PfByte PfClass Vis GenBox)
+                   (let R2 (if Restart
+                               (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) NextPos) NextPos)
+                                 (pike-add Nfa (nfa-prog.start Nfa) Slots
+                                           Input Start End NextPos AnchEnd? WantCaps? NSlots Vis Gen Best1 Next1))
+                               R1)
+                     (pike-loop Nfa Input Start End NextPos AnchStart? AnchEnd? WantCaps? NSlots
+                                PfKind PfByte PfClass Vis GenBox (nth 2 R2) (reverse (nth 3 R2))))))))
 
 \\ ---------------------------------------------------------------------------
 \\ Core matching & search dispatch over (Input, Start, End, SearchFrom).

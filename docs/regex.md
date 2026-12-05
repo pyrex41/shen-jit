@@ -23,8 +23,15 @@ string literals (`"a+b"`) and regex strings (`"a+b"`) are never confused:
      `(?s)`, `(?m)` and scoped `(?i:...)` / `(?-i:...)`.
    - Greedy quantifiers `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` and non-greedy `*?`, `+?`, `??`,
      `{m,n}?`. Repeat bounds are capped at 1,000 and total NFA size at 4,096 states.
-   - Classes `[a-z]`, `[^...]`, `\d`/`\D`, `\w`/`\W`, `\s`/`\S`, escapes `\n`, `\r`, `\t`, `\f`,
-     `\v`, `\0`, `\xHH`.
+   - Classes `[a-z]`, `[^...]`, `\d`/`\D`, `\w`/`\W`, `\s`/`\S` (also inside brackets, as in
+     `[\W_]`), and inside brackets `[:name:]` and `[:^name:]` for the ASCII classes `alnum`,
+     `alpha`, `ascii`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`,
+     `upper`, `word` and `xdigit`. `\s` is `[\t\n\v\f\r ]`, which holds `\v`, unlike RE2's.
+   - Escapes `\n`, `\r`, `\t`, `\f`, `\v`, `\a`, `\0`, `\xHH`, and a backslash before any byte
+     that is not a letter or digit, which stands for that byte. Any other escaped letter or digit
+     (such as `\Z` or `\p`) is an error.
+   - `(?i)` matches ASCII letters in either case. A negated class takes both cases before it is
+     inverted, so `(?i)[^a-z]` matches no letter.
    - Anchors `^`, `$` (start/end of text by default, or line boundaries under `(?m)`), `\A`, `\z`,
      word boundaries `\b`, `\B`.
    - Backreferences (`\1`–`\9`) are rejected at compile time.
@@ -39,7 +46,9 @@ string literals (`"a+b"`) and regex strings (`"a+b"`) are never confused:
    - Byte classes: `any` (any byte except `\n`), `any-byte` (all 256 bytes), `utf8-char` (valid 1–4
      byte UTF-8 scalar value), `[set ...]`, `[range Lo Hi]`, `[not Class]`, and ASCII classes
      `digit`, `alpha`, `alnum`, `lower`, `upper`, `space`, `blank`, `xdigit`, `word`, `ascii`,
-     `print`, `punct`, `cntrl`, `nonl`.
+     `print`, `punct`, `cntrl`, `nonl`. A `[set ...]` is the union of its items: the bytes of
+     strings, byte numbers, and the classes above other than `utf8-char`, as in
+     `[set "_" [not digit]]`. Under `[nocase P]` a class takes both cases before `not` inverts it.
    - Assertions: `bos`, `eos`, `bol`, `eol`, `wb`, `nwb`.
 3. **Typed constructors (`regex.pattern`)** — for `(tc +)` code: `regex.lit`, `regex.byte`,
    `regex.empty-pat`, `regex.any`, `regex.any-byte`, `regex.utf8-char`, `regex.bos`, `regex.eos`,
@@ -59,11 +68,16 @@ string literals (`"a+b"`) and regex strings (`"a+b"`) are never confused:
     over equivalence-classed bytes, stored in flat `shen-jit.bytes` tables and run by typed unboxed
     register loops.
   - Required leading bytes or byte classes prefilter with `bytes.find` / `bytes.span` (16-byte SIMD
-    scans) before stepping the DFA.
+    scans) before stepping the DFA, and before each attempt in PikeVM.
   - Patterns exceeding the 512-state DFA cap or containing internal assertions (`bol`/`eol`/`wb`/`nwb`)
     fall back automatically to linear-time Thompson NFA simulation (PikeVM).
   - `captures` locates the winning span with the DFA first and runs PikeVM only over that span.
   - Compiled `regex.t` values are immutable and safe across saved images and isolates.
+- **Successive matches:** `find-all`, `split` and `replace-all` search again from the end of each
+  match, or one byte past an empty match, so an empty match may follow a non-empty one (`a*` over
+  `baaa` gives 0–0, 1–4 and 4–4). Each search takes time linear in the input, but one may read past
+  the end of its match, as `a.*z|a` reads to the end looking for `z`, and with every match doing so
+  the whole takes time quadratic in the input.
 
 ## API
 
