@@ -7568,7 +7568,7 @@ before synonym expansion. The constructor and search decisions are recorded unde
   A 50-chunk response took 23.7–24.0 to 24.1–24.8 µs open, and 21.4–22.2 to 21.7–21.8 sealed.
   Sealing lets the continuation inline where it is applied.
 
-### Left rules guarded by an occurs test, tried and left for later (2026-11-16, Apple M3 Max)
+### Rejected: left rules guarded by an occurs test (2026-11-16, Apple M3 Max; rejected 2026-12-05)
 
 Two-way result rules multiplied retries on malformed typed clients. An occurs guard cut the HTTP and two JSON
 cases from 13.7 million, 21.0 million and over 200 million inferences to 10,408, 13,462 and 51,647.
@@ -7577,6 +7577,13 @@ reduced 35 clauses to seven and the `interpreter` client, after loading I/O libr
 inferences (359,479 with no left rules). A kernel `lr-rule` guard reduced the 12-program total from
 1,853,050 to 1,533,113. Set aside because guards removed valid proofs involving expression premises,
 open subjects or a user rule reading the hypotheses with `ctxt`.
+
+Rejected on 2026-12-05 as not equivalent to the rules it guards, so it could break compatibility. A guard
+only removes proofs, so whatever it accepts the unguarded rules prove, but it is not complete, and with `!`
+in the search it changes answers both ways: a proof it removes may be the one a cut committed to, and the
+search then goes on to accept a program the unguarded rules refuse. Results and options have been structs
+since 2026-11-17, so a guard would now sit in the left rule `pattern-left` writes in `src/port/struct.shen`
+for every `defstruct`, and the programs it refuses would include users' own types, not only library clients.
 
 ### A subprocess's failure as one error (2026-11-16 and 18, Apple M3 Max)
 
