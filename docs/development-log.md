@@ -8826,6 +8826,7 @@ Best of two runs each, alternating, at a load of about 4 from other work, so tha
 
 - **Writing the sparse closure's 1,388,324 lines,** two runs each: 235 ms against 252 to 259, a line at a time. The file is written once every line is made, so a field a tab-separated file cannot hold now raises before the file is opened, and leaves it as it was.
 - **Reading is the same code,** but timing it showed how much the collector's moments weigh: passing the bytes before the program's checks, in place of after them, took a second read in one process from 155 to 187 ms, the first going from 169 to 165, the same in three rounds. Making the bytes after the checks, as before, gave 158 to 172.
+- **Scans by `bytes`** (2026-12-05, Apple M3 Max, against main 006b824b with its `lib/`). A field's end, a quote, and whether a field written needs quotes or cannot be written are `bytes.span` and `bytes.find` over classes made as the code is read, where they were loops in Shen a byte at a time. 100,000 rows of an integer, a symbol and a string with a comma, best of five, three rounds alternated: reading tsv 27.9 to 28.9 → 23.5 to 24.2 ms and csv 28.2 to 29.4 → 24.5 to 25.5, writing tsv 34.1 to 35.6 → 20.2 to 20.5 and csv 32.3 to 33.8 → 24.4 to 24.8. Three lines fewer.
 
 ### Negation and aggregates over classes (2026-11-08, Apple M3 Max, against the commit before)
 

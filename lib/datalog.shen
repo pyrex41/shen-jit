@@ -4300,20 +4300,19 @@
             (after-field B (+ J 1) N Sep Where Acc)
             true (error "datalog: ~A, line ~A: text after a quoted field" (hd Where) (hd (tl Where)))))
 
+\\ Where the field from I ends: at its separator, a tab or a comma, or a newline.
 (define field-end
-  B I N Sep -> (if (or (>= I N) (= (shen-jit.u8 B I) Sep) (= (shen-jit.u8 B I) 10)) I (field-end B (+ I 1) N Sep)))
+  B I N 9 -> (bytes.span B I N (bytes.class [[0 8] [11 255]]))
+  B I N _ -> (bytes.span B I N (bytes.class [[0 9] [11 43] [45 255]])))
 
 \\ A quoted field from after its quote: [Text | where it ends], "" being a quote within it.
 (define read-quoted
   B I N Text
-  -> (let J (quote-end B I N)
+  -> (let J (bytes.find B I N 34)
           More (cn Text (shen-jit.bytes->string B I (- J I)))
        (cases (>= J N) (error "datalog: a quoted field does not end")
               (and (< (+ J 1) N) (= (shen-jit.u8 B (+ J 1)) 34)) (read-quoted B (+ J 2) N (cn More "c#34;"))
               true [More | (+ J 1)])))
-
-(define quote-end
-  B I N -> (if (or (>= I N) (= (shen-jit.u8 B I) 34)) I (quote-end B (+ I 1) N)))
 
 (define fact-of
   B Fields Line [Rel Types Sep Path Cs]
@@ -4392,23 +4391,21 @@
 \\ A tab or a line break cannot be in a tab-separated field.
 (define text-field
   T true -> (csv-quote T)
-  T false -> (if (without? T 0 (shen-jit.bytes-length T) [9 10 13])
+  T false -> (if (without? T (bytes.class [[0 8] [11 12] [14 255]]))
                  T
                  (error "datalog: ~S has a tab or a line break, which a tab-separated file cannot hold" T)))
 
 (define csv-quote
   S -> (let N (shen-jit.bytes-length S)
-         (if (without? S 0 N [44 34 10 13]) S (cn "c#34;" (cn (double-quotes S 0 N) "c#34;")))))
+         (if (without? S (bytes.class [[0 9] [11 12] [14 33] [35 43] [45 255]])) S (cn "c#34;" (cn (double-quotes S 0 N) "c#34;")))))
 
-\\ Whether none of S's bytes from I to N is one of these.
+\\ Whether every byte of S is in Class, which leaves out those a field cannot hold as it is.
 (define without?
-  S I N Bytes -> (cases (= I N) true
-                        (element? (shen-jit.u8 S I) Bytes) false
-                        true (without? S (+ I 1) N Bytes)))
+  S Class -> (let N (shen-jit.bytes-length S) (= (bytes.span S 0 N Class) N)))
 
 \\ S's bytes from I to N, each quote doubled.
 (define double-quotes
-  S I N -> (let J (quote-end S I N)
+  S I N -> (let J (bytes.find S I N 34)
              (if (= J N)
                  (shen-jit.bytes->string S I (- N I))
                  (cn (shen-jit.bytes->string S I (- (+ J 1) I)) (cn "c#34;" (double-quotes S (+ J 1) N))))))
