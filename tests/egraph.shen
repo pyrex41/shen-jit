@@ -214,4 +214,17 @@
       (eg-test.check "?x and the atom x differ" true
                      (egraph.counterexample? (egraph.verify-rule (egraph.rule "minus-self" [- ?x x] 0))))))
 
+\\ A fixnum and a float that = takes as one are other terms. The hashcons, a dict keyed by =, gave 2.0
+\\ the class of 2, so that a simplified [fl* x 2.0] came back as [fl* x 2].
+(let G (egraph.new)
+     I (egraph.add G 2)
+     F (egraph.add G (shen-jit.float 2))
+  (do (eg-test.check "2 and 2.0 apart" false (egraph.equiv? G I F))
+      (eg-test.check "2.0 twice is one" true (= F (egraph.add G (shen-jit.float 2))))
+      (eg-test.check "a pattern's 2 is not 2.0" [] (egraph.ematch G 2 F))
+      (eg-test.check "a pattern's 2.0 is 2.0" true (cons? (egraph.ematch G (shen-jit.float 2) F)))))
+(eg-test.check "a float leaf after a fixnum stays a float" false
+  (let R (egraph.simplify [pair 2 [fl* x (shen-jit.float 2)]] [] 1 100 (fn egraph.ast-size))
+    (shen-jit.fixnum? (hd (tl (tl (hd (tl (tl R)))))))))
+
 (output "~A passed, ~A failed (egraph)~%" (value eg-test.*passed*) (value eg-test.*failed*))

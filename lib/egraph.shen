@@ -98,7 +98,22 @@
 
 (define canon-enode
   _ [leaf X] -> [leaf X]
+  _ [float-leaf X] -> [float-leaf X]
   G [node Op | Cs] -> [node Op | (canon-ids G Cs)])
+
+\\ An e-node as the hashcons keys it. A dict's keys are the same by =, which takes 2 and 2.0 as one,
+\\ but they are other terms: [fl* x 2.0] is not [fl* x 2]. So a float leaf is keyed apart, and a
+\\ node, whose children are fixnums, as itself.
+(define key
+  [leaf X] -> [float-leaf X] where (float? X)
+  Enode -> Enode)
+
+(define float?
+  X -> (and (number? X) (not (shen-jit.fixnum? X))))
+
+\\ Whether a pattern's atom is a leaf's: the same by =, and both floats or neither.
+(define same-atom?
+  A B -> (and (= A B) (= (float? A) (float? B))))
 
 (define canon-ids
   _ [] -> []
@@ -181,7 +196,8 @@
   G Raw ->
     (let Enode (canon-enode G Raw)
          H (graph.hashcons G)
-         Hit (shen-jit.dict-find H Enode)
+         Key (key Enode)
+         Hit (shen-jit.dict-find H Key)
       (if (cons? Hit)
           (find G (tl Hit))
           (let _ (ensure-cap G)
@@ -192,7 +208,7 @@
                Data (if (= Analysis none) none ((hd Analysis) G Enode))
                Cls (:eclass id <- Id nodes <- [Enode] parents <- [] data <- Data)
                _ (address-> (graph.classes G) Id Cls)
-               _ (shen.dict-> H Enode Id)
+               _ (shen.dict-> H Key Id)
                _ (register-parents G Enode Id (unique-ids (enode-children Enode) []))
             Id))))
 
@@ -331,9 +347,9 @@
   _ [] _ Acc -> (reverse Acc)
   G [E | Es] Seen Acc ->
     (let C (canon-enode G E)
-      (if (cons? (shen-jit.dict-find Seen C))
+      (if (cons? (shen-jit.dict-find Seen (key C)))
           (dedup-enodes G Es Seen Acc)
-          (do (shen.dict-> Seen C true) (dedup-enodes G Es Seen [C | Acc])))))
+          (do (shen.dict-> Seen (key C) true) (dedup-enodes G Es Seen [C | Acc])))))
 
 (define propagate-analysis
   _ _ [] -> skip
@@ -395,7 +411,7 @@
 
 (define has-leaf?
   _ [] -> false
-  Atom [[leaf X] | _] -> true where (= Atom X)
+  Atom [[leaf X] | _] -> true where (same-atom? Atom X)
   Atom [_ | Rest] -> (has-leaf? Atom Rest))
 
 (define ematch-nodes
