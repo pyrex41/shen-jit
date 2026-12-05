@@ -70,6 +70,7 @@ The functions that Shen/Scheme 0.54 replaces in its `src/overrides.shen`, with w
 | `shen.x.launcher.script-command` | `script FILE.shenmod` loads that module (docs/modules.md) |
 | `shen.x.launcher.launch-shen` | A `build` command, which makes an executable from a module's descriptor |
 | `shen.x.launcher.eval-string` | Evaluates every form that its text reads as and gives the last value, where the kernel's evaluates the first alone: `defstruct` reads as several definitions, so `eval -e` installed only its printer |
+| `shen.sysfunc?`, `shen.internal?` | Reading code in a namespace or package asks of each symbol whether it is one of the shen package's external symbols, some three hundred, and one of the namespace's exports, each with `element?`. `shen-jit.element?` answers from a dictionary of the last list of more than eight that each was asked about, kept with the list, so that another list, as `systemf` and `put` make, gets another dictionary, or adds to it where the old list is its tail. Anything but a symbol, a short list and one that does not end in `()` go to `element?`. `shen.internal?` tests what the kernel's does, in the order that rejects most soonest: a symbol that is not a variable, as nothing else is internal, then the external symbols, which hold most of the rest, then the exports. So it answers false where the kernel's raises, on an export list that does not end in `()`, and with no external symbols, as in an isolate, where the kernel's raises for any other symbol, it raises for an export too |
 | `shen.work-through` | Names the definition it evaluates after typechecking it, so that under `(optimise +)` `shen.record-and-evaluate` compiles it with the kernel's type annotations, and only it. Suppresses inferred type reports when evaluating module sources. Checks through `shen-jit.typecheck`, which a library may stand around with `shen-jit.*around-typecheck*`, and evaluates the form that gives |
 
 ## Candidates found by profiling
@@ -78,5 +79,5 @@ Neither is overridden, and each would need its own measurement before any change
 
 | Function | Where it shows | Assessment |
 | --- | --- | --- |
-| `shen.sysfunc?`, `shen.undefined-f?` | 60% of reading code in a package: each symbol is looked for in the shen package's 278 external symbols with `element?` | A dictionary of that list would need a way to tell that the list changed (`systemf` and `shen.record-external` replace it), which Shen/JIT does not expose. `element?` itself takes 1.1 ns per element, against 2.4 in Shen/Scheme, which reads these files 3.2 times slower |
+| `shen.undefined-f?` | Looks for a name in the shen package's external symbols with `element?`, as `shen.sysfunc?` did, but only for a call to a name with no arity | Does not show in a profile of loading `datalog`. `shen-jit.element?` would do for it too |
 | `element?` | 10% of n-queens | Already a loop in registers: nothing to gain from an override |

@@ -1610,6 +1610,32 @@ all that Shen/Scheme and the earlier prototype replace.
   partial application work on them. **Rejected:** a fixed symbol in place of the fresh gensym that `sealing` asks
   `shen-jit.sealed?` about, said to leak: an unreachable gensym is collected like any symbol, and a definition of the
   fixed name turned the answer.
+- **External symbols and exports by dictionary** (2026-12-05, Apple M3 Max, against the build before, seven
+  alternating rounds). Reading code in a namespace asks `shen.internal?` of each atom, which looks for it in the
+  namespace's exports and, through `shen.sysfunc?`, in the shen package's 309 external symbols, each with `element?`:
+  over the 30,111 symbols of `lib/datalog.shen`, 10.4 ms a pass. Both now ask `shen-jit.element?`, which keeps a
+  dictionary of the last list of more than eight that each was asked about, with the list: another list object, as
+  `systemf` and `put` make, gets a new one, or adds to it where the old list is its tail, as `adjoin` leaves it. That
+  was what the "not tried yet" entry of 2026-11-02 lacked, a way to tell that the list changed. The same pass 1.11
+  ms. `shen.internal?` then tests in another order. Over all 33,862 atoms of datalog, where 3,751 are not symbols and
+  so walk the whole export list, which holds only symbols in its dictionary, and 11,866 are variables, the kernel's
+  order over the dictionaries took 2.15 ms a pass; `variable?` first 1.47; `symbol?` and `variable?` first 1.29; then
+  the external symbols, 13,445 of the 18,245 symbols left, before the exports, 764, 0.92. A single
+  `shen-jit.symbol-kind` for both tests, 0.92 against 0.93, and `shen.sng?` and `shen.dbl?` last, 0.90, were not
+  worth a change. It answers false where the kernel's raises, on an export list that does not end in `()`, and with
+  no external symbols, as in an isolate, raises for an export where the kernel's raises for any other symbol: taken,
+  as only a symbol that is not a variable can be internal, and reading code in a namespace fails there either way.
+  Module loads, medians with what each requires: datalog 88.4 to 68.1 ms (72.4 in the kernel's order), git 155.6 to
+  138.8, json 93.0 to 82.6, grammar 77.5 to 67.5, regex 65.3 to 55.1, codec 38.1 to 36.7, http 68.7 to 61.1; the
+  kernel suite, which reads no namespace, 187-192 to 186-188 ms. `tests/overrides.shen` runs both beside the kernel's
+  over system lists that extend the last, drop from it, are short, do not end in `()`, hold other values or are an
+  equal copy, and with none; a planted bug in each of five places fails it.
+  - **Rejected: a flag in the symbol,** 0.91 ms a pass in a replay, against 1.11: symbols are shared by every isolate
+    and property vectors are not, so a `systemf` in one would show in all. A property on each system symbol, 0.97,
+    would need every writer of the list hooked. A change to the kernel was left out by its owner, as other ports
+    share it.
+  - **Not done: `shen.undefined-f?`,** which looks in the same list but only for a call to a name with no arity, and
+    does not show in a profile of loading datalog.
 
 ### Prolog
 
@@ -2223,8 +2249,6 @@ that. Its readings decided nothing below.
 
 - **Correctly rounded fractions and negative exponents.** They do not overflow, so they read as the kernel reads them, as under Shen/Scheme: `0.3` as `0.30000000000000004`, and `1e-300` as `1.0000000000000022e-300`. Measured on 2026-11-05, 59% of random fractions land on the nearest double, the worst 1 unit
   in the last place off. `shen-jit.decimal` could read them too, at the cost of differing from the kernel and Shen/Scheme.
-- A dictionary behind `shen.sysfunc?`, 60% of reading code in a package (2026-11-02). It needs a way to tell that the
-  278-symbol list changed.
 - The lowerer lowering itself as a gate on every change, after Wirth and Gutknecht's rule that an optimisation must
   speed up the compiler compiling itself; and an audit of special cases against workloads outside the benchmarks.
 - Raw slots for 64-bit integers and unboxed doubles, SIMD, and SLJIT operations written from Shen. Declared

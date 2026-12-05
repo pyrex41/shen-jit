@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file. The format is b
 - `net-dns.start` and `net-dns.poll` read the time from the clock of the link the resolver's inbox is on, as `net-dhcp.poll` does, where each took it as an argument, and `poll` takes the most replies to read, as DHCP's does, where it read up to 4. They are `start Resolver Server Id Name` and `poll Resolver Budget`.
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
+- Reading code in a namespace or package takes less time, as `shen.sysfunc?` and `shen.internal?` look for each symbol in a dictionary of the shen package's external symbols and of the namespace's exports, where they searched the lists: loading `datalog` takes about a fifth less time, and loading other libraries 4 to 16% less.
 
 ### Removed
 

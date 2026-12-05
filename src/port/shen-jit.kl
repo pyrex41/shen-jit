@@ -692,7 +692,8 @@ unbound: only the builder defines."
   (do (set shen.*empty-absvector* (absvector 0))
   (do (set shen.*tc* false)
   (do (set shen-jit.*free-prolog-vectors* ())
-      (prolog-memory 10000))))))))))))))))))))))
+  (do (shen-jit.element-initialise)
+      (prolog-memory 10000)))))))))))))))))))))))
 
 "Isolates (docs/design.md, The builder and isolates): each runs a function of
 one argument that the builder defined, on an OS thread of its own, and they talk
@@ -1164,7 +1165,7 @@ from a template, which needs the arity."
   (do (eval-kl (shen-jit.template-defun shen-jit.template-2 (cons a (cons b ()))))
   (do (eval-kl (shen-jit.template-defun shen-jit.template-3 (cons a (cons b (cons c ())))))
   (do (eval-kl (shen-jit.template-defun shen-jit.template-4 (cons a (cons b (cons c (cons d ()))))))
-  (do (do (shen-jit.struct.initialise) (do (shen-jit.module.initialise) (shen-jit.closed-initialise)))
+  (do (do (shen-jit.struct.initialise) (do (shen-jit.module.initialise) (do (shen-jit.closed-initialise) (shen-jit.element-initialise))))
   (do (shen-jit.isolate-interface)
   (do (shen-jit.register-primitives)
   (do (shen-jit.primitive-procedures)
@@ -1537,6 +1538,69 @@ them instead, and # < > are symbol characters, so #<procedure> would pass."
 (defun symbol? (X) (> (shen-jit.symbol-kind X) 0))
 
 (defun variable? (X) (= (shen-jit.symbol-kind X) 2))
+
+"Reading code in a namespace asks of each symbol whether it is one of the
+shen package's external symbols, some three hundred, in shen.sysfunc?, and
+whether it is one of the namespace's exports, in shen.internal?, each with
+element?. shen-jit.element? gives element?'s answer from a dictionary of the
+last list of more than eight that it was asked about, which Slot holds with
+the list. A list that is not that same object, as systemf and put make, gets
+a new dictionary, or adds to it where the old list is its tail, as adjoin
+leaves it. Anything but a symbol, a short list, and a list that does not end
+in (), go to element?. shen.sysfunc? asks get for the list as the kernel's
+does, so it raises where the property vector has none, as in an isolate.
+shen.internal? tests what the kernel's does, in the order that rejects most
+soonest: a symbol that is not a variable, as nothing else is internal, and
+the external symbols before the exports, as they hold most of the rest of
+what code names. So it answers false where the kernel's raises, on an
+export list that does not end in (), and with no external symbols, where
+reading code in a namespace raises anyway, raises for an export too."
+
+(defun shen.sysfunc? (X)
+  (shen-jit.element? X (get shen shen.external-symbols (value *property-vector*))
+                     shen-jit.*external-symbols*))
+
+(defun shen.internal? (X Package Exports)
+  (and (symbol? X)
+  (and (not (variable? X))
+  (and (not (shen.sysfunc? X))
+  (and (not (shen-jit.element? X Exports shen-jit.*exports*))
+  (and (not (shen.sng? X))
+  (and (not (shen.dbl? X))
+  (and (not (shen.internal-to-shen? (str X)))
+       (not (shen.internal-to-P? Package (str X)))))))))))
+
+(defun shen-jit.element? (X L Slot)
+  (if (symbol? X)
+      (let Last (value Slot)
+        (if (shen-jit.same? (hd Last) L)
+            (cons? (shen-jit.dict-find (tl Last) X))
+            (shen-jit.element-new? X L Slot (shen-jit.list-dict L (hd Last) (tl Last) 0 ()))))
+      (element? X L)))
+
+(defun shen-jit.element-new? (X L Slot D)
+  (if (= () D)
+      (element? X L)
+      (do (set Slot (cons L D)) (cons? (shen-jit.dict-find D X)))))
+
+"The dictionary for L: Old's, with the symbols of L before it, where Old is
+L's tail, else a new one; () for a short list or one that does not end in ()."
+
+(defun shen-jit.list-dict (L Old D N Symbols)
+  (cond ((shen-jit.same? L Old) (shen-jit.dict-add Symbols D))
+        ((= () L) (if (> N 8) (shen-jit.dict-add Symbols (shen.dict 1)) ()))
+        ((cons? L) (shen-jit.list-dict (tl L) Old D (+ N 1)
+                                       (if (symbol? (hd L)) (cons (hd L) Symbols) Symbols)))
+        (true ())))
+
+(defun shen-jit.dict-add (Xs D)
+  (if (= () Xs) D (do (shen.dict-> D (hd Xs) true) (shen-jit.dict-add (tl Xs) D))))
+
+"A pair that no list ends in, so that the first list asked about gets a dictionary."
+
+(defun shen-jit.element-initialise ()
+  (do (set shen-jit.*external-symbols* (cons (cons none none) none))
+      (set shen-jit.*exports* (cons (cons none none) none))))
 
 "The reader's number overrides (docs/semantics.md, section 3). In Shen/Scheme a
 zero digit adds an exact 0 to a fraction, so 8.0 reads as the integer 8;

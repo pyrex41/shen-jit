@@ -173,10 +173,23 @@
   shen.unwind [tuple _] _ "!" -> "shen.unwind: the kernel's takes the offset from any absvector, and the port's only from a variable"
   shen.record-kl [Before false] _ _ -> "shen.record-kl: the port's takes a name with no shen.source for a new one, and only removing that property by hand makes one that is listed"
     where (element? o.rec Before)
+  shen.internal? _ "!" "= false" -> "shen.internal?: the port's tests first for a symbol that is not a variable, as nothing else is internal, where the kernel's earlier tests raise"
+    where (let X (hd (value o.*case-values*)) (or (not (symbol? X)) (variable? X)))
+  shen.internal? _ "!" "= false" -> "shen.internal?: the port's looks in the external symbols before the exports, where the kernel's raises on exports that do not end in ()"
+    where (trap-error (o.member? (hd (value o.*case-values*)) (get shen shen.external-symbols)) (/. E false))
+  shen.internal? _ "= false" "!" -> "shen.internal?: with no external symbols, where the kernel's raises for any other symbol, the port's raises for an export too, as it looks there first"
+    where (let Args (value o.*case-values*)
+            (and (trap-error (do (get shen shen.external-symbols) false) (/. E true))
+                 (o.member? (hd Args) (hd (tl (tl Args))))))
   _ _ _ _ -> false)
 
 (define o.known-clauses
-  -> 18)
+  -> 21)
+
+\\ element?, stopping where a list does not end in ().
+(define o.member?
+  X [Y | Ys] -> (or (= X Y) (o.member? X Ys))
+  _ _ -> false)
 
 (define o.offset?
   N -> (and (o.fixnum? N) (>= N 0) (< N 72057594037927936)))
@@ -380,7 +393,7 @@
       tuple? vector vector? symbol? variable? shen.compute-E shen.compute-fraction-h shen.compute-integer
       shen.<alphanums> shen.<atom> shen.<digits> shen.<shortnatters> shen.<whitespaces>
       read-file read-file-as-bytelist read-file-as-string pr get fn hash shen.update-lambdatable
-      shen.record-kl shen.record-and-evaluate shen.shendef->kldef-h])
+      shen.record-kl shen.record-and-evaluate shen.shendef->kldef-h shen.sysfunc? shen.internal?])
 
 (define o.any-values
   All -> (do (o.run tuple? 1 (o.cases1 All))
@@ -612,6 +625,43 @@ b" (n->string 0) (n->string 255)] (o.strings)))
               Dicts (append [[dict (freeze (o.sample-dict))] [empty-dict (freeze (shen.dict 1))] [properties (freeze (value *property-vector*))]]
                             (o.named [n0 abc nil sym one-list v0 v3 nv2b tuple closure] All))
            (o.run get 3 (o.cases3 Keys Attributes Dicts))))
+
+\\ shen.sysfunc? and shen.internal?, whose port keeps a dictionary of the last long list each was asked
+\\ about: over lists that extend the last as systemf does, that drop from it, that are short, that do
+\\ not end in (), that hold values other than symbols, and an equal list that is another object; and
+\\ with no external symbols at all, where get raises, which shen.internal? reaches for every symbol but a variable.
+(define o.list-keys
+  All -> (append (o.named [n1 r1 abc nil sym var one-list pair closure] All)
+                 (map (/. X (o.v X)) [hd define ! --> shen-jit.element? o.added o.l1 foo (intern "Foo") o.foo o.x
+                                      datalog.x shen.foo "a" 1])))
+
+(define o.system-lists
+  Original -> [[as-is Original] [extended [o.added | Original]] [dropped (tl Original)]
+               [extended-again [o.added | Original]] [short [hd tl o.added]]
+               [improper [hd tl o.added o.l1 o.l2 o.l3 o.l4 o.l5 o.l6 | o.other]]
+               [mixed [1 "a" [x] o.l1 o.l2 o.l3 o.l4 o.l5 o.l6 o.l7 hd]]
+               [copy (append Original [])] [as-is-again Original]])
+
+(define o.export-lists
+  -> (let Long [o.l1 o.l2 o.l3 o.l4 o.l5 o.l6 o.l7 o.l8 foo o.foo]
+       (map (/. X (o.v X))
+            [[] [foo bar] Long [foo bar | baz] [o.l1 o.l2 o.l3 o.l4 o.l5 o.l6 o.l7 o.l8 foo | baz]
+             [1 "a" o.l1 o.l2 o.l3 o.l4 o.l5 o.l6 o.l7 o.l8 foo] (append Long []) Long])))
+
+(define o.lists
+  All -> (let Keys (o.list-keys All)
+              Original (get shen shen.external-symbols)
+              _ (o.for-each (/. Case (do (put shen shen.external-symbols (hd (tl Case)))
+                                         (output "~A list: " (hd Case))
+                                         (o.run shen.sysfunc? 1 (o.cases1 Keys))))
+                            (o.system-lists Original))
+              _ (unput shen shen.external-symbols)
+              _ (output "no list: ")
+              _ (o.run shen.sysfunc? 1 (o.cases1 Keys))
+              _ (output "no list: ")
+              _ (o.run shen.internal? 3 (o.cases3 Keys [(o.v "datalog")] (o.export-lists)))
+              _ (put shen shen.external-symbols Original)
+           (o.run shen.internal? 3 (o.cases3 Keys (map (/. X (o.v X)) ["datalog" "" "o" 5]) (o.export-lists)))))
 
 \\ What fn gives, used: a function takes arguments until it is done.
 (define o.saturate
@@ -1141,6 +1191,7 @@ b" (n->string 0) (n->string 255)] (o.strings)))
            (o.files All)
            (o.pr All)
            (o.get All)
+           (o.lists All)
            (o.fn All)
            (o.hash Plain)
            (o.dicts Plain)
