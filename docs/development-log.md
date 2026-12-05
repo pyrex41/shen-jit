@@ -3284,7 +3284,7 @@ an error. Either way the change runs from where `HEAD`, or the working tree, lea
 base, so a branch is read without what `main` gained since, and the output says so when that is not `BASE` itself.
 `BASE=f859583e~1 HEAD=f859583e` gives what a checkout made by hand gave; a run takes about 7 s.
 
-Then turned round, at the owner's word that the map is for seeing what a change did and how it connects, not which
+Then turned round, as the map is for seeing what a change did and how it connects, not which
 suites to run: it reports each definition a change adds, removes or changes, with what it calls and the data it
 touches before and after (a property written with `put` and read with `get` or by its qualified name, a global with
 `set` and `value`), what calls it, and the links between areas the change makes or breaks; the suites take its last
@@ -3533,7 +3533,7 @@ moved, and of the 204 "no longer calls" lines 35 are gone; in `4cc33ce0`, `image
 `obj_words` and `restore_raw` through `restore_objects`, and still no longer calls `rebase_symbols` and three
 more; 105 s.
 
-What to look at first, the same day, at the owner's word: every changed arity went first, though over the 111
+What to look at first, the same day: every changed arity went first, though over the 111
 commits none of the 52 had a caller giving another number of arguments, and none was exported: each changed with
 its callers, as the lowerer's `hoisted-branch` in `2e31ce29`. In 11 reports they were all there was to look at. An
 arity change goes first now only where a caller gives another number; otherwise it stays in its definition's
@@ -3591,7 +3591,7 @@ its module changed, and a deleted file shows under it. A callee on the page take
 call resolves to, where two areas define the name. A fixture case deletes a module that another calls; over the
 111 commits only `19ea7869` changed; 110 s.
 
-Types first, the same day, at the owner's word, as arity went: every changed type went under what to look at
+Types first, the same day, as arity went: every changed type went under what to look at
 first, 25 over the 111 commits in 10 reports, and in 21 every caller changed with it. One goes first now only
 where a caller is one the change leaves alone, which the map cannot check against the new type, naming those
 callers; a caller in a file the change adds counts as changed. 4 are left, all in `d126a04a`, the `hash-*`
@@ -3689,7 +3689,7 @@ and 284 sentences that comments gain, in 65.
 The lowerer's output drawn, the same day. Asked what a picture of a change to Shen/JIT should show, an agent read
 the last 300 commits: a change alters a lowering rule, a value's shape in memory, a native path the JIT emits, the
 runtime's parts, or a surface (primitives, instructions, exports), and each shows best on a specimen, not as
-definitions. Of the three drawings proposed from that, the owner chose the lowering rule first. Each group of
+definitions. Of the three drawings proposed from that, the lowering rule came first. Each group of
 functions lowered otherwise now carries a few of them, smallest first, up to four and 100 KB of code, the first
 whatever its size: their code at both sides and their KLambda. The page draws one, its instructions in two lanes,
 before and after, matched by what they do (the instruction, a primitive's or callee's name, and constants by
@@ -3705,7 +3705,7 @@ lowerer's output, 16 groups and 25 functions; the most code carried is 220 KB, i
 Every page's script runs, through a stand-in DOM, and four of them were looked at in a browser, with the fixture's;
 150 s for all, from 147 s.
 
-The inventories and the tests' outcomes, the same day: the other two drawings proposed, at the owner's word. Where
+The inventories and the tests' outcomes, the same day: the other two drawings proposed. Where
 a change touches `prims.c`, `ops.h`, `value.h` or `vm.h`, the page draws the primitives with their arities, the
 instructions with their operand counts, the object types and the VM's fields at each side, and for each changed
 Shen file outside the tests the names it exports with their types, as a strip of cells, grey as before, green new,
@@ -3738,7 +3738,7 @@ all, from 150 s. With 120 s at each side and the builds one after the other it w
 cases, the builds took 61 s at each side, the head's runs 41 s, none above 4.6 s, and the base's 201 s, 120 of them
 a base that `tests/isolates.shen` left waiting, and 25 and 11 s two that finished, with values the change fixed.
 
-The script in Shen, and a server of the history, 2026-12-02, at the owner's word, from a plan of the same day.
+The script in Shen, and a server of the history, 2026-12-02, from a plan of the same day.
 `tools/change-map.sh` became `tools/change-map-gather.shen`, a module over `lib/git`, `lib/fs` and `lib/process`: Git
 is read through the library, files through `fs`, and make, the C compiler, `sh tools/tree-sitter-c.sh` and shen-jit
 run as programs of their own, with lists of arguments, never through a shell. Two things joined `lib/git` for it:
@@ -3763,7 +3763,7 @@ under the commits and a hash of the tools, and made again only when they change.
 over another fixture: `tests/change-map.sh` asks the server, at its end, for its repository's commit, whose outcomes
 the plan wanted to see, and a reversed range, 5 s from 3.7 s.
 
-The same day, at the owner's word, the waiting page shows the steps a map has begun, as its log held only the
+The same day, the waiting page shows the steps a map has begun, as its log held only the
 gatherer's last line: the 3 commits from b8f6831d waited 14 s with nothing to read. The server runs the gatherer with
 `CHANGE_MAP_PROGRESS=1`, and it says each step on standard error as it begins, with the seconds since its start:
 writing out the head, reading Git, the C, finding the tests' cases, the builds, each test file at the head and then
@@ -3777,7 +3777,7 @@ not, and where the same recursion runs 1,000,000 deep in an isolate spawned dire
 `shen-jit.on-error`, `shen-jit.call-target` or a global set there, two at once included. The history page, built in
 the handler, did that. The worker builds every page now, and a handler only passes the request on and the answer back.
 
-Typed code in the lowerer's view, the same day, at the owner's word. The view compared what `make generated` makes,
+Typed code in the lowerer's view, the same day. The view compared what `make generated` makes,
 none of it typed, so commits that change how typed code is lowered (`registers.shen`) read as the same code. Where a
 change touches the lowerer, the port or a program lowered as a test, each side's own shen-jit now lowers its typed
 code too: `tools/change-map-typed.shen` loads every module of that side's `lib/` and the typed programs among the
@@ -3818,7 +3818,7 @@ it, lowered otherwise, and a module that does not load at the head. Found on the
 definition the change adds or removes that is called at both sides, as in `d28ea4b6`; it gives no interface
 there now, which its callers take as no change of arity.
 
-The typed code of the tests a change touches, the same day, at the owner's word. Four of those commits still read
+The typed code of the tests a change touches, the same day. Four of those commits still read
 as the same code, as their typed cases are in test files the typed view did not load: `tests/buffer_loop.shen`
 and `buffer_guarded.shen`, which `tests/buffer_registers.shen` loads under `(tc +)` and then checks, and
 `tests/typed.shen`'s replaced definition. For each test file a change adds or changes, the map now takes the
