@@ -67,11 +67,15 @@ A host's setup names every bound it reserves, and one left out is an error when 
 | `key0`, `key1` | Two independently randomized unsigned 32-bit words, kept secret: they key the hash that gives each connection its initial sequence number (RFC 6528) and the first ephemeral port. |
 
 A full UDP queue drops the newest datagram, preserving the queued datagrams and allowing TCP and ICMP
-to continue. ICMP handles echo requests plus protocol and UDP port unreachable replies; the
-unreachables are limited to 8 at once, then one each 100 ms. A valid
+to continue. ICMP handles echo requests plus protocol and UDP port unreachable replies, and
+reassembly time exceeded; these errors are limited to 8 at once, then one each 100 ms. A valid
 fragmentation-needed message quoting outstanding TCP data can reduce its segment size. Two
 preallocated IPv4 assembly slots each hold up to one link-MTU datagram. They accept fragments
-out of order, reject overlaps, and expire after 30 seconds. [ICMP echo format](https://www.rfc-editor.org/rfc/rfc792.html)
+out of order, reject overlaps, and expire 30 seconds after the first of a datagram's fragments
+arrived, which `net-interface.next-deadline` includes. A datagram that expires with its fragment at
+offset zero, sent to this host and not poisoned by an overlap, is reported to its source with a
+time exceeded quoting that fragment's header and 8 bytes. [ICMP](https://www.rfc-editor.org/rfc/rfc792.html),
+[Reassembly](https://www.rfc-editor.org/rfc/rfc1122.html#section-3.3.2)
 
 ## Linux kernel integration test
 

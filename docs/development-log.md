@@ -8220,6 +8220,14 @@ What the review of the libraries found done two ways where one would do, each ma
   `net-` of the other net modules; `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` acting on the
   first binding where `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and
   Ethernet's `pump` read the device's clock and take a budget.
+- **IPv4 reassembly's time exceeded, since** (2026-12-05). `net-fragments` has IPv6's `expire` and
+  `next-deadline`: the interface's `poll` expires IPv4's slots as it does IPv6's, and a datagram that expires with
+  its fragment at offset zero, sent to this host and not poisoned by an overlap, gets an ICMP time exceeded, code
+  1, quoting that fragment's header and 8 bytes, within the budget the unreachables spend; `next-deadline` gives the
+  earliest slot. A slot whose datagram came whole now expires at -1, as IPv6's do, where it was 0, which expiry
+  would have taken for a deadline passed. The entry above was wrong about RFC 1122: its 3.3.2 requires the
+  message, a MUST where fragment zero came, as RFC 8200 does for IPv6. The timeout stays 30 s, as Linux's,
+  where it recommends 60 to 120 s.
 - **A word too large for a fixnum, and `SHEN_JIT_GC_STRESS`, said one way.** A word that does not fit a fixnum said
   "the word N does not fit in an integer" where native or typed code boxes it, "foreign: the result N is too big
   for an integer" from C, and "shen-jit.s64: the value at I does not fit in an integer", which named the index

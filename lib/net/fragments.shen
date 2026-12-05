@@ -1,11 +1,12 @@
-\\ Bounded IPv4 reassembly for fixed headers. An overlap poisons the datagram until expiry.
+\\ Bounded IPv4 reassembly for fixed headers. An overlap poisons the datagram until expiry. A slot that
+\\ is free, or whose datagram came whole, expires at -1.
 (shen.x.namespace net-fragments
   (use buffer)
   (use net-ipv4)
   (use shen-jit)
   (use net-wire => wire)
   (import struct defstruct)
-  (export table make receive packet clear conflict? mark)
+  (export table make receive packet expire next-deadline slot table.slots clear conflict? mark)
   (shadow receive)
 
 (defstruct assembly
@@ -38,7 +39,7 @@
               dst <- 0
               id <- 0
               proto <- 0
-              expires <- 0
+              expires <- -1
               received <- 0
               highest <- 0
               end <- -1
@@ -75,11 +76,16 @@
         (assembly.dst-> A (wire.ipv4.destination B I))
         (assembly.id-> A (wire.ipv4.identification B I))
         (assembly.proto-> A (wire.ipv4.protocol B I))
-        (assembly.expires-> A (fx+ Now 30000))
+        (assembly.expires-> A (fx+ Now (reassembly-timeout)))
         (assembly.received-> A 0)
         (assembly.highest-> A 0)
         (assembly.end-> A -1)
         (assembly.rejected-> A false)))
+
+\\ RFC 1122 3.3.2 leaves the time to the host; 30 s, as Linux takes.
+(define reassembly-timeout
+  {--> fixnum}
+  -> 30000)
 
 (define find
   {table --> buffer.view --> fixnum --> fixnum --> fixnum --> fixnum --> fixnum}
@@ -128,7 +134,7 @@
           (wire.ipv4.checksum-> B 0 0)
           (wire.ipv4.checksum-> B 0 (net-ipv4.packet-checksum B 0 (wire.ipv4.size)))
           (table.ready-index-> T Index)
-          (assembly.expires-> A 0)
+          (assembly.expires-> A -1)
           N)))
 
 (define store
@@ -167,6 +173,38 @@
           (let Index (find T B I Now 1 0)
             (if (= Index 0) 0 (store T Index B I Payload Offset More Now)))
           0)))
+
+\\ The bytes slot I holds: an expired datagram's header and data from offset 0, as expire leaves them.
+(define slot
+  {table --> fixnum --> buffer.view}
+  T I -> (assembly.bytes (entry T I)))
+
+\\ Frees slot I if its datagram did not come whole by Now, and gives how many of its bytes to quote in
+\\ an ICMP time exceeded, the first fragment's header and the 8 bytes after it, or 0: RFC 1122 3.3.2
+\\ reports only a datagram whose first fragment came, and one an overlap poisoned is not reported.
+(define expire
+  {table --> fixnum --> fixnum --> fixnum}
+  T I Now ->
+    (let A (entry T I)
+         At (assembly.expires A)
+      (if (and (fx>= At 0) (fx<= At Now))
+          (do (assembly.expires-> A -1)
+              (if (and (not (assembly.rejected A)) (= (buffer.u8 (assembly.present A) 0) 1))
+                  (fx+ (wire.ipv4.size) 8)
+                  (fixnum 0)))
+          0)))
+
+(define deadline
+  {table --> fixnum --> fixnum --> fixnum}
+  _ 0 Next -> Next
+  T I Next ->
+    (let At (assembly.expires (entry T I))
+      (deadline T (fx- I 1) (if (or (fx< Next 0) (and (fx>= At 0) (fx< At Next))) At Next))))
+
+\\ When the first datagram in the table expires, or -1.
+(define next-deadline
+  {table --> fixnum}
+  T -> (deadline T (table.slots T) -1))
 
 (preclude [assembly.%match table.%match])
 )

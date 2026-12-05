@@ -428,14 +428,20 @@
   protocol-unreachable -> 2
   port-unreachable -> 3)
 
+\\ An ICMP error to the source of the packet at I, quoting Bytes of it, within the error budget.
+(define error4
+  {interface --> buffer.view --> fixnum --> fixnum --> fixnum --> fixnum --> fixnum --> boolean}
+  F B I Bytes Type Code Now ->
+    (and (fx> (refill-errors (interface.errors F) Now) 0)
+         (emit-icmp F (wire.ipv4.source B I) B I Bytes Type Code 0 Now)
+         (spend-error (interface.errors F))))
+
 \\ A destination unreachable quotes the IP header and 8 bytes after it.
 (define unreachable
   {interface --> buffer.view --> fixnum --> fixnum --> icmp-error --> fixnum --> boolean}
   F B I N Error Now ->
     (let Headers (fx+ (wire.ipv4.size) (wire.icmp.size))
-      (and (fx> (refill-errors (interface.errors F) Now) 0)
-           (emit-icmp F (wire.ipv4.source B I) B I (if (fx< N Headers) N Headers) 3 (unreachable-code Error) 0 Now)
-           (spend-error (interface.errors F)))))
+      (error4 F B I (if (fx< N Headers) N Headers) 3 (unreachable-code Error) Now)))
 
 (define udp-ingress
   {interface --> (list net-udp.inbox) --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum -->
@@ -825,6 +831,17 @@
               false)
           (expire-slots6 F S Table (fx- Index 1) Now))))
 
+\\ RFC 792 and RFC 1122 3.3.2: a datagram whose fragments did not all come in time is reported to its
+\\ source with a time exceeded, code 1, where it was sent to this host rather than to a group.
+(define expire-slots4
+  {interface --> net-fragments.table --> fixnum --> fixnum --> boolean}
+  _ _ 0 _ -> true
+  F T Index Now ->
+    (let Bytes (net-fragments.expire T Index Now)
+         B (net-fragments.slot T Index)
+      (do (and (fx> Bytes 0) (= (wire.ipv4.destination B 0) (interface.ip F)) (error4 F B 0 Bytes 11 1 Now))
+          (expire-slots4 F T (fx- Index 1) Now))))
+
 (define expire-ipv6
   {interface --> (list ipv6-state) --> fixnum --> boolean}
   _ [] _ -> true
@@ -887,6 +904,8 @@
   F Budget ->
     (let D (interface.device F)
          Now (net-link.now D)
+         Fragments (interface.fragments F)
+         _ (expire-slots4 F Fragments (net-fragments.table.slots Fragments) Now)
          _ (expire-ipv6 F (interface.ipv6 F) Now)
          Count (receive-ready F (net-link.device.rx D) Now (buffer.index Budget) 0)
       (do (ipv6-poll (interface.ipv6 F) (interface.listener F) Now)
@@ -901,8 +920,9 @@
             Now (net-link.now D)
             Rx (net-link.head-deadline (net-link.device.rx D))
             Tcp (net-tcp.listener-deadline (interface.listener F) Now)
-         (net-link.earlier (multicast-deadline (interface.groups F) (interface.ipv6 F))
-                  (net-link.earlier (ipv6-deadline (interface.ipv6 F) Now) (net-link.earlier Rx Tcp)))))
+         (net-link.earlier (net-fragments.next-deadline (interface.fragments F))
+           (net-link.earlier (multicast-deadline (interface.groups F) (interface.ipv6 F))
+                  (net-link.earlier (ipv6-deadline (interface.ipv6 F) Now) (net-link.earlier Rx Tcp))))))
 
 (preclude [interface.%match ipv6-state.%match arrival.%match])
 )
