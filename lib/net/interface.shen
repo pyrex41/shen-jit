@@ -393,28 +393,38 @@
   2 0 -> packet-too-big
   _ _ -> ignored)
 
+\\ An ICMP message to Remote, of Type and Code, with Rest after them, then Bytes of B from Start.
+(define emit-icmp
+  {interface --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum --> fixnum --> fixnum --> fixnum -->
+   boolean}
+  F Remote B Start Bytes Type Code Rest Now ->
+    (let D (interface.device F)
+         Tx (net-link.device.tx D)
+         Count (fx+ Bytes (fx+ (wire.ipv4.size) (wire.icmp.size)))
+      (if (and (not (net-link.full? Tx)) (fx<= Count (net-link.mtu D)))
+          (let Out (net-link.ring.data Tx)
+               At (net-link.tail-offset Tx)
+               ICMP (fx+ At (wire.ipv4.size))
+            (do (net-ipv4.write-header Out At Count (wire.icmp-protocol) (interface.ip F) Remote)
+                (write-layout wire.icmp Out ICMP (type Type) (code Code) (rest Rest))
+                (buffer.copy-into! Out (fx+ ICMP (wire.icmp.size)) B Start Bytes)
+                (wire.icmp.checksum-> Out ICMP (net-ipv4.packet-checksum Out ICMP (fx+ Bytes (wire.icmp.size))))
+                (net-link.publish Tx Count (net-link.delivery D Now))))
+          false)))
+
+\\ The reply has the request's rest and data.
 (define echo-request
   {interface --> buffer.view --> fixnum --> fixnum --> fixnum --> boolean}
   F B I N Now ->
-    (let D (interface.device F)
-         Tx (net-link.device.tx D)
-         IP (interface.ip F)
-         Start (fx+ I (wire.ipv4.size))
+    (let Start (fx+ I (wire.ipv4.size))
          Count (fx- N (wire.ipv4.size))
-      (if (and (not (net-link.full? Tx)) (fx>= Count (wire.icmp.size))
-               (net-ipv4.valid? B I N (wire.icmp-protocol))
-               (= (wire.ipv4.destination B I) IP)
-               (net-ipv4.unicast? (wire.ipv4.source B I))
-               (= (net-ipv4.packet-checksum B Start Count) 0))
-          (let Out (net-link.ring.data Tx)
-               At (net-link.tail-offset Tx)
-               Body (fx+ At (wire.ipv4.size))
-            (do (net-ipv4.write-header Out At N (wire.icmp-protocol) IP (wire.ipv4.source B I))
-                (write-layout wire.icmp Out Body (type 0) (code 0))                 \\ The reply,
-                (buffer.copy-into! Out (wire.icmp.rest-at Body) B (wire.icmp.rest-at Start) (fx- Count 4))  \\ with the same rest.
-                (wire.icmp.checksum-> Out Body (net-ipv4.packet-checksum Out Body Count))
-                (net-link.publish Tx N (net-link.delivery D Now))))
-          false)))
+      (and (fx>= Count (wire.icmp.size))
+           (net-ipv4.valid? B I N (wire.icmp-protocol))
+           (= (wire.ipv4.destination B I) (interface.ip F))
+           (net-ipv4.unicast? (wire.ipv4.source B I))
+           (= (net-ipv4.packet-checksum B Start Count) 0)
+           (emit-icmp F (wire.ipv4.source B I) B (fx+ Start (wire.icmp.size)) (fx- Count (wire.icmp.size))
+                      0 0 (wire.icmp.rest B Start) Now))))
 
 \\ The code of an ICMP destination unreachable.
 (define unreachable-code
@@ -422,25 +432,14 @@
   protocol-unreachable -> 2
   port-unreachable -> 3)
 
+\\ A destination unreachable quotes the IP header and 8 bytes after it.
 (define unreachable
   {interface --> buffer.view --> fixnum --> fixnum --> icmp-error --> fixnum --> boolean}
   F B I N Error Now ->
-    (let D (interface.device F)
-         Tx (net-link.device.tx D)
-         Headers (fx+ (wire.ipv4.size) (wire.icmp.size))
-         Quote (if (fx< N Headers) N Headers)                \\ The IP header and 8 bytes after it.
-         Count (fx+ Quote Headers)
-      (if (and (fx<= Count (net-link.mtu D)) (not (net-link.full? Tx)) (fx> (refill-errors (interface.errors F) Now) 0))
-          (let Out (net-link.ring.data Tx)
-               At (net-link.tail-offset Tx)
-               Body (fx+ At (wire.ipv4.size))
-            (do (net-ipv4.write-header Out At Count (wire.icmp-protocol) (interface.ip F) (wire.ipv4.source B I))
-                (write-layout wire.icmp Out Body (type 3) (code (unreachable-code Error)))   \\ Destination unreachable.
-                (buffer.copy-into! Out (fx+ Body (wire.icmp.size)) B I Quote)
-                (wire.icmp.checksum-> Out Body (net-ipv4.packet-checksum Out Body (fx+ Quote (wire.icmp.size))))
-                (net-link.publish Tx Count (net-link.delivery D Now))
-                (spend-error (interface.errors F))))
-          false)))
+    (let Headers (fx+ (wire.ipv4.size) (wire.icmp.size))
+      (and (fx> (refill-errors (interface.errors F) Now) 0)
+           (emit-icmp F (wire.ipv4.source B I) B I (if (fx< N Headers) N Headers) 3 (unreachable-code Error) 0 Now)
+           (spend-error (interface.errors F)))))
 
 (define udp-ingress
   {interface --> (list udp.inbox) --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum -->

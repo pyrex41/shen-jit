@@ -8118,6 +8118,11 @@ share, and checked by the suites of each.
   one, and on Windows `C:name` is refused, where the copies took a drive as a root whatever followed it. mmap,
   sqlite and curl now require `io/file`; loading mmap alone took 14 to 18 ms and with `io/file` 14 to 15, the same.
   mmap's tests of its own helper became tests through `mmap.read`, the empty path's failing before. 35 lines fewer.
+- **One ICMPv4 emitter.** The interface wrote an echo reply and a destination unreachable each with its own copy
+  of the steps `emit-icmp6` takes for ICMPv6: the ring's room and the MTU, the IP header, the ICMP header, what
+  follows, the checksum, and the publish. `emit-icmp` takes them once; the echo reply passes the request's rest and
+  data, and the unreachable its quote, checking its budget first, whose refill counts time and so may come before
+  the ring's room. The tests' echo reply is the same to the byte. As many lines, one emitter.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
