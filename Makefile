@@ -728,6 +728,8 @@ test-http: $(BUILD)/shen-jit
 	sh tests/http_request_image.sh $(SHEN_JIT)
 	sh tests/http_stream_image.sh $(SHEN_JIT)
 	sh tests/http_listener.sh $(SHEN_JIT)
+	@if command -v python3 > /dev/null && ! command -v cygpath > /dev/null; then python3 tests/http_echo.py $(SHEN_JIT); \
+	  else echo 'http-echo: skipped (no python3, or Windows)'; fi
 
 fuzz-native: $(BUILD)/shen-jit
 	python3 tests/native_fuzz.py
