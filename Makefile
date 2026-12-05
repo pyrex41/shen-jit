@@ -159,6 +159,18 @@ test-egraph: $(BUILD)/shen-jit
 	$(BUILD)/shen-jit eval -m egraph -m egraph/smt -m prop -l tests/egraph_prop.shen < /dev/null | \
 	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 
+# Linear-time regular expressions (lib/regex.shenmod, lib/regex/*.shen).
+.PHONY: test-regex
+test-regex: $(BUILD)/shen-jit
+	$(BUILD)/shen-jit eval -m regex -l tests/regex.shen < /dev/null | \
+	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
+	$(BUILD)/shen-jit eval -m regex -e '(tc +)' -e '(optimise +)' \
+	  -e '(load "tests/regex_typed.shen")' \
+	  -e '(if (regex-typed.all) (output "regex typed ok~%") (error "regex typed failed"))' < /dev/null | \
+	  grep -qx 'regex typed ok'
+	$(BUILD)/shen-jit eval -m regex -m prop -l tests/regex_prop.shen < /dev/null | \
+	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
+
 .PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map change-history test-change-map
 tree-sitter: $(TREE_SITTER_ADAPTER)
 
@@ -369,7 +381,7 @@ check-docs:
 
 # The guide, docs/guide.md, with the documents that have a page of their own, as GitHub Pages
 # serves them and release archives carry them.
-GUIDE_PAGES := design semantics bytecode ffi performance structs modules numbers floats word words bignum smt refine prop egraph option result buffers bytes layout grammar io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
+GUIDE_PAGES := design semantics bytecode ffi performance structs modules numbers floats word words bignum smt refine prop egraph option result buffers bytes layout grammar regex io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
 PANDOC ?= pandoc
 GUIDE_PANDOC := $(PANDOC) -f gfm -t html --standalone --toc --toc-depth=2 --section-divs --wrap=none \
   --template=site/template.html --lua-filter=site/guide.lua
@@ -514,7 +526,7 @@ test-isolates-stress: $(BUILD)/shen-jit
 
 # Every library's suite, without the collections test-lib-stress adds (about 30 s).
 test-libs: test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-tree-sitter test-http test-datalog test-curl test-namespaces \
-  test-parallel test-shen-git test-bignum test-smt test-prop test-egraph
+  test-parallel test-shen-git test-bignum test-smt test-prop test-egraph test-regex
 
 .PHONY: test-isolates test-isolates-stress test-parallel
 

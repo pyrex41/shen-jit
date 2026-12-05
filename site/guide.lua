@@ -26,6 +26,7 @@ local PAGES = {
   bytes = 'Byte scans and conversions',
   layout = 'Binary layouts',
   grammar = 'Grammars over bytes',
+  regex = 'Regular expressions',
   io = 'Chunk I/O',
   fs = 'Filesystem operations',
   processes = 'Subprocesses and pipelines',
@@ -51,7 +52,7 @@ local PAGES = {
 local GROUPS = {
   { label = 'Internals & performance', pages = { 'design', 'semantics', 'bytecode', 'performance', 'ffi' } },
   { label = 'Language & types', pages = { 'structs', 'modules', 'numbers', 'floats', 'word', 'words', 'bignum', 'smt', 'refine', 'prop', 'egraph', 'option', 'result' } },
-  { label = 'Bytes & parsing', pages = { 'buffers', 'bytes', 'layout', 'grammar', 'json', 'tree-sitter' } },
+  { label = 'Bytes & parsing', pages = { 'buffers', 'bytes', 'layout', 'grammar', 'regex', 'json', 'tree-sitter' } },
   { label = 'I/O & systems', pages = { 'io', 'framing', 'deadlines', 'fs', 'processes', 'io-sockets', 'parallel' } },
   { label = 'Networking', pages = { 'networking', 'net-udp', 'net-tcp', 'net-tun' } },
   { label = 'HTTP', pages = { 'http-head', 'http', 'http-streaming', 'http-listener', 'curl' } },

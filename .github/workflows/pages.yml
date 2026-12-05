@@ -30,6 +30,7 @@ on:
       - docs/bytes.md
       - docs/layout.md
       - docs/grammar.md
+      - docs/regex.md
       - docs/io.md
       - docs/fs.md
       - docs/processes.md
