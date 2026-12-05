@@ -65,14 +65,6 @@
   505 -> "HTTP Version Not Supported"
   _ -> "")
 
-(define response-value?
-  _ At At -> true
-  B At End ->
-    (let Byte (shen-jit.u8 B At)
-      (and (not (= Byte 127))
-           (or (>= Byte 32) (= Byte 9))
-           (response-value? B (+ At 1) End))))
-
 (define response-field
   Name Value Budget ->
     (let _ (if (and (string? Name) (string? Value)) true (error "http: response fields must be strings"))
@@ -85,7 +77,7 @@
          _ (if (element? Lower ["content-length" "transfer-encoding" "connection" "trailer"
                                "upgrade" "keep-alive" "proxy-connection" "te"])
                (error "http: response framing field is managed by the encoder") true)
-         _ (if (response-value? V 0 M) true (error "http: invalid response field value"))
+         _ (if (value-range? V 0 M) true (error "http: invalid response field value"))
          _ (if (and (<= (+ N M 2) 8192) (<= (+ N M 4) Budget)) true
                (error "http: response head exceeds limit"))
       (shen-jit.string->bytes (cn Name (cn ": " (cn Value "c#13;c#10;"))))))

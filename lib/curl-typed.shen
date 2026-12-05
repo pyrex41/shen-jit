@@ -1,6 +1,7 @@
 (shen.x.namespace curl
   (use buffer)
   (use bytes)
+  (use http)
   (use io)
   (use option)
   (use result)
@@ -45,15 +46,9 @@
   {response --> (list (list string))}
   R -> (response.headers (response-check R)))
 
-(define field-values
-  {(list (list string)) --> string --> (list string)}
-  [] _ -> []
-  [[Name Value] | Rest] Name -> [Value | (field-values Rest Name)]
-  [_ | Rest] Name -> (field-values Rest Name))
-
 (define header-values
   {response --> string --> (list string)}
-  R Name -> (field-values (headers R) (bytes.lower Name)))
+  R Name -> (http.field-values (headers R) (bytes.lower Name)))
 
 (define trailers
   {response --> (list (list string))}

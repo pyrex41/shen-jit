@@ -11,12 +11,6 @@
   {io.reader --> request --> body-reader}
   R Request -> (body-reader-with R Request []))
 
-(define field-values
-  {(list (list string)) --> string --> (list string)}
-  [] _ -> []
-  [[Name Value] | Rest] Name -> [Value | (field-values Rest Name)]
-  [_ | Rest] Name -> (field-values Rest Name))
-
 (define request-check
   {request --> request}
   Request -> (if (request? Request) Request (error "http: not a request")))

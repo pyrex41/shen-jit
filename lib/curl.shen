@@ -4,6 +4,7 @@
 (shen.x.namespace curl
   (use buffer)
   (use bytes)
+  (use http)
   (use io)
   (use option)
   (use result)
@@ -13,7 +14,7 @@
   (externals [body-limit ca-file callback chunk-size connect-timeout curl define-foreign
     define-foreign-procedure header-limit int32 proxy redirect-limit request request-limit
     timeout write])
-  (shadow get input open trim-left trim-right version)
+  (shadow get input open version)
   (export *adapter-files* body body-length client curl.close => close elapsed fetch get get-to
     header-values headers open option raw-headers raw-trailers redirects curl.request => request
     request-to request-with-sink response status streamed? trailers url version with-client)
@@ -161,26 +162,11 @@
               (cn "https://" (shen-jit.bytes->string B 8 (- N 8))))
             (true (error "curl: URL must use http:// or https://")))))
 
-(define token-byte?
-  B -> (or (and (>= B 48) (<= B 57)) (and (>= B 65) (<= B 90))
-           (and (>= B 97) (<= B 122)) (element? B [33 35 36 37 38 39 42 43 45 46 94 95 96 124 126])))
-
-(define token-range?
-  _ At At -> true
-  B At End -> (and (token-byte? (shen-jit.u8 B At)) (token-range? B (+ At 1) End)))
-
 (define token
   Text Maximum ->
     (let _ (text Text Maximum)
-         B (shen-jit.string->bytes Text)
-         N (shen-jit.bytes-length B)
-      (if (and (> N 0) (token-range? B 0 N)) Text (error "curl: invalid HTTP token"))))
-
-(define field-value?
-  _ At At -> true
-  B At End ->
-    (let C (shen-jit.u8 B At)
-      (and (or (= C 9) (>= C 32)) (not (= C 127)) (field-value? B (+ At 1) End))))
+         N (shen-jit.bytes-length Text)
+      (if (and (> N 0) (http.token-range? Text 0 N)) Text (error "curl: invalid HTTP token"))))
 
 (define has-content-type?
   [] -> false
@@ -194,8 +180,7 @@
          _ (text Value 8192)
          _ (if (element? (bytes.lower Name) ["content-length" "transfer-encoding"])
                (error "curl: request framing headers are managed by libcurl") true)
-         V (shen-jit.string->bytes Value)
-         _ (if (field-value? V 0 (shen-jit.bytes-length V)) true (error "curl: invalid header value"))
+         _ (if (http.value-range? Value 0 (shen-jit.bytes-length Value)) true (error "curl: invalid header value"))
          Line (cn Name (if (= Value "") ";" (cn ": " Value)))
          N (shen-jit.bytes-length (shen-jit.string->bytes Line))
          _ (if (and (< Count 100) (<= N 8192) (<= (+ Total N) 65536)) true
@@ -383,20 +368,6 @@
         (/. Client (stream-perform Client Input (/. Head (:ok Sink)) (sink-state.make [] 0 []))))))
 
 \\ Parse only the final status block; native callbacks retain trailers separately.
-(define blanks -> (bytes.class [9 32]))
-
-(define trim-left
-  B At End -> (bytes.span B At End (blanks)))
-
-(define trim-right
-  B At End -> (bytes.span-back B At End (blanks)))
-
-(define header-text
-  B At End ->
-    (let Start (trim-left B At End)
-         Stop (trim-right B Start End)
-      (shen-jit.bytes->string B Start (- Stop Start))))
-
 (define parse-fields
   View SkipStatus ->
     (let B (buffer.owner View)
@@ -410,20 +381,18 @@
     (let LF (bytes.find B At End 10)
          Stop (if (and (> LF At) (= (shen-jit.u8 B (- LF 1)) 13)) (- LF 1) LF)
          Next (io.min End (+ LF 1))
-         _ (if (field-value? B At Stop) true (error "curl: invalid response field value"))
+         _ (if (http.value-range? B At Stop) true (error "curl: invalid response field value"))
          Fields (if (= Stop At) Acc (parse-line B At Stop Acc))
       (parse-lines B Next End Fields)))
 
 (define parse-line
   B At End Acc ->
     (if (element? (shen-jit.u8 B At) [9 32])
-        (continuation Acc (header-text B At End))
-        (let Colon (bytes.find B At End 58)
-             _ (if (and (> Colon At) (< Colon End) (token-range? B At Colon))
-                   true (error "curl: malformed response field"))
-             _ (if (field-value? B (+ Colon 1) End) true (error "curl: invalid response field value"))
+        (continuation Acc (http.field-value B At End))
+        (let Colon (http.field-colon B At End)
+             _ (if (>= Colon 0) true (error "curl: malformed response field"))
              Name (bytes.lower (shen-jit.bytes->string B At (- Colon At)))
-          [[Name (header-text B (+ Colon 1) End)] | Acc])))
+          [[Name (http.field-value B (+ Colon 1) End)] | Acc])))
 
 (define continuation
   [[Name Value] | Rest] Text -> [[Name (cn Value (cn " " Text))] | Rest]

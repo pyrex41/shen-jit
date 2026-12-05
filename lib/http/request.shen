@@ -35,36 +35,19 @@
 (define hex?
   B -> (or (digit? B) (and (>= B 65) (<= B 70)) (and (>= B 97) (<= B 102))))
 
-(define token-byte?
-  B -> (or (ascii-letter? B)
-           (digit? B)
-           (element? B [33 35 36 37 38 39 42 43 45 46 94 95 96 124 126])))
-
-\\ Classes of bytes for bytes.span, made as the code is read.
-(define token-bytes -> (bytes.class [33 35 36 37 38 39 42 43 45 46 94 95 96 124 126 [48 57] [65 90] [97 122]]))
-(define ows-bytes -> (bytes.class [9 32]))
+\\ A class of bytes for bytes.span, made as the code is read.
 (define digit-bytes -> (bytes.class [[48 57]]))
-(define line-bytes -> (bytes.class [9 [32 126] [128 255]]))
-
-(define token-range?
-  B At End -> (= (bytes.span B At End (token-bytes)) End))
 
 (define ows?
   B -> (or (= B 32) (= B 9)))
 
-(define trim-start
-  B At End -> (bytes.span B At End (ows-bytes)))
-
-(define trim-end
-  B At End -> (bytes.span-back B At End (ows-bytes)))
-
 (define http.text
   B Start End -> (shen-jit.bytes->string B Start (- End Start)))
 
-\\ Where the line from At ends with CRLF: what a line may hold is tabs and bytes but controls.
+\\ Where the line from At ends with CRLF: what a line may hold is what a value may.
 (define line-end
   B At End ->
-    (let Stop (bytes.span B At End (line-bytes))
+    (let Stop (bytes.span B At End (value-bytes))
       (cond ((>= Stop End) (invalid "unterminated line"))
             ((not (= (shen-jit.u8 B Stop) 13)) (invalid "control byte in head"))
             ((and (< (+ Stop 1) End) (= (shen-jit.u8 B (+ Stop 1)) 10)) Stop)
@@ -103,12 +86,9 @@
 (define field
   B At End ->
     (let _ (if (<= (- End At) 8192) true (invalid "field line too long"))
-         Colon (bytes.find B At End 58)
-         _ (if (and (> Colon At) (< Colon End) (token-range? B At Colon))
-               true (invalid "invalid field name or whitespace before colon"))
-         Start (trim-start B (+ Colon 1) End)
-         Finish (trim-end B Start End)
-      [(bytes.lower (http.text B At Colon)) (http.text B Start Finish)]))
+         Colon (field-colon B At End)
+         _ (if (>= Colon 0) true (invalid "invalid field name or whitespace before colon"))
+      [(bytes.lower (http.text B At Colon)) (field-value B (+ Colon 1) End)]))
 
 \\ A whole head read as it arrives, by http.read-request: the request line, the fields and the blank
 \\ line, each line within its limit and ended by CRLF.
@@ -672,9 +652,6 @@
       (if (or (> N Tens) (and (= N Tens) (> Digit Last)))
           too-large
           (chunk-hex Data (+ At 1) End (+ (* N 16) Digit) Tens Last))))
-
-(define text-byte?
-  B -> (or (= B 9) (and (>= B 32) (not (= B 127)))))
 
 \\ Extensions are named and ignored: ; name, or ; name = token or quoted string, with optional whitespace.
 (defgrammar <text-byte> B where (text-byte? B);)

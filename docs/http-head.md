@@ -11,7 +11,7 @@ structure in [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html#section-2.1)
 requires CRLF and rejects bare LF, CR followed by another byte, NUL, DEL and controls other than HTAB.
 Bytes above ASCII are retained; text decoding is separate.
 
-Load the module `http`, which loads `buffer` and `io` first:
+Load the module `http`, which loads `buffer`, `bytes` and `io` first:
 
 ```sh
 shen-jit eval -m http \

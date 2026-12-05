@@ -8,7 +8,14 @@
   (import result let-ok ok err)
   (use shen-jit)
   (externals [deadline http-head timeout])
-  (export head-reader read-head read-head-until)
+  (export head-reader read-head read-head-until field-values)
+
+\\ The values of the fields named Name, a small name, in order.
+(define field-values
+  {(list (list string)) --> string --> (list string)}
+  [] _ -> []
+  [[Name Value] | Rest] Name -> [Value | (field-values Rest Name)]
+  [_ | Rest] Name -> (field-values Rest Name))
 
 (define head-reader
   {io.reader --> fixnum --> head-reader}

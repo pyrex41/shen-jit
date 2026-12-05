@@ -8059,6 +8059,17 @@ The two facts that conditions on the network code lacked.
   22.9 to 23.4 ms untyped and 36.5 to 39.7 typed, against 23.6 to 25.9 and 37.2 to 43.6 before, five runs of each in
   turn. `make test-codec` takes 1.9 s.
 
+### Duplicates folded (2026-12-05, Apple M3 Max)
+
+What the review of the libraries found written twice, each folded into one definition that the copies' callers
+share, and checked by the suites of each.
+
+- **HTTP's field syntax in the `http` module.** curl wrote its own token and field-value tests a byte at a time,
+  its own whitespace trims and field-line split, and `http/request` and `http/response` each had a copy of the
+  value test. `http/head.shen` holds the classes, `token-range?`, `value-range?`, the trims, `field-colon` and
+  `field-value`, and `field-values`, which `http/request` and curl's typed part both had; curl requires `http`. A
+  response line checked whole is not checked again after its colon. 26 lines fewer.
+
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
 - **Image and startup.** The image is 1,339,584 bytes against 1,179,472 (+14%), most of it the lowerer, whose
