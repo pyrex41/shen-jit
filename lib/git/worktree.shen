@@ -448,17 +448,7 @@
              true (global-identity Key))))
 
 (define global-identity
-  Key ->
-    (let Home (env "HOME")
-         Override (env "GIT_CONFIG_GLOBAL")
-         Xdg (env "XDG_CONFIG_HOME")
-         D (dictionary)
-         _ (cases (not (= Override "")) (config-into Override D)
-                  (not (= Home ""))
-                    (do (config-into (if (= Xdg "") (fs.join Home ".config/git/config") (fs.join Xdg "git/config")) D)
-                        (config-into (fs.join Home ".gitconfig") D))
-                  true D)
-      (setting D Key "")))
+  Key -> (setting (global-config) Key ""))
 
 (define checked-identity
   Key S ->

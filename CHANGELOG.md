@@ -24,6 +24,7 @@ All notable changes to this project are documented in this file. The format is b
 - `git.each-commit`, and so `shen-git log`, gives commits of the same time in Git's order, each after the commits found before it, as after a rebase, where it could give a parent before its children. A subject is the message's first paragraph, its lines joined by a space, as Git's, where it was the first line; `git.commit-subject` gives it from a commit's text, and `make change-history` shows it for branches too.
 - `git.write-patch` writes a path that changes between a file, a link and a submodule as a deletion then a creation, as Git does, so `git apply` takes it: one patch with an old and a new mode was refused.
 - `git.set-config!`, and so `shen-git config KEY VALUE`, replaces the key's setting where it is, puts a new key in its section and refuses a key with more than one value, as Git does. It added a section each time, so after setting a key twice Git refused to set it, with "cannot overwrite multiple values".
+- The `git` library takes `core.excludesFile` from the user's own config too, as Git does, where status and staging read it only from the repository's. The user's config can be any file that reads, such as `GIT_CONFIG_GLOBAL=/dev/null`, which a commit refused when it looked there for a name.
 
 ## [0.15] - 2026-12-04
 

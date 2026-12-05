@@ -59,7 +59,7 @@
 
 (define ignore-global
   Repo ->
-    (let Path (setting (repo.config Repo) "core.excludesfile" "")
+    (let Path (setting (repo.config Repo) "core.excludesfile" (setting (global-config) "core.excludesfile" ""))
          Home (env "HOME")
          Xdg (env "XDG_CONFIG_HOME")
          Resolved (cases (= Path "") (cases (not (= Xdg "")) (fs.join Xdg "git/ignore")

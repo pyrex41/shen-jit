@@ -151,7 +151,8 @@ quotes a path the same way, and also for spaces, as status does, when `QuoteSpac
   Optional index extensions are discarded when rewriting the index.
 - Config files follow Git's syntax: comments, quoted values, escapes and continued lines, subsections
   whose names keep their case, and booleans as Git reads them. `core.filemode`, `core.symlinks` and
-  `core.ignorecase` are honoured.
+  `core.ignorecase` are honoured, and `core.excludesFile` from the repository or the user's own config,
+  `GIT_CONFIG_GLOBAL`'s file or else `~/.gitconfig` and the XDG one.
 - Git-compatible `.lock` files protect ref, config and index writes. A switch checks the paths it
   changes for staged and worktree changes and untracked files in the way, and rolls back on an I/O
   error. A crash during a multi-file operation can require recovery. Commit and checkout require an

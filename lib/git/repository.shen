@@ -144,6 +144,22 @@
 (define config-bool
   Repo Key Default -> (config-flag (repo.config Repo) Key Default))
 
+\\ The settings of the user's own config: GIT_CONFIG_GLOBAL's file, or else the XDG one and then
+\\ ~/.gitconfig, which wins. Any file that reads will do, as /dev/null does for Git.
+(define global-config
+  -> (let Home (env "HOME")
+          Override (env "GIT_CONFIG_GLOBAL")
+          Xdg (env "XDG_CONFIG_HOME")
+          D (dictionary)
+       (cases (not (= Override "")) (user-config-into Override D)
+              (not (= Home ""))
+                (do (user-config-into (if (= Xdg "") (fs.join Home ".config/git/config") (fs.join Xdg "git/config")) D)
+                    (user-config-into (fs.join Home ".gitconfig") D))
+              true D)))
+
+(define user-config-into
+  Path D -> (if (= (node Path) absent) D (parse-config (buffer.string (read-view Path (control-limit))) D)))
+
 (define worktree-config
   Dir D -> (if (config-flag D "extensions.worktreeconfig" false)
               (config-into (fs.join Dir "config.worktree") D) D))

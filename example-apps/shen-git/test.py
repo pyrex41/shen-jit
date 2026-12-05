@@ -40,9 +40,9 @@ ENV.update(
 )
 
 
-def run(program, repo, *args, data=None, error=None, stress=False):
+def run(program, repo, *args, data=None, error=None, stress=False, env=None):
     cmd = [str(program), *map(str, args)]
-    env = {**ENV, **({"SHEN_JIT_GC_STRESS": "1"} if stress else {})}
+    env = {**ENV, **({"SHEN_JIT_GC_STRESS": "1"} if stress else {}), **(env or {})}
     result = subprocess.run(
         cmd, cwd=repo, env=env, input=data, capture_output=True, timeout=35
     )
@@ -862,7 +862,12 @@ def exercise_status(root):
         assert_git_equal(repo, "status", "--porcelain", *args)
     write(repo, "tracked/file", b"changed\n")
     assert_git_equal(repo, "status", "--porcelain")
-    print("PASS nested and negated ignore rules, and status of untracked files")
+    # core.excludesFile from the user's own config.
+    excludes = write(root, "status-excludes", b"fresh/\n")
+    user = {"GIT_CONFIG_GLOBAL": str(write(root, "status-config", f"[core]\n\texcludesFile = {excludes}\n".encode()))}
+    status = git(repo, "status", "--porcelain", env=user)
+    assert b"fresh/" not in status and app(repo, "status", "--porcelain", env=user) == status, status
+    print("PASS nested and negated ignore rules, the user's excludes file, and status of untracked files")
 
 
 def exercise_config(root):
