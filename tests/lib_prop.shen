@@ -154,9 +154,9 @@
   (libp.check-prop "buffer slice, equal?, copy-into! match byte-list oracle on SMT-seeded ranges"
     (prop.check-seed "buffer smt ranges" 2101 100
       (prop.bind RangeGen
-        (/. M (let Start (prop.smt-value start M)
-                   End (prop.smt-value end M)
-                   Len (prop.smt-value len M)
+        (/. M (let Start (smt.integer M start)
+                   End (smt.integer M end)
+                   Len (smt.integer M len)
                 (prop.tuple [(prop.constant Start)
                              (prop.constant End)
                              (prop.list-of-length Len (prop.byte))

@@ -15,8 +15,8 @@
   (use shen-jit)
   (shadow floor gcd product)
   (import struct defstruct)
-  (export budget check check-model check-within check-proof formula integer model proof reason result sat? t term truth unknown?
-    unsat? valid?)
+  (export budget check check-model check-within check-proof formula integer model proof prove reason result sat? t term truth
+    unknown? unsat? valid?)
 
 \\ What check gives. Typed code sees one type, result, and the functions below.
 (defstruct sat model)
@@ -587,9 +587,13 @@
   X [(@p X Holds) | _] -> Holds
   X [_ | Props] -> (holds? X Props))
 
-\\ Whether the goal holds wherever the assumptions do, with a proof that has been checked.
+\\ Whether the goal holds wherever the assumptions do: the result of its negation beside them, unsat with a
+\\ proof that has been checked where it does, sat with a model where it fails.
+(define prove
+  Fs Goal -> (check (append Fs [[not Goal]])))
+
 (define valid?
-  Fs Goal -> (unsat? (check (append Fs [[not Goal]]))))
+  Fs Goal -> (unsat? (prove Fs Goal)))
 
 (define check-proof
   Fs Proof -> (trap-error (check-facts (read-facts Fs (names-of Fs)) Proof) (/. E (overflowed (error-to-string E)))))
@@ -707,6 +711,7 @@
 
 (declare check [[list formula] --> result])
 (declare check-within [fixnum --> [[list formula] --> result]])
+(declare prove [[list formula] --> [formula --> result]])
 (declare valid? [[list formula] --> [formula --> boolean]])
 (declare check-model [[list formula] --> [model --> boolean]])
 (declare check-proof [[list formula] --> [proof --> boolean]])

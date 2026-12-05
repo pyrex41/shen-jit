@@ -8198,6 +8198,14 @@ What the review of the libraries found done two ways where one would do, each ma
   stops MinGW exporting the rest: so the FFI's test library, which marks none, writes the version plainly, and
   sets it to see the refusal, then the call taken. `check-roots` reads `SHEN_EXPORT` as spaces, as it does the
   attributes a file defines, or it checked 32 functions fewer.
+- **One model shape and one negated check in the SMT family.** `prop.smt-models` gave models as `[[Var | Val]
+  ...]`, read with `prop.smt-value Var Model` and typed `prop.smt-model`, where `smt` gives `[[Name Value] ...]`,
+  read with `smt.integer Model Term` and typed `smt.model`; prop's are now smt's, of the variables asked for, and
+  `prop.smt-value` and its type are gone. `smt.valid?`, `egraph/smt`'s check of a rule and check-opt's probes each
+  checked the assumptions with the goal negated beside them; `smt.prove` does, giving the result with its proof
+  or counterexample, and the three call it. Not made one: `egraph/smt`'s `proved`, `refuted` and `inconclusive`
+  carry the rule's name, and check-opt's verdicts a `vacuous` for assumptions that contradict, which `smt`'s three
+  results have no room for.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

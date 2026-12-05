@@ -12,12 +12,14 @@ All notable changes to this project are documented in this file. The format is b
 - `buffer.u16-le`, `buffer.u32-le`, `buffer.s32-be`, `buffer.s32-le` and `buffer.f64-le`, with their stores, read and write little-endian and signed fields and doubles; `buffer/contracts` has their contracts.
 - `git.each-commit-between`, the commits one reaches and another does not, in log order, as `git log BASE..REVISION` gives them, and `git.ancestor?`. `shen-git log` takes a range `BASE..REVISION`.
 - `SHEN_ADAPTER` and `SHEN_EXPORT` in `include/shen.h`. A library written for Shen that writes `SHEN_ADAPTER` is refused at its first call, with an error that says to build it again, by a runtime whose C API differs from the one it was built against; `SHEN_EXPORT` marks the functions it gives, as Windows needs. The adapters of `fs`, `process`, `tree-sitter`, `curl` and `git` write it: build them again.
+- `smt.prove`, the result of a goal's negation beside the assumptions: unsat with a proof where the goal holds, sat with a counterexample where it fails.
 - `word.of-halves`, the word whose high and low 32 bits are those of two fixnums, for 64-bit constants that every Shen reads; and `fs.absent?`, whether an `io.error` means a missing path, as `fs.exists?` tells it.
 
 ### Changed
 
 - `curl` loads `http`, whose field syntax it now shares, and `http` loads `bytes`.
 - `mmap`, `sqlite` and curl's `ca-file` take a path as `io/file` does, which they now load: an empty path or one with a NUL raises `io`'s error, a relative one is joined to the directory `cd` set with a separator where that has none, and on Windows a drive with no separator after it, as in `C:name`, is refused, where they took it as a root.
+- `prop.smt-models` and `prop.smt-gen` give models as `smt` does, `[[Var Value] ...]`, typed `smt.model` and read with `smt.integer`. `prop.smt-value` and `prop.smt-model` are gone.
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 

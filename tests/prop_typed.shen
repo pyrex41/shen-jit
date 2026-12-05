@@ -16,7 +16,7 @@
 (define prop-typed.run-smt
   {--> boolean}
   -> (let G (prop.smt-gen [[<= 0 x] [<= x 10]] [x] 4)
-          R (prop.check "typed-smt" 20 G (/. M (let V (prop.smt-value x M) (and (fx>= V 0) (fx<= V 10)))))
+          R (prop.check "typed-smt" 20 G (/. M (let V (smt.integer M x) (and (fx>= V 0) (fx<= V 10)))))
        (prop.passed? R)))
 
 \\ A generator of its own, over draw-nat, and a shrunk value read with its type.

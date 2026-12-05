@@ -76,6 +76,11 @@
   (freeze (smt.model (smt.check [[= x x] [or p q] [not q] [<= y y]]))))
 (smt-test.check "valid" [true false true]
   (freeze [(smt.valid? [[<= [+ i k] n]] [<= 0 [- n [+ i k]]]) (smt.valid? [[<= i n]] [< i n]) (smt.valid? [] true)]))
+(smt-test.check "prove: unsat with a proof that checks, or sat with a counterexample" [unsat true sat [[i 0] [n 0]]]
+  (freeze (let Holds (smt.prove [[<= [+ i k] n]] [<= 0 [- n [+ i k]]])
+               Fails (smt.prove [[<= i n]] [< i n])
+            [(smt-test.kind Holds) (smt.check-proof [[<= [+ i k] n] [not [<= 0 [- n [+ i k]]]]] (smt.proof Holds))
+             (smt-test.kind Fails) (smt.model Fails)])))
 (smt-test.check "what an open goal's model is" [[x -1]]
   (freeze (smt.model (smt.check [[not [<= 0 x]]]))))
 

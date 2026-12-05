@@ -41,7 +41,7 @@
            (with-feasibility Feas (verdict (Check (append Assumptions [Formula])))))))
 
 (define implies-raw
-  Assumptions Goal -> (verdict (smt.check (append Assumptions [[not Goal]]))))
+  Assumptions Goal -> (verdict (smt.prove Assumptions Goal)))
 
 \\ Whether Assumptions imply Goal; returns vacuous if Assumptions are contradictory,
 \\ or [unknown Reason] if feasibility is unresolved and would distinguish proved from vacuous.

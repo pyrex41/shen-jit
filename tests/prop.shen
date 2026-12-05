@@ -191,13 +191,13 @@
 
 (let Fs [[<= 0 start] [<= start end] [<= end len] [= [- end start] 12] [<= len 100]]
      Ms (prop.smt-models Fs [start end len] 1 8)
-     ValidModel (/. M (let S (prop.smt-value start M)
-                           E (prop.smt-value end M)
-                           L (prop.smt-value len M)
+     ValidModel (/. M (let S (smt.integer M start)
+                           E (smt.integer M end)
+                           L (smt.integer M len)
                         (and (<= 0 S) (<= S E) (<= E L) (= (- E S) 12) (<= L 100))))
      R (prop.check "smt-gen satisfies precondition" 40 (prop.smt-gen Fs [start end len] 8) ValidModel)
      RBug (prop.check "smt-gen catches planted bug" 40 (prop.smt-gen Fs [start end len] 8)
-            (/. M (= (prop.smt-value start M) 0)))
+            (/. M (= (smt.integer M start) 0)))
   (do (prop-test.check "smt-models count" 8 (length Ms))
       (prop-test.check "smt-models all valid" true (prop-test.all? ValidModel Ms))
       (prop-test.check "smt-gen check passes" true (prop.passed? R))

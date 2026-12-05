@@ -44,7 +44,7 @@
     (let Name (rule-name Rule)
          L (pat->term (rule-lhs Rule))
          R (pat->term (rule-rhs Rule))
-         Check (smt.check (append Hyps [[not [= L R]]]))
+         Check (smt.prove Hyps [= L R])
       (cases (smt.unsat? Check) (:proved name <- Name)
              (smt.sat? Check) (:refuted name <- Name model <- (smt.model Check))
              true (:inconclusive name <- Name reason <- (smt.reason Check)))))

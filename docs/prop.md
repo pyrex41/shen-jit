@@ -75,10 +75,10 @@ preconditions:
 ```repl
 (0-) (prop.smt-models [[<= 0 start] [<= start end] [<= end len] [= [- end start] 12] [<= len 100]]
        [start end len] 1 3)
-[[[start | 0] [end | 12] [len | 12]] [[start | 1] [end | 13] [len | 13]] [[start | 0] [end | 12] [len | 24]]]
+[[[start 0] [end 12] [len 12]] [[start 1] [end 13] [len 13]] [[start 0] [end 12] [len 24]]]
 ```
 
-- `(prop.smt-models Formulas Vars Seed Count)` returns up to `Count` distinct models as alists `[[Var | Val] ...]`.
+- `(prop.smt-models Formulas Vars Seed Count)` returns up to `Count` distinct models of `Vars`, as `smt.model` gives
+  them, `[[Var Value] ...]`.
 - `(prop.smt-gen Formulas Vars PoolSize)` returns a `prop.gen` drawing from a pool of satisfying models.
-- `(prop.smt-value Var Model)` reads `Var`'s integer value from a model alist. In typed code a model is a
-  `prop.smt-model`, read only through `prop.smt-value`.
+- `(smt.integer Model Var)` reads `Var`'s value from one, as from any `smt.model`, in typed code too.

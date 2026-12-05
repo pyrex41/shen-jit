@@ -8,23 +8,18 @@
   (use shen-jit)
   (use smt)
   (externals [none])
-  (export smt-model smt-models smt-gen smt-value)
+  (export smt-models smt-gen)
 
-\\ Read a variable's integer value from a model alist [[Var | Val] ...].
-(define smt-value
-  Var Model -> (let Found (assoc Var Model)
-                 (if (cons? Found) (tl Found) (error "prop: ~S not in SMT model" Var))))
-
-\\ Extract an alist [[Var | Val] ...] from an smt.model.
+\\ An smt.model of Vars alone, [[Var Val] ...], which smt.integer reads.
 (define extract-model
   _ [] -> []
-  M [V | Vs] -> [[V | (smt.integer M V)] | (extract-model M Vs)])
+  M [V | Vs] -> [[V (smt.integer M V)] | (extract-model M Vs)])
 
 \\ A blocking clause forbidding the exact assignment Model on Vars: [or [not [= V1 Val1]] ...].
 (define block-clause
   [] -> false
-  [[V | Val]] -> [not [= V Val]]
-  Model -> [or | (map (/. Pair [not [= (hd Pair) (tl Pair)]]) Model)])
+  [[V Val]] -> [not [= V Val]]
+  Model -> [or | (map (/. Pair [not [= (hd Pair) (hd (tl Pair))]]) Model)])
 
 \\ Try a random bound nudge on one variable ([>= V Target] or [<= V Target]) to spread models
 \\ across the feasible region; if unsat/unknown under the nudge, fall back to the base formulas.
@@ -57,7 +52,7 @@
             (collect-models [Block | Formulas] Vars (- N 1) RestSamples (+ Idx 1) [M | Acc]))
           (reverse Acc))))
 
-\\ A prop generator that yields diverse satisfying models [[Var | Val] ...] for Formulas over Vars.
+\\ A prop generator that yields diverse satisfying models [[Var Val] ...] for Formulas over Vars.
 \\ Generates up to PoolSize models once when the generator is constructed, then selects among them
 \\ via choice-stream draws (so shrinking moves toward earlier, simpler models).
 (define smt-gen
@@ -67,9 +62,7 @@
          Max (- (length Pool) 1)
       (/. S (nth (+ (draw-nat S Max) 1) Pool))))
 
-\\ A model is an alist [[Var | Val] ...], which typed code reads only through smt-value: smt-model.
-(declare smt-value [symbol --> [smt-model --> fixnum]])
-(declare smt-models [[list smt.formula] --> [[list symbol] --> [fixnum --> [fixnum --> [list smt-model]]]]])
-(declare smt-gen [[list smt.formula] --> [[list symbol] --> [fixnum --> [choices --> smt-model]]]])
+(declare smt-models [[list smt.formula] --> [[list symbol] --> [fixnum --> [fixnum --> [list smt.model]]]]])
+(declare smt-gen [[list smt.formula] --> [[list symbol] --> [fixnum --> [choices --> smt.model]]]])
 
 )
