@@ -21,3 +21,15 @@
   F Offset End V -> (error "~A: ~A to ~A is outside a view of ~A bytes" F Offset End (buffer.length V)))
 
 (declare codec.refuse [symbol --> [fixnum --> [fixnum --> [buffer.view --> A]]]])
+
+\\ What begins and ends what defcodec makes: that each codec the declaration names has loaded, and that
+\\ this one has.
+(define codec.%needs
+  C E -> (if (shen-jit.property E codec.loaded false) C (error "defcodec: ~A names ~A, whose declaration did not load" C E)))
+
+(declare codec.%needs [symbol --> [symbol --> symbol]])
+
+(define codec.%loaded
+  C -> (do (put C codec.loaded true) C))
+
+(declare codec.%loaded [symbol --> symbol])

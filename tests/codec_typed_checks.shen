@@ -1,5 +1,5 @@
 \\ What the typed consumers of tests/codec_typed.shen compute, over bytes made here, and that a codec in a module
-\\ that does not ask for refine (tests/codec_plain.shen) is defined as without it.
+\\ that does not ask for buffer's contracts (tests/codec_plain.shen) is defined as without refine.
 
 (set codec-typed.*passed* 0)
 (set codec-typed.*failed* 0)

@@ -670,8 +670,8 @@ which inline where they are called, a way to write a whole layout in packed stor
 
 [Binary codecs](https://github.com/tizoc/shen-jit/blob/main/docs/codec.md): the module `codec` declares records whose
 fields follow one another, with lengths, counts and tags that earlier fields give, and defines a struct of each, a
-`validate` that allocates nothing, `parse`, `write!` and `encode`. Where a module asks for `refine`, they are proved
-to stay in their views, and so are loops over them (experimental).
+`validate` that allocates nothing, `parse`, `write!` and `encode`. Where a module asks for buffer's contracts, `refine`
+proves they stay in their views, and so do loops over them (experimental).
 
 [JSON](https://github.com/tizoc/shen-jit/blob/main/docs/json.md): `lib/json.shen` decodes JSON from views and encodes
 it into them, with strict UTF-8, numbers kept as written until converted exactly, and limits on what it reads and

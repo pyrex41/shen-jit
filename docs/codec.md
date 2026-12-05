@@ -4,7 +4,7 @@
 the one before it ended: lengths, counts and tags that earlier fields give, byte ranges, nested records, repeats and
 alternatives. For each it defines a [struct](structs.md) of the record, a `validate` that finds where a record ends
 and allocates nothing, a `parse` that gives the struct, and `write!` and `encode`, over [byte views](buffers.md).
-Where the module that declares it asks for [`refine`](refine.md), these are checked with contracts as the code is,
+Where the module that declares it asks for buffer's contracts, [`refine`](refine.md) checks these as it checks the code,
 so that every read, slice and write is proved inside its view, and so is a caller's loop over them (experimental).
 Its module is `codec`. For fixed headers with fields narrower than a byte, use [layouts](layout.md).
 
@@ -43,8 +43,11 @@ cut short by a byte it is not whole.
 
 A length or count is an integer, an integer field before it, `fx+` or `fx-` of those, or `fx*` by a constant, a
 mask (`shen-jit.bit-and` by 2^k - 1, up to 32 bits) or `shen-jit.shift-right` by a constant of those, which keeps it
-within what [smt](smt.md) decides. A tag is an integer field before the switch. A codec a field names is one declared
-before it. A switch's values are integers, and its codecs distinct, as its value is told by the codec of the record.
+within what [smt](smt.md) decides. Over what the kinds of the fields it names hold, it and each step on the way to it
+must fit a fixnum, and it cannot always be below 0: `(fx* n 1000000000000)` of a `u32-be` is refused, while one that
+is below 0 for some bytes is tested as they are read. A tag is an integer field before the switch. A codec a field
+names is one declared before it. A switch's values are integers that its tag's kind holds, and its codecs distinct,
+as its value is told by the codec of the record.
 
 Options follow the arguments, each at most once:
 
@@ -111,10 +114,16 @@ A field cannot be named `_`, or as a definition the codec makes (`make`, `valida
 or twice. A repeat of a codec that can take no bytes needs `(max N)`, and a `repeat-bytes` needs records of at least
 one byte, which end it. A declaration that breaks these is refused as it expands, naming the codec and field.
 
+A file is expanded whole before it loads, so a codec is known to those declared after it as it expands. One whose load
+fails, as a type error does, is known but not all defined, and a declaration that names it fails as it loads:
+`defcodec: wrap names item, whose declaration did not load`.
+
 ## With refine
 
-Under `(tc +)`, where `refine` is loaded and the module loading the declaration requires it, through others or not, or
-in the REPL, where no module is loading, the definitions are `define-checked`. `validate` is
+Under `(tc +)`, where buffer's contracts bind, against which `refine` proves the reads, the definitions are
+`define-checked`: where the module loading the declaration requires `buffer/contracts` itself, or, in the REPL, where
+no module is loading, once that is loaded. A module that requires `refine` and not those gets plain definitions, as
+it would prove nothing of their reads. `validate` is
 
 ```shen
 {V : buffer.view --> Offset : fixnum --> R : fixnum}
@@ -155,5 +164,6 @@ end before it goes on. Elsewhere the definitions are plain typed ones, and the c
 ## In namespaces
 
 In a namespace, `(import codec defcodec)`. A codec's name is then the namespace's, as a struct's is, and so are the
-codecs it names; its field names and the words of the declaration stay as written. A codec whose name is already a
+codecs it names, even where a field has that name too; its field names and the words of the declaration stay as
+written. A codec whose name is already a
 global function, as `tl` is, needs `(shadow Name)`, as a struct does.

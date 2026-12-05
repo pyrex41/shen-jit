@@ -17,7 +17,7 @@
 \\ and validate-within and parse-within, which take where the record must end by. length says how long
 \\ data is, and nothing else, so it is not stored: (png-chunk.length C) is data's length, and is written
 \\ so. Every read is after a test that the bytes are there, written as a subtraction that cannot
-\\ overflow: (fx<= Width (fx- End P)). Under (tc +), where the module asks for refine, the definitions
+\\ overflow: (fx<= Width (fx- End P)). Under (tc +), where buffer's contracts bind, the definitions
 \\ are define-checked, with what they need and promise, so that refine proves every read, slice and
 \\ write inside its view, and a caller's loop over validate. docs/codec.md has the fields.
 
@@ -115,7 +115,20 @@
                      _ (put Name codec.fields Fields)
                      _ (put Name codec.checked (value codec.*checked*))
                      _ (put Name codec.min-size (codec.min-size Fields))
-                  [package null [] | (codec.definitions Name Fields)]))
+                     _ (put Name codec.loaded false)
+                  [package null [] | (append (codec.needs Name Fields) (codec.definitions Name Fields) [[codec.%loaded Name]])]))
+
+\\ A file is expanded whole before it loads, so a codec is known to those after it as it expands. What
+\\ a record holds must also have loaded, as one whose load failed has not all its definitions.
+(define codec.needs
+  C Fields -> (mapcan (/. F (map (/. E [codec.%needs C E]) (codec.held (codec.field.shape F)))) Fields))
+
+(define codec.held
+  [codec E] -> [E]
+  [repeat _ E] -> [E]
+  [repeat-bytes _ E] -> [E]
+  [switch _ Alternatives] -> (map (/. A (hd (tl A))) Alternatives)
+  _ -> [])
 
 (define codec.spec-name
   C [F Colon Kind | _] -> F where (and (= Colon (intern ":")) (symbol? F) (not (variable? F)))
@@ -156,12 +169,14 @@
   C F Kind Options _ -> [[scalar Kind] | Options] where (codec.scalar? Kind)
   C F const [Text] _ -> [[magic (codec.bytes-of Text) Text]] where (and (string? Text) (not (= Text "")))
   C F const [K Value] _ -> [[const K Value]]
-    where (and (codec.integer? K) (integer? Value) (<= (hd (codec.range K)) Value) (<= Value (hd (tl (codec.range K)))))
+    where (and (codec.integer? K) (shen-jit.fixnum? Value) (<= (hd (codec.range K)) Value) (<= Value (hd (tl (codec.range K)))))
   C F const Args _ -> (error "defcodec: ~A.~A is (const Text) or (const Kind Value), with a value that fits, not ~R" C F Args)
-  C F bytes [Length | Options] Earlier -> [[bytes (codec.linear C F Length Earlier)] | Options]
-  C F repeat [Count E | Options] Earlier -> [[repeat (codec.linear C F Count Earlier) (codec.known C F E)] | Options]
-  C F repeat-bytes [Length E | Options] Earlier -> [[repeat-bytes (codec.linear C F Length Earlier) (codec.known C F E)] | Options]
-  C F switch [Tag | Alternatives] Earlier -> [[switch (codec.tag C F Tag Earlier) (codec.alternatives C F Alternatives [] [])]]
+  C F bytes [Length | Options] Earlier -> [[bytes (codec.formula C F Length Earlier)] | Options]
+  C F repeat [Count E | Options] Earlier -> [[repeat (codec.formula C F Count Earlier) (codec.known C F E)] | Options]
+  C F repeat-bytes [Length E | Options] Earlier -> [[repeat-bytes (codec.formula C F Length Earlier) (codec.known C F E)] | Options]
+  C F switch [Tag | Alternatives] Earlier
+  -> (let T (codec.tag C F Tag Earlier)
+       [[switch T (codec.alternatives C F (codec.kind-of T Earlier) Alternatives [] [])]])
   C F Kind [] _ -> [[codec (codec.known C F Kind)]]
   C F Kind _ _ -> (error "defcodec: ~A.~A is of ~A, which is no scalar, const, bytes, repeat, repeat-bytes, switch or codec" C F Kind))
 
@@ -178,36 +193,71 @@
     where (and (value codec.*checked*) (not (get E codec.checked)))
   _ _ E -> E)
 
-\\ A length or count: an integer, an integer field before it, sums and differences of those, and
-\\ products, masks and shifts to the right of those by a constant, which keeps it within what smt decides.
+\\ A length or count that some values of the fields it names make 0 or more, and that fits a fixnum, as
+\\ each step on the way to it does: generic arithmetic over the least and greatest values raises where
+\\ one would not.
+(define codec.formula
+  C F X Earlier
+  -> (let Formula (codec.linear C F X Earlier)
+          Span (trap-error (codec.span Formula Earlier)
+                           (/. E (error "defcodec: ~A.~A has ~R, which may not fit a fixnum" C F X)))
+       (if (< (hd (tl Span)) 0)
+           (error "defcodec: ~A.~A has ~R, which is below 0 whatever is read" C F X)
+           Formula)))
+
+\\ An integer, an integer field before it, sums and differences of those, and products, masks and
+\\ shifts to the right of those by a constant, which keeps it within what smt decides.
 (define codec.linear
-  _ _ N _ -> N where (integer? N)
+  _ _ N _ -> N where (shen-jit.fixnum? N)
   C F X Earlier -> X where (element? X (map (fn codec.field.name) (codec.integers Earlier)))
   C F [Op A B] Earlier -> [Op (codec.linear C F A Earlier) (codec.linear C F B Earlier)] where (element? Op [fx+ fx-])
-  C F [fx* N B] Earlier -> [fx* N (codec.linear C F B Earlier)] where (integer? N)
-  C F [fx* A N] Earlier -> [fx* (codec.linear C F A Earlier) N] where (integer? N)
+  C F [fx* N B] Earlier -> [fx* N (codec.linear C F B Earlier)] where (shen-jit.fixnum? N)
+  C F [fx* A N] Earlier -> [fx* (codec.linear C F A Earlier) N] where (shen-jit.fixnum? N)
   C F [shen-jit.bit-and A N] Earlier -> [shen-jit.bit-and (codec.linear C F A Earlier) N] where (codec.mask? N)
   C F [shen-jit.shift-right A N] Earlier -> [shen-jit.shift-right (codec.linear C F A Earlier) N]
-    where (and (integer? N) (>= N 0) (<= N 32))
+    where (and (shen-jit.fixnum? N) (>= N 0) (<= N 32))
   C F X _ -> (error "defcodec: ~A.~A has ~R, which is not an integer field before it, a constant, fx+ or fx- of those, or fx*, a mask or a shift to the right by a constant" C F X))
+
+\\ The least and the greatest value of a formula, from what each field's kind holds.
+(define codec.span
+  N _ -> [N N] where (shen-jit.fixnum? N)
+  [Op A B] Fs -> (codec.span-of Op (codec.span A Fs) (codec.span B Fs)) where (element? Op [fx+ fx-])
+  [fx* N B] Fs -> (codec.scaled N (codec.span B Fs)) where (shen-jit.fixnum? N)
+  [fx* A N] Fs -> (codec.scaled N (codec.span A Fs))
+  [shen-jit.bit-and A N] Fs -> (do (codec.span A Fs) [0 N])
+  [shen-jit.shift-right A N] Fs -> (map (/. X (shen-jit.shift-right X N)) (codec.span A Fs))
+  X Fs -> (codec.range (codec.kind-of X Fs)))
+
+(define codec.span-of
+  fx+ [A B] [C D] -> [(+ A C) (+ B D)]
+  fx- [A B] [C D] -> [(- A D) (- B C)])
+
+(define codec.scaled
+  N [A B] -> (if (>= N 0) [(* N A) (* N B)] [(* N B) (* N A)]))
+
+(define codec.kind-of
+  X [F | Fs] -> (if (= (codec.field.name F) X) (hd (tl (codec.field.shape F))) (codec.kind-of X Fs)))
 
 \\ Ones, up to 32 of them, which refine reads as a remainder.
 (define codec.mask?
-  N -> (and (integer? N) (> N 0) (<= N 4294967295) (= 0 (shen-jit.bit-and N (+ N 1)))))
+  N -> (and (shen-jit.fixnum? N) (> N 0) (<= N 4294967295) (= 0 (shen-jit.bit-and N (+ N 1)))))
 
 (define codec.tag
   C F Tag Earlier -> Tag where (element? Tag (map (fn codec.field.name) (codec.integers Earlier)))
   C F Tag _ -> (error "defcodec: ~A.~A switches on ~R, which is not an integer field before it" C F Tag))
 
+\\ Each (Value Codec), of a tag of kind K.
 (define codec.alternatives
-  C F [] [] _ -> (error "defcodec: ~A.~A is a switch with no alternatives" C F)
-  _ _ [] Seen _ -> (reverse Seen)
-  C F [[Value E] | Alternatives] Seen Codecs
-  -> (cases (not (integer? Value)) (error "defcodec: ~A.~A has an alternative for ~R, which is not an integer" C F Value)
+  C F _ [] [] _ -> (error "defcodec: ~A.~A is a switch with no alternatives" C F)
+  _ _ _ [] Seen _ -> (reverse Seen)
+  C F K [[Value E] | Alternatives] Seen Codecs
+  -> (cases (not (shen-jit.fixnum? Value)) (error "defcodec: ~A.~A has an alternative for ~R, which is not an integer" C F Value)
+            (or (< Value (hd (codec.range K))) (> Value (hd (tl (codec.range K)))))
+            (error "defcodec: ~A.~A has an alternative for ~A, which a ~A cannot hold" C F Value K)
             (element? Value (map (fn hd) Seen)) (error "defcodec: ~A.~A has two alternatives for ~A" C F Value)
             (element? E Codecs) (error "defcodec: ~A.~A has ~A for two values, and a switch's value is told by its codec" C F E)
-            true (codec.alternatives C F Alternatives [[Value (codec.known C F E)] | Seen] [E | Codecs]))
-  C F [X | _] _ _ -> (error "defcodec: ~A.~A has ~R, which is not (Value Codec)" C F X))
+            true (codec.alternatives C F K Alternatives [[Value (codec.known C F E)] | Seen] [E | Codecs]))
+  C F _ [X | _] _ _ -> (error "defcodec: ~A.~A has ~R, which is not (Value Codec)" C F X))
 
 (define codec.integers
   Fields -> (mapcan (/. F (if (codec.integer-field? F) [F] [])) Fields))
@@ -225,7 +275,7 @@
                        (cases (empty? Found) none
                               (cons? (tl Found)) (error "defcodec: ~A.~A has (~A ...) twice" C F Key)
                               (and (= Key where) (= (length (hd Found)) 2)) (hd (tl (hd Found)))
-                              (and (= (length (hd Found)) 2) (integer? (hd (tl (hd Found))))) (hd (tl (hd Found)))
+                              (and (= (length (hd Found)) 2) (shen-jit.fixnum? (hd (tl (hd Found))))) (hd (tl (hd Found)))
                               true (error "defcodec: ~A.~A has ~R, where (~A ~A) is expected" C F (hd Found) Key
                                           (if (= Key where) "Test" "Integer")))))
 
@@ -315,8 +365,8 @@
   F [switch _ Alternatives] -> (codec.smallest (map (/. A (get (hd (tl A)) codec.min-size)) Alternatives)))
 
 (define codec.at-least
-  N _ -> N where (integer? N)
-  _ F -> (let Min (codec.field.min F) (if (integer? Min) (if (> Min 0) Min 0) 0)))
+  N _ -> N where (shen-jit.fixnum? N)
+  _ F -> (let Min (codec.field.min F) (if (shen-jit.fixnum? Min) (if (> Min 0) Min 0) 0)))
 
 (define codec.smallest
   [X] -> X
@@ -328,7 +378,7 @@
 
 (define codec.check-repeat
   C F [repeat N E] -> (error "defcodec: ~A.~A repeats ~A, which can take no bytes, so it needs (max N)" C (codec.field.name F) E)
-    where (and (= 0 (get E codec.min-size)) (not (integer? N)) (= (codec.field.max F) none))
+    where (and (= 0 (get E codec.min-size)) (not (shen-jit.fixnum? N)) (= (codec.field.max F) none))
   C F [repeat-bytes _ E] -> (error "defcodec: ~A.~A repeats ~A over bytes, and an element that takes none would not end it" C (codec.field.name F) E)
     where (= 0 (get E codec.min-size))
   _ _ _ -> true)
@@ -348,22 +398,16 @@
 (define codec.helper
   C F Suffix -> (intern (@s (str C) "." (str F) ".%" Suffix)))
 
-\\ Whether refine checks what is made here: under (tc +), with refine loaded and asked for, by the
-\\ module that is loading or one it requires, or by no module, as in the REPL.
+\\ Whether refine checks what is made here: under (tc +), where buffer's contracts bind, against which
+\\ it proves the reads, slices and writes: in the module that is loading if that requires
+\\ buffer/contracts itself, and everywhere if no module is, as in the REPL.
 (define codec.refine?
-  -> (and (tc?) (element? refine (shen-jit.module.loaded-list))
-          (codec.asks? (shen-jit.module.loading-list))))
+  -> (and (tc?) (element? buffer/contracts (shen-jit.module.loaded-list))
+          (codec.bound? (shen-jit.module.loading-list))))
 
-(define codec.asks?
+(define codec.bound?
   [] -> true
-  [Here | _] -> (codec.reaches? [Here] []))
-
-(define codec.reaches?
-  [] _ -> false
-  [refine | _] _ -> true
-  [M | Ms] Seen -> (codec.reaches? Ms Seen) where (element? M Seen)
-  [M | Ms] Seen -> (let Requires (assoc M (shen-jit.module.requires-list))
-                     (codec.reaches? (append Ms (if (empty? Requires) [] (tl Requires))) [M | Seen])))
+  [Here | _] -> (element? buffer/contracts (assoc Here (shen-jit.module.requires-list))))
 
 \\ A definition: define-checked with its contract where refine checks, define otherwise. A signature
 \\ is a list of [Name Type], Name none where nothing is said of it, the result last.
@@ -537,8 +581,8 @@
 
 (define codec.encoded-size
   C Fields -> (let Parts (map (/. F (codec.size-of C F (codec.field.shape F))) Fields)
-                   Constant (codec.total (mapcan (/. P (if (integer? P) [P] [])) Parts))
-                   Rest (mapcan (/. P (if (integer? P) [] [P])) Parts)
+                   Constant (codec.total (mapcan (/. P (if (shen-jit.fixnum? P) [P] [])) Parts))
+                   Rest (mapcan (/. P (if (shen-jit.fixnum? P) [] [P])) Parts)
                 (codec.definition (codec.name C "encoded-size") [[none C] [(protect R) fixnum]] [] [[fx<= 0 (protect R)]]
                   [(protect Rec) -> (codec.sum Constant Rest)])))
 
@@ -646,7 +690,7 @@
            -1])
   C Env F [bytes N] P Next
   -> (let Q (codec.position) [if (codec.room N P (protect End)) [let Q (codec.at P N) (Next Q)] -1])
-    where (and (integer? N) (= [(codec.field.min F) (codec.field.max F)] [none none]))
+    where (and (shen-jit.fixnum? N) (= [(codec.field.min F) (codec.field.max F)] [none none]))
   C Env F [bytes N] P Next
   -> (let Q (codec.position) L (gensym (protect L))
        [let L (codec.subst Env N)
@@ -788,7 +832,7 @@
   C Env F [bytes N] P Next
   -> (let Q (codec.position) X (codec.field.var F)
        [if (codec.room N P (protect End)) [let X [buffer.slice (protect V) P N] Q (codec.at P N) (Next Q)] (codec.short C F P)])
-    where (and (integer? N) (= [(codec.field.min F) (codec.field.max F)] [none none]))
+    where (and (shen-jit.fixnum? N) (= [(codec.field.min F) (codec.field.max F)] [none none]))
   C Env F [bytes N] P Next
   -> (let Q (codec.position) X (codec.field.var F) L (gensym (protect L))
        [let L (codec.subst Env N)
@@ -1011,9 +1055,15 @@
   Specs -> (mapcan (/. S (if (and (cons? S) (symbol? (hd S))) [(hd S)] [])) Specs))
 
 (define codec.protect-spec
-  [F Colon Kind | Args] Names -> [[protect F] [protect Colon] (codec.protect-kind Kind)
-                                  | (map (/. A (codec.protect-names A Names)) Args)]
+  [F Colon Kind | Args] Names -> [[protect F] [protect Colon] (codec.protect-kind Kind) | (codec.protect-args Kind Args Names)]
   Spec _ -> Spec)
+
+\\ Where a codec is named, the namespace's name, though a field have it too.
+(define codec.protect-args
+  K [N E | Options] Names -> [(codec.protect-names N Names) E | (codec.protect-names Options Names)]
+    where (element? K [repeat repeat-bytes])
+  switch [Tag | Alternatives] Names -> [(codec.protect-names Tag Names) | Alternatives]
+  _ Args Names -> (codec.protect-names Args Names))
 
 (define codec.protect-kind
   K -> [protect K] where (codec.word? K)

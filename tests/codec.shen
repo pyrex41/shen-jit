@@ -246,7 +246,13 @@
                    "defcodec: bad.b tests c, which is not this field or a scalar before it"
                    "defcodec: bad.a is not an integer, so it has no (min N) or (max N); (where Test) tests it"
                    "defcodec: bad has a field named _, and fields that are padding are not in this version"
-                   "defcodec: bad.a is (const Text) or (const Kind Value), with a value that fits, not (u8 256)"]
+                   "defcodec: bad.a is (const Text) or (const Kind Value), with a value that fits, not (u8 256)"
+                   "defcodec: bad.a has -4, which is below 0 whatever is read"
+                   "defcodec: bad.b has (fx- (shen-jit.bit-and a 3) 4), which is below 0 whatever is read"
+                   "defcodec: bad.b has (fx* a 1000000000000), which may not fit a fixnum"
+                   "defcodec: bad.b has (shen-jit.bit-and (fx* a 1000000000000) 255), which may not fit a fixnum"
+                   "defcodec: bad.b has an alternative for 300, which a u8 cannot hold"
+                   "defcodec: bad.a has 5.0, which is not an integer field before it, a constant, fx+ or fx- of those, or fx*, a mask or a shift to the right by a constant"]
                   [(codec-test.error (freeze (macroexpand [defcodec bad [a : u8] [a : u8]])))
                    (codec-test.error (freeze (macroexpand [defcodec bad [validate : u8]])))
                    (codec-test.error (freeze (macroexpand [defcodec bad [a : u8] [b : bytes [fx* a a]]])))
@@ -259,7 +265,22 @@
                    (codec-test.error (freeze (macroexpand [defcodec bad [a : u8] [b : u8 [where [fx< b c]]] [c : u8]])))
                    (codec-test.error (freeze (macroexpand [defcodec bad [a : f64-le [max 3]]])))
                    (codec-test.error (freeze (macroexpand [defcodec bad [(intern "_") : u8]])))
-                   (codec-test.error (freeze (macroexpand [defcodec bad [a : const u8 256]])))])
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : const u8 256]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : repeat -4 ping]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : u8] [b : bytes [fx- [shen-jit.bit-and a 3] 4]]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : u32-be] [b : bytes [fx* a 1000000000000]]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : u32-be] [b : bytes [shen-jit.bit-and [fx* a 1000000000000] 255]]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : u8] [b : switch a [300 ping]]])))
+                   (codec-test.error (freeze (macroexpand [defcodec bad [a : bytes (* 2.5 2)]])))])
+
+\\ A file is expanded whole before it loads, so a codec is known to those after it as it expands. One that
+\\ names it fails as it loads where its load did not end, as one expanded here and never loaded.
+(codec-test.check "a codec names only codecs that loaded"
+                  ["defcodec: codec-test.user names codec-test.unloaded, whose declaration did not load" "no error"]
+                  [(codec-test.error (freeze (let _ (macroexpand [defcodec codec-test.unloaded [a : u8]])
+                                                 (map (fn eval) (tl (tl (tl (macroexpand [defcodec codec-test.user
+                                                                                           [b : codec-test.unloaded]]))))))))
+                   (codec-test.error (freeze (eval (nth 4 (macroexpand [defcodec codec-test.user [b : png-chunk]])))))])
 
 \\ A codec that refine checks names only codecs it checked, as it could prove nothing of the others: one declared
 \\ here, under (tc -), is not, and with refine loaded one declared under (tc +) refuses it.
@@ -269,10 +290,34 @@
      Got (codec-test.error (freeze (macroexpand [defcodec codec-test.nesting [b : codec-test.unchecked]])))
      _ (tc -)
   (codec-test.check "a checked codec names only checked ones"
-                    (if (element? refine (shen-jit.module.loaded-list))
+                    (if (element? buffer/contracts (shen-jit.module.loaded-list))
                         "defcodec: codec-test.nesting.b names codec-test.unchecked, which refine did not check, so it cannot prove what this one calls of it"
                         "no error")
                     Got))
+
+\\ ---------------------------------------------------------------------------
+\\ In a namespace, a codec that a field's name is also names the namespace's codec, and the field stays as written.
+
+(shen.x.namespace codec-ns (import codec defcodec)
+  (defcodec item (x : u8))
+  (defcodec wrap (item : u8) (xs : repeat item item)))
+
+(let V (codec-test.view [2 7 9 4])
+     W (codec-test.got (codec-ns.wrap.parse V 0))
+  (codec-test.check "a namespace's codec named as a field is" [3 ok 3 2 [7 9]]
+                    [(codec-ns.wrap.validate V 0) (hd W) (nth 3 W) (codec-ns.wrap.item (hd (tl W)))
+                     (map (fn codec-ns.item.x) (codec-ns.wrap.xs (hd (tl W))))]))
+
+\\ ---------------------------------------------------------------------------
+\\ Doubles that are not finite, and -0.0, encode to the bytes they were parsed from.
+
+(define codec-test.again
+  V -> (codec-test.encoded (result.bind (point.parse V 0) (/. P (point.encode (fst P))))))
+
+(let Infinities [0 0 0 0 0 0 240 127 0 0 0 0 0 0 240 255 0 0 0 1]
+     Others [0 0 0 0 0 0 248 127 0 0 0 0 0 0 0 128 255 255 255 255]
+  (codec-test.check "doubles that are not finite" [[ok Infinities] [ok Others]]
+                    [(codec-test.again (codec-test.view Infinities)) (codec-test.again (codec-test.view Others))]))
 
 (if (= (value codec-test.*failed*) 0)
     (output "~A passed, 0 failed~%" (value codec-test.*passed*))

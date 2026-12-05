@@ -7938,8 +7938,9 @@ The two facts that conditions on the network code lacked.
 - **Built:** `lib/codec`, `defcodec` over byte views. Fields are integers of either order, doubles and 64-bit words,
   constants, byte ranges, nested records, repeats and alternatives, with lengths, counts and tags that earlier fields
   give. Each codec gets a struct, `validate`, `parse`, `encoded-size`, `write!` and `encode`, and `validate-within`
-  and `parse-within`, which take an end. They are `define-checked` under `(tc +)` where `refine` is loaded and the
-  loading module requires it, through others or not, or in the REPL; elsewhere they are plain typed definitions.
+  and `parse-within`, which take an end. They are `define-checked` under `(tc +)` where buffer's contracts bind: in a
+  module that requires `buffer/contracts` itself, or in the REPL once that is loaded; elsewhere they are plain typed
+  definitions.
   `buffer` gained `u16-le`, `u32-le`, `s32-be`, `s32-le` and `f64-le`, with their stores, contracts and ranges.
 - **Measured:** 4 MB of 65,536 PNG chunks of 64 bytes, counted by a loop in a typed module, three runs of each mode in
   turn, in ns a chunk:
@@ -7971,8 +7972,8 @@ The two facts that conditions on the network code lacked.
     `where`, as the kernel adds `P : verified` for a clause's guard and not for `if`, and a codec in two unions could
     loop again.
   - 64-bit words are two 32-bit reads in `codec`, not accessors in `buffer`, which nothing else needs yet.
-  - Checked definitions only where the loading module asks for `refine`, not wherever it is loaded. A contract binds
-    the modules that ask for it, so a module that does not would get contracts it cannot see, and what a library's
+  - Checked definitions only where buffer's contracts bind, not wherever `refine` is loaded. A contract binds the
+    modules that ask for it, so a module that does not would get contracts it cannot see, and what a library's
     codecs became would depend on what was loaded before it. A checked codec names only checked ones, refused as it
     expands, as `refine` could prove nothing of what it calls of the others.
   - The module does not require `option`, which nothing in it uses.
@@ -7992,6 +7993,31 @@ The two facts that conditions on the network code lacked.
   `validate` and `parse` agreeing on records cut short, changed or after junk, about half of them whole, and on random
   bytes from every offset; and `write!` agreeing with `encode`. A planted `validate` that ignores its end fails two of
   them, shrunk to a view of one byte.
+- **Reviewed the same day.** Of a review's findings, seven held, each reproduced first, and are fixed:
+  - A length or count that was a constant below 0 was taken, and its test skipped: `(bytes -4)` gave `validate` 1, and
+    a repeat of -1 a smallest size of -1. One that is below 0 whatever is read is now refused.
+  - A formula could overflow on what it read: `(fx* n 1000000000000)` of a `u32-be` raised "integer overflow" in
+    `validate` and `parse`. As it expands, generic arithmetic gives the least and greatest value of each step from what
+    the kinds of its fields hold, and raises where one would not fit a fixnum, which refuses the declaration. Shifts
+    are arithmetic and a mask gives from 0 to itself, so the ends bound what they give.
+  - Numbers in a declaration were tested with `integer?`, true of a computed 5.0; `shen-jit.fixnum?` is not. Only a
+    macro that computes a declaration can give one, as the reader reads 5.0 as 5.
+  - A switch took values its tag cannot hold, as 300 of a `u8`.
+  - In a namespace, a field named as a codec kept that codec's name from the namespace where `repeat`, `repeat-bytes`
+    and `switch` named it, which then named no codec. A field's name is kept now only where a value stands.
+  - A codec whose load failed, as a type error does, stayed known, and one that named it failed with an error of its
+    own, `type error in rule 1 of p.user.encoded-size`, or an undefined function. A file is expanded whole before it
+    loads, so a codec cannot become known only once it has loaded without refusing those after it in its file. Each
+    expansion now begins by testing that the codecs it names have loaded, and ends by saying that it has.
+  - Codecs were checked where the loading module asked for `refine` through any other, but buffer's contracts bind only
+    a module that requires `buffer/contracts` itself. Without them a codec was proved against nothing, and an
+    unguarded `(buffer.u8 V 100)` beside it was accepted. They are checked now where those contracts bind.
+
+  Left: `encode` makes its view before `write!` tests the fields, so a record that fails to write costs one, as
+  failing is the rare case. Doubles that are not finite, and -0.0, encode to the bytes they were parsed from, and now
+  have a test. The 374 forms the test codecs expand to are as they were, apart from the new tests, and they loaded in
+  22.9 to 23.4 ms untyped and 36.5 to 39.7 typed, against 23.6 to 25.9 and 37.2 to 43.6 before, five runs of each in
+  turn. `make test-codec` takes 1.9 s.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
