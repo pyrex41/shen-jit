@@ -34,17 +34,12 @@ typedef int Native;
 #define INVALID_NATIVE (-1)
 extern char **environ;
 #endif
+#include "adapter.h"
 
 #define CHUNK 65536
 #define TEXT_LIMIT 1048576
 #define DATA_LIMIT 8388608
 #define ITEM_LIMIT 65536
-
-typedef struct {
-    int domain;
-    int64_t code;
-    const char *message;
-} Error;
 
 typedef struct {
     Native handle;
@@ -78,17 +73,6 @@ typedef struct {
     Stream streams[3];
 } Spawn;
 
-static Error native_error(int64_t code)
-{
-    return (Error){
-#ifdef _WIN32
-        2,
-#else
-        1,
-#endif
-        code, NULL};
-}
-
 static bool fail(Error *e, const char *message)
 {
     *e = (Error){3, 0, message};
@@ -98,20 +82,8 @@ static bool fail(Error *e, const char *message)
 /* This vector is distinct from every successful native result. */
 static shen_value error_result(shen_vm *vm, Error e)
 {
-    char text[1024] = "";
-    if (e.message)
-        snprintf(text, sizeof text, "%s", e.message);
-    else if (e.domain == 1)
-        snprintf(text, sizeof text, "%s", strerror((int)e.code));
-#ifdef _WIN32
-    else {
-        wchar_t wide[512];
-        DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-                                 (DWORD)e.code, 0, wide, 512, NULL);
-        if (!n || !WideCharToMultiByte(CP_UTF8, 0, wide, (int)n, text, sizeof text - 1, NULL, NULL))
-            snprintf(text, sizeof text, "Windows process error %lld", (long long)e.code);
-    }
-#endif
+    char text[1024];
+    error_text(e, text, sizeof text, "process");
     shen_value out = shen_make_vector(vm, 4, SHEN_NIL);
     if (out == SHEN_ERROR)
         return out;

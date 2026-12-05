@@ -8104,6 +8104,13 @@ share, and checked by the suites of each.
   database" and the isolate wrote the error as well; a new check says so. Best of five, three rounds alternated, a
   closure over 300 nodes in 4 parts 1.56 to 1.79 → 1.60 to 1.62 ms and over 40 nodes 0.27 to 0.32 → 0.26 to 0.27: the
   same. 28 lines fewer.
+- **One header for the fs and process adapters.** `lib/fs.c` and `lib/process.c` each defined the error their
+  replies carry and the constructor of a system error, wrote its text with `strerror` or `FormatMessageW`, and on
+  Windows converted between UTF-8 and UTF-16, fs in its path reader and `narrow`, process in `process-win.h`.
+  `lib/adapter.h` holds them once, as `static inline` functions, and `make` rebuilds both adapters when it changes. A
+  Windows message now ends where the conversion did, where the buffer's zeros ended it. Both build with `-Wall
+  -Wextra -Werror` here; the header's Windows branch was checked with `clang -fsyntax-only` against declarations of
+  the calls it makes, as no Windows compiler is at hand, so CI's Windows job is its first build there. 37 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

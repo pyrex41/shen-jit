@@ -15,42 +15,6 @@ static bool native_close(Native h)
     return !h || h == INVALID_HANDLE_VALUE || CloseHandle(h);
 }
 
-static wchar_t *wide_text(const char *text, Error *e)
-{
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
-    if (!n) {
-        *e = native_error(GetLastError());
-        return NULL;
-    }
-    wchar_t *out = malloc((size_t)n * sizeof *out);
-    if (!out)
-        fail(e, "cannot allocate UTF-16 arguments");
-    else if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, n)) {
-        *e = native_error(GetLastError());
-        free(out);
-        out = NULL;
-    }
-    return out;
-}
-
-static char *utf8_text(const wchar_t *text, Error *e)
-{
-    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
-    if (!n) {
-        *e = native_error(GetLastError());
-        return NULL;
-    }
-    char *out = malloc((size_t)n);
-    if (!out)
-        fail(e, "cannot allocate UTF-8 environment");
-    else if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, out, n, NULL, NULL)) {
-        *e = native_error(GetLastError());
-        free(out);
-        out = NULL;
-    }
-    return out;
-}
-
 static char **environment_copy(size_t *count, Error *e)
 {
     wchar_t *block = GetEnvironmentStringsW();

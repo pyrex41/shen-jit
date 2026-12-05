@@ -21,29 +21,14 @@
 #include <unistd.h>
 #define EXPORT __attribute__((visibility("default")))
 #endif
+#include "adapter.h"
 
-typedef struct {
-    int domain;
-    int64_t code;
-    const char *message;
-} Error;
 typedef struct {
     char *text;
 #ifdef _WIN32
     wchar_t *wide;
 #endif
 } Path;
-
-static Error native_error(int64_t code)
-{
-    return (Error){
-#ifdef _WIN32
-        2,
-#else
-        1,
-#endif
-        code, NULL};
-}
 
 static void free_path(Path *p)
 {
@@ -70,42 +55,18 @@ static bool read_path(shen_vm *vm, shen_value value, Path *p, Error *e)
     memcpy(p->text, text, n);
     p->text[n] = 0;
 #ifdef _WIN32
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p->text, -1, NULL, 0);
-    if (!count) {
-        *e = native_error(GetLastError());
-        return false;
-    }
-    p->wide = malloc((size_t)count * sizeof *p->wide);
-    if (!p->wide) {
-        *e = (Error){3, 0, "cannot allocate path"};
-        return false;
-    }
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p->text, -1, p->wide, count)) {
-        *e = native_error(GetLastError());
-        return false;
-    }
-#endif
+    p->wide = wide_text(p->text, e);
+    return p->wide != NULL;
+#else
     return true;
+#endif
 }
 
 /* Private reply: domain (0 success, 1 POSIX, 2 Win32, 3 library, 4 limit), code, message, payload. */
 static shen_value reply(shen_vm *vm, Error e, shen_value payload)
 {
-    char message[1024] = "";
-    if (e.message)
-        snprintf(message, sizeof message, "%s", e.message);
-    else if (e.domain == 1)
-        snprintf(message, sizeof message, "%s", strerror((int)e.code));
-#ifdef _WIN32
-    else if (e.domain == 2) {
-        wchar_t wide[512];
-        DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
-                                 (DWORD)e.code, 0, wide, 512, NULL);
-        if (!n ||
-            !WideCharToMultiByte(CP_UTF8, 0, wide, (int)n, message, sizeof message - 1, NULL, NULL))
-            snprintf(message, sizeof message, "Windows filesystem error %lld", (long long)e.code);
-    }
-#endif
+    char message[1024];
+    error_text(e, message, sizeof message, "filesystem");
     shen_root(vm, &payload);
     shen_value out = shen_make_vector(vm, 4, SHEN_NIL);
     if (out == SHEN_ERROR) {
@@ -122,25 +83,6 @@ static shen_value reply(shen_vm *vm, Error e, shen_value payload)
     shen_unroot(vm, 2);
     return text == SHEN_ERROR ? SHEN_ERROR : out;
 }
-
-#ifdef _WIN32
-/* A new UTF-8 copy of a wide string, or NULL with the error. */
-static char *narrow(const wchar_t *wide, Error *e)
-{
-    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, NULL, 0, NULL, NULL);
-    char *text = bytes ? malloc((size_t)bytes) : NULL;
-    if (!bytes)
-        *e = native_error(GetLastError());
-    else if (!text)
-        *e = (Error){3, 0, "cannot allocate path"};
-    else if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, bytes, NULL, NULL)) {
-        *e = native_error(GetLastError());
-        free(text);
-        text = NULL;
-    }
-    return text;
-}
-#endif
 
 EXPORT int shen_fs_abi(void)
 {
@@ -173,7 +115,7 @@ EXPORT shen_value shen_fs_resolve(shen_vm *vm, shen_value *args)
         else if (n >= size)
             e = (Error){3, 0, "current directory changed while resolving a path"};
         else
-            text = narrow(wide, &e);
+            text = utf8_text(wide, &e);
     }
     free(wide);
 #else
@@ -581,9 +523,9 @@ EXPORT shen_value shen_fs_real_path(shen_vm *vm, shen_value *args)
                 e = n ? (Error){4, 0, "resolved path is too long"} : native_error(GetLastError());
             else if (!wcsncmp(wide, L"\\\\?\\UNC\\", 8)) {
                 wide[6] = L'\\';
-                text = narrow(wide + 6, &e);
+                text = utf8_text(wide + 6, &e);
             } else
-                text = narrow(wide + (wcsncmp(wide, L"\\\\?\\", 4) ? 0 : 4), &e);
+                text = utf8_text(wide + (wcsncmp(wide, L"\\\\?\\", 4) ? 0 : 4), &e);
         }
         if (h != INVALID_HANDLE_VALUE && !CloseHandle(h) && !e.domain)
             e = native_error(GetLastError());

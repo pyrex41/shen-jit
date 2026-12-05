@@ -79,7 +79,7 @@ test-curl: $(BUILD)/shen-jit
 .PHONY: fs test-fs
 fs: $(FS_ADAPTER)
 
-$(FS_ADAPTER): lib/fs.c lib/build-fs.sh include/shen.h | $(BUILD)
+$(FS_ADAPTER): lib/fs.c lib/adapter.h lib/build-fs.sh include/shen.h | $(BUILD)
 	CC="$(CC)" CFLAGS="$(CFLAGS)" sh lib/build-fs.sh $@
 
 test-fs: $(BUILD)/shen-jit
@@ -106,7 +106,7 @@ test-shen-git: $(BUILD)/shen-jit
 .PHONY: process test-process
 process: $(PROCESS_ADAPTER)
 
-$(PROCESS_ADAPTER): lib/process.c lib/process-posix.h lib/process-win.h lib/build-process.sh include/shen.h | $(BUILD)
+$(PROCESS_ADAPTER): lib/process.c lib/adapter.h lib/process-posix.h lib/process-win.h lib/build-process.sh include/shen.h | $(BUILD)
 	CC="$(CC)" CFLAGS="$(CFLAGS)" sh lib/build-process.sh $@
 
 test-process: $(BUILD)/shen-jit
