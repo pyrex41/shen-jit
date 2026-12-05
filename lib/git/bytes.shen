@@ -36,6 +36,7 @@
 (define-foreign-procedure c-deflate adapter "shen_git_deflate" 3)
 (define-foreign-procedure c-inflate adapter "shen_git_inflate" 4)
 (define-foreign-procedure c-stat adapter "shen_git_stat" 1)
+(define-foreign-procedure c-utc-offset adapter "shen_git_utc_offset" 1)
 
 (define object-limit -> 134217728)
 (define pack-limit -> 536870912)

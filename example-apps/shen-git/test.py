@@ -509,7 +509,16 @@ def exercise_log(root):
     assert_git_equal(repo, "log", "--oneline")
     assert_git_equal(repo, "log", "--oneline", "side")
     assert_git_equal(repo, "log", "--oneline", "--first-parent")
-    print("PASS log order where commits share a time, and subjects of two lines")
+    # Without a date given, a commit records the local time zone's offset, as Git's does.
+    for zone, offset in (("IST-5:30", b"+0530"), ("NST3:30", b"-0330"), ("UTC0", b"+0000")):
+        local = {"TZ": zone, "GIT_AUTHOR_DATE": "", "GIT_COMMITTER_DATE": ""}
+        git(repo, "commit", "-q", "--allow-empty", "-m", "by git", env=local)
+        app(repo, "commit", "--allow-empty", "-m", "by shen-git", env=local)
+        for spec in ("HEAD~1", "HEAD"):
+            text = git(repo, "cat-file", "commit", spec)
+            for role in (b"author", b"committer"):
+                assert re.search(rb"^" + role + rb" .* \d+ " + re.escape(offset) + rb"$", text, re.M), (zone, text)
+    print("PASS log order where commits share a time, subjects of two lines, and the local time zone")
 
 
 def exercise_bases_and_export(root):

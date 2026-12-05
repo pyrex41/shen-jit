@@ -105,7 +105,9 @@ lets patterns name the outcomes without the prefix:
   `(git.fast-forward! Repo Spec)` moves the current branch to a descendant, and
   `(git.merge! Repo Spec Message)` also makes a three-way merge, which combines changes at distinct
   paths; a path that one side puts below a file of the other is a conflict.
-  `(git.commit! Repo Message AllowEmpty)` commits the index.
+  `(git.commit! Repo Message AllowEmpty)` commits the index, with the identity and dates of Git's
+  `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables or the config, and without a date the time now and
+  the local time zone's offset, as Git records them.
 - `(git.config-value Repo Key)` gives `[]` or `[Value]`, `[""]` for a key without a value.
   `(git.set-config! Repo Key Value)` writes a local `section.name` setting as Git does: in place of
   the key's setting, after the last of its section, or in a new section, and refuses a key with more

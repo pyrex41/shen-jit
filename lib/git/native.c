@@ -1,5 +1,7 @@
-/* SHA-1 and SHA-256 (FIPS 180-4), zlib, CRC32 and index stat data for the Git library. */
+/* SHA-1 and SHA-256 (FIPS 180-4), zlib, CRC32, index stat data and the local time zone for the Git
+   library. */
 #define _XOPEN_SOURCE 700
+#define _DEFAULT_SOURCE 1 /* tm_gmtoff, with glibc and musl */
 #define _DARWIN_C_SOURCE 1
 #include "shen.h"
 #include <errno.h>
@@ -8,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <zlib.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -214,6 +217,16 @@ EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
     unsigned char out[40];
     for (int i = 0; i < 10; i++) put32(out + 4 * i, fields[i]);
     return shen_make_bytes(vm, out, sizeof out);
+}
+
+/* The local time zone's offset from UTC at a time, in seconds east, which Git writes after the time. */
+EXPORT shen_value shen_git_utc_offset(shen_vm *vm, shen_value *args)
+{
+    SAME_API(vm);
+    struct tm local;
+    time_t t = shen_is_fixnum(args[0]) ? (time_t)shen_fixnum(args[0]) : 0;
+    if (!shen_is_fixnum(args[0]) || !localtime_r(&t, &local)) return shen_raise(vm, "git: invalid time");
+    return shen_make_fixnum((int64_t)local.tm_gmtoff);
 }
 
 EXPORT shen_value shen_git_crc32(shen_vm *vm, shen_value *args)

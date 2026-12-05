@@ -474,8 +474,17 @@
     (let Name (checked-identity "user.name" (config-identity Repo "user.name" (cn Role "_NAME")))
          Email (checked-identity "user.email" (config-identity Repo "user.email" (cn Role "_EMAIL")))
          Date (env (cn Role "_DATE"))
-         When (if (= Date "") (cn (str Time) " +0000") (git-date Date))
+         When (if (= Date "") (make-string "~A ~A" Time (zone-text (c-utc-offset Time))) (git-date Date))
       (make-string "~A <~A> ~A" Name Email When)))
+
+\\ An offset from UTC in seconds as Git writes it, +HHMM or -HHMM.
+(define zone-text
+  Offset -> (let Minutes (shen-jit.quotient (if (< Offset 0) (- 0 Offset) Offset) 60)
+                 Hours (shen-jit.quotient Minutes 60)
+              (make-string "~A~A~A" (if (< Offset 0) "-" "+") (two-digits Hours) (two-digits (- Minutes (* 60 Hours))))))
+
+(define two-digits
+  N -> (if (< N 10) (cn "0" (str N)) (str N)))
 
 (define git-date
   S ->
