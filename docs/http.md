@@ -259,11 +259,10 @@ input; error-response delivery is best effort in that case.
 ## Running the example
 
 [tools/http-echo.shen](../tools/http-echo.shen) serves `/health` as `ok`, echoes bounded bodies for common
-methods, and lets the encoder implement HEAD. Load the native libraries and run one connection:
+methods, and lets the encoder implement HEAD. Load it as a module and run one connection:
 
 ```sh
-shen-jit eval -m http/server \
-  -l tools/http-echo.shen -l one-request.shen
+shen-jit eval -m tools/http-echo.shenmod -l one-request.shen
 ```
 
 `one-request.shen` can contain:

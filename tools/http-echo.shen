@@ -1,5 +1,5 @@
 \\ One connected request, bounded bodies, Content-Length and Connection: close.
-\\ Load the HTTP server libraries before this example. No listener loop or task pool is created.
+\\ Load it with -m tools/http-echo.shenmod. No listener loop or task pool is created.
 
 (shen.x.namespace http-echo
   (use buffer)

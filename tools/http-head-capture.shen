@@ -1,5 +1,5 @@
 \\ A bounded one-connection header capture, useful before adding HTTP request semantics.
-\\ Load ffi/socket/buffer/io/deadline/clock/io-socket/http-head first. This sends no HTTP response.
+\\ Load it with -m tools/http-head-capture.shenmod. This sends no HTTP response.
 
 (shen.x.namespace http-head
   (import result ok err)

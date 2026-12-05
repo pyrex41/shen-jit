@@ -92,7 +92,8 @@ string literals (`"a+b"`) and regex strings (`"a+b"`) are never confused:
 | `(regex.capture-count R)` | Number of capture groups (including group 0) |
 | `(regex.match? R View)` / `match-string?` | Whole-input match (consistent with `grammar.match?`) |
 | `(regex.contains? R View)` / `contains-string?` | Whether `R` matches anywhere in the input |
-| `(regex.find R View)` / `find-from` / `find-string` | First leftmost-first match as `option.t (@p Start End)` |
+| `(regex.find R View)` / `find-string` | First leftmost-first match as `option.t (@p Start End)` |
+| `(regex.find-from R View Offset)` | The same from `Offset`, 0 through the view's length, with positions still from the view's start |
 | `(regex.find-all R View Limit)` / `find-all-string` | Up to `Limit` non-overlapping `(@p Start End)` matches |
 | `(regex.captures R View)` / `captures-string` | `option.t` of capture group spans `[Group0 Group1 ...]` |
 | `(regex.split R View Limit)` / `split-string` | Split on up to `Limit` matches |

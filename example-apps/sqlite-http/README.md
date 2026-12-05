@@ -1,8 +1,8 @@
 # SQLite HTTP counter service
 
 A complete small application over the public HTTP and SQLite libraries. It keeps named counters in a
-database file and returns JSON. Each admitted request owns its database connection and prepared
-statements; an increment runs in a transaction, so simultaneous requests do not lose updates.
+database file and returns JSON. One isolate owns the database and does each request's work in turn, an
+increment in a transaction, so simultaneous requests do not lose updates.
 
 Run from the repository root with a shared-capable Shen/JIT build and SQLite installed:
 
@@ -17,7 +17,7 @@ The service binds to `127.0.0.1`. Its defaults are 16 active connections, a 4096
 a 65536-byte response-body bound and a 1000 ms shutdown grace period. HTTP parsing, buffering,
 deadlines and connection management use our own I/O libraries. Kernel loading is used only to load code.
 The port argument is decimal 0..65535; zero selects a free port printed at startup. The database must be
-a dedicated file, rather than `:memory:`, because requests use separate connections.
+a dedicated file, rather than `:memory:`, as an export reads it through a connection of its own.
 
 ## Requests
 

@@ -20,6 +20,7 @@ transport EOF declaration. Failed captures and movement leave its position uncha
 | `buffer.make Storage Start End` | A view of Storage from owner-relative Start to End, refused unless 0 <= Start <= End; that Storage reaches End is checked at each access |
 | `buffer.slice V Start Count` | A subview relative to V, bounded by V rather than the whole owner |
 | `buffer.length V`, `buffer.owner V`, `buffer.offset V`, `buffer.end V` | Logical length, original owner and owner-relative start/exclusive end |
+| `buffer.index N`, `buffer.range Length Start Count` | The tests the operations make of their arguments, for code that takes its own: N if it is a fixnum of at least 0, and Start if Start and Count are such and Start + Count is at most Length, else the operations' errors |
 | `buffer.offset-at V I N` | Owner-relative offset of the N bytes at relative offset I, checked, for code that then stores into the owner itself, as `write-layout` does |
 | `buffer.u8 V I`, `buffer.u8-> V I Byte` | Checked relative byte access. A store returns V. |
 | `buffer.u16-be V I`, `buffer.u32-be V I` | Read an unsigned 16- or 32-bit fixnum in big-endian order at relative byte offset I |
@@ -45,8 +46,8 @@ for each byte.
 
 ## Bounded builders
 
-The private builder state uses a [managed struct](structs.md) for its limit, storage, length and sealed
-flag. The storage layout and public builder operations below keep their existing behavior.
+The private builder state is a [managed struct](structs.md) of its limit, its length and its storage, which
+`buffer.finish` takes from it.
 
 `buffer.builder Limit` creates an empty single-owner builder. `buffer.append! B View` copies input bytes.
 `buffer.append-byte! B Byte` appends one exact byte. `buffer.append-string! B Text Start End` appends the bytes of

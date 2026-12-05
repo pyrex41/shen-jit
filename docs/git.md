@@ -35,12 +35,15 @@ typed structs. Repository handles keep object data, packs and their indexes for 
 | `(git.open-repo Path)` | Find a repository at a directory or one of its parents |
 | `(git.init Path Bare Branch Format)` | Create a repository and return its handle. `Format` is `"sha1"` or `"sha256"` |
 | `(git.clone! Source Destination Bare)` | Copy a local repository into an empty destination and return the new handle. A failed clone removes what it made |
+| `(git.repo? X)` | Whether `X` is a repository handle |
+| `(git.resolve-from Dir Path)` | `Path`, taken from `Dir` where it is relative, with every link, `.` and `..` resolved; it must exist |
 | `git.repo.root`, `git.repo.dir`, `git.repo.common`, `git.repo.width` | Worktree root as `[Root]`, or `[]` when bare; Git directory, common directory, and the object ID width in bytes. `(git.work-root Repo)` gives the root, or raises |
 | `(git.resolve-revision Repo Spec)` | A full object ID from a ref, abbreviation, parent expression, or `REVISION:PATH`; a name is looked up as Git does, as itself, under `refs/`, `refs/tags/`, `refs/heads/` and `refs/remotes/`, and as a remote's `HEAD` |
 | `(git.read-object Repo Id)` | `(@p Kind Bytes)`, with the type as a string and the body as a byte view |
 | `(git.object-id Repo Kind Bytes)`, `(git.write-object! Repo Kind Bytes)` | Compute or store an object and return its ID. An object already in a pack or an alternate is not written again |
 | `(git.hash-file Repo Path Kind Write)` | Hash a file and optionally write it as an object |
 | `(git.as-tree Repo Id)`, `(git.tree-entries Repo Id)` | Resolve a tree or read its entries, `git.tree-entry` records read with `git.tree-entry.name`, `git.tree-entry.mode` and `git.tree-entry.id` |
+| `(git.display-mode Mode)`, `(git.mode-kind Mode)` | A mode as `git ls-tree` prints it, such as `"100644"` or `"040000"`, and the kind of object it names, `"tree"`, `"commit"` for a submodule or `"blob"` |
 | `(git.commit-parents Repo Id)` | Parent IDs, respecting shallow boundaries |
 | `(git.each-commit Repo Id Count FirstParent Visit)` | Call `Visit` in log order with a `git.log-entry` for up to `Count` commits, read with `git.log-entry.time`, `.id`, `.subject` and `.parents`; commits of the same time come in the order Git's log gives them |
 | `(git.each-commit-between Repo Base Id Count FirstParent Visit)` | The same for the commits `Id` reaches and `Base` does not, as `git log Base..Id` shows them |
@@ -102,7 +105,8 @@ lets patterns name the outcomes without the prefix:
   directory into the form these operations expect.
 - `(git.status-records Repo Untracked)` returns `(@p Code Path)` pairs, where the code is the
   two-character short-status code. `Untracked` is `git.no`, `git.normal`, which shows a directory
-  that holds no tracked file as `dir/`, as Git's status does, or `git.all`, which lists every file.
+  that holds no tracked file as `dir/`, as Git's status does, or `git.all`, which lists every file; their
+  type is `git.untracked-files`.
 - `(git.switch! Repo Spec Detached)` switches to a branch or, with `Detached` true, a revision.
   `(git.fast-forward! Repo Spec)` moves the current branch to a descendant, and
   `(git.merge! Repo Spec Message)` also makes a three-way merge, which combines changes at distinct
