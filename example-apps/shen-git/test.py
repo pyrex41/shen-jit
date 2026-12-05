@@ -715,7 +715,12 @@ def exercise_refs(root):
     app(repo, "merge", "--ff-only", "topic")
     assert object_id(repo, "main") == second
     assert_git_equal(repo, "show-ref")
-    print("PASS deleted refs leave no empty directories, nor do conflicts")
+    # Names as Git looks them up: under refs/, and a remote's name for its HEAD.
+    git(repo, "tag", "v1")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    assert_git_equal(repo, "rev-parse", "heads/main", "tags/v1", "origin", "origin/main", "remotes/origin/main")
+    print("PASS deleted refs leave no empty directories, nor do conflicts, and names under refs")
 
 
 def exercise_diff(root):

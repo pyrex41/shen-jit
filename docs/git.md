@@ -36,7 +36,7 @@ typed structs. Repository handles keep object data, packs and their indexes for 
 | `(git.init Path Bare Branch Format)` | Create a repository and return its handle. `Format` is `"sha1"` or `"sha256"` |
 | `(git.clone! Source Destination Bare)` | Copy a local repository into an empty destination and return the new handle. A failed clone removes what it made |
 | `git.repo.root`, `git.repo.dir`, `git.repo.common`, `git.repo.width` | Worktree root as `[Root]`, or `[]` when bare; Git directory, common directory, and the object ID width in bytes. `(git.work-root Repo)` gives the root, or raises |
-| `(git.resolve-revision Repo Spec)` | A full object ID from a ref, abbreviation, parent expression, or `REVISION:PATH` |
+| `(git.resolve-revision Repo Spec)` | A full object ID from a ref, abbreviation, parent expression, or `REVISION:PATH`; a name is looked up as Git does, as itself, under `refs/`, `refs/tags/`, `refs/heads/` and `refs/remotes/`, and as a remote's `HEAD` |
 | `(git.read-object Repo Id)` | `(@p Kind Bytes)`, with the type as a string and the body as a byte view |
 | `(git.object-id Repo Kind Bytes)`, `(git.write-object! Repo Kind Bytes)` | Compute or store an object and return its ID. An object already in a pack or an alternate is not written again |
 | `(git.hash-file Repo Path Kind Write)` | Hash a file and optionally write it as an object |
