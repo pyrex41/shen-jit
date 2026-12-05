@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name datalog)
-  (requires native)
+  (requires native bytes)
   (sources tc- "datalog.shen"))

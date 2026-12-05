@@ -61,6 +61,7 @@
 
 (shen.x.namespace datalog
   (use shen-jit)
+  (use bytes)
   (import struct defstruct)
   (externals [!= % a absent again aggregate all any assign b band bit-and bit-or bit-xor block
     bor bshl bshr bxor c cat check choice compare count csv d db defdatalog define-native demand
@@ -902,7 +903,10 @@
   cat [A B] -> (cn A B)
   strlen [S] -> (shen-jit.bytes-length S)
   substr [S I N] -> (substring S (if (< I 0) 0 I) N)
-  to-number [S] -> (let N (byte-integer S 0 (shen-jit.bytes-length S)) (if (= N []) [] (in-range N)))
+  to-number [S] -> (let N (byte-integer S 0 (shen-jit.bytes-length S))
+                     (cases (= N []) []
+                            (= N too-big) (error "datalog: arithmetic gave ~A, outside 32 bits" S)
+                            true (in-range N)))
   to-string [N] -> (str N))
 
 (define substring
@@ -912,6 +916,7 @@
 
 (define negate
   [] -> []
+  too-big -> too-big
   N -> (- 0 N))
 
 (define in-range
@@ -4342,17 +4347,16 @@
   -> (let V (field-value (if (cons? F) (shen-jit.bytes->string B (hd F) (- (tl F) (hd F))) F) T Line Path Cs)
        [V | (field-values-of B Fs Ts Line Path Cs)]))
 
-\\ The integer of the bytes from I to J of a buffer or a string, or [] if they are not one.
+\\ The integer of the bytes from I to J of a buffer or a string, [] if they are not one, and too-big
+\\ past 32 bits: digits read without a limit would overflow a fixnum, and raise without a line.
 (define byte-integer
   B I J -> (cases (>= I J) []
-                  (and (= (shen-jit.u8 B I) 45) (< (+ I 1) J)) (negate (byte-digits B (+ I 1) J 0))
-                  true (byte-digits B I J 0)))
+                  (and (= (shen-jit.u8 B I) 45) (< (+ I 1) J)) (negate (byte-digits B (+ I 1) J))
+                  true (byte-digits B I J)))
 
 (define byte-digits
-  B I J N -> (if (>= I J)
-                 N
-                 (let D (- (shen-jit.u8 B I) 48)
-                   (if (and (>= D 0) (<= D 9)) (byte-digits B (+ I 1) J (+ (* 10 N) D)) []))))
+  B I J -> (let N (bytes.decimal B I J 2147483648)
+             (cases (= N -1) [] (= N -2) too-big true N)))
 
 (define field-value
   Text integer Line Path _

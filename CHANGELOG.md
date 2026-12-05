@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - A `SHEN_JIT_MAX_HEAP` below 32 MB is one limit: small objects stopped at the 32 MB the heap started at, while large ones stopped at the limit. The heap now starts no larger than the limit, unless the image or `SHEN_JIT_SEMISPACE` needs more, which raises the limit to that.
 - `sqlite.open` and curl's `ca-file` take a relative path from the directory `cd` set, as `io/file`, `mmap` and `open` do, not from the process's own.
+- Datalog reads an integer field or a `to-number` string of more than 32 bits with its own error, which names the file and line, where a long one raised a bare "integer overflow".
 
 ## [0.15] - 2026-12-04
 

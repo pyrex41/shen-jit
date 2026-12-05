@@ -856,6 +856,14 @@
   ["hello" "lo" "" "" "" "" "he" ""])
 (dt.check "numbers of strings" (map (/. S (datalog.string-op to-number [S])) ["12" "-7" "" "-" "--5" "12a" "007" "-0" "+3"])
   [12 -7 [] [] [] [] 7 0 []])
+\\ Digits past 32 bits stop at the limit, with Datalog's own error: read without one, 30 digits
+\\ overflowed a fixnum and raised "integer overflow".
+(dt.check "numbers of strings at 32 bits" (map (/. S (datalog.string-op to-number [S])) ["-2147483648" "2147483647"])
+  [-2147483648 2147483647])
+(dt.raises "a number of a string past 32 bits" "gave 2147483648, outside 32 bits"
+  (freeze (datalog.string-op to-number ["2147483648"])))
+(dt.raises "a long number of a string" "gave 123456789012345678901234567890, outside 32 bits"
+  (freeze (datalog.string-op to-number ["123456789012345678901234567890"])))
 (defdatalog dt.native-bits
   (relation n [integer])
   (relation masked [integer integer])
@@ -1047,6 +1055,8 @@
 (dt.raises "a file's record" "is not of type point"
   (freeze (datalog.read-facts dt.files row (dt.write-file "build/datalog-facts.tsv" "e	x	5	[pt 1]"))))
 (dt.raises "a file's relation" "no relation nope" (freeze (datalog.read-facts dt.files nope "build/datalog-facts.tsv")))
+(dt.raises "bytes' long integer" "line 2: c#34;123456789012345678901234567890c#34; is not an integer of 32 bits"
+  (freeze (datalog.bytes->facts dt.files row (shen-jit.string->bytes "e	x	5	[pt 1 1]c#10;f	y	123456789012345678901234567890	[pt 1 1]") tsv)))
 (dt.raises "bytes' field count" "bytes of row, line 2, has 3 fields"
   (freeze (datalog.bytes->facts dt.files row (shen-jit.string->bytes "e	x	5	[pt 1 1]c#10;f	y	6") tsv)))
 \* After a quoted field, a separator or the end of a line, and nothing else. *\
