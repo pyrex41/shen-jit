@@ -894,12 +894,24 @@ def exercise_config(root):
     git(repo, "config", "s.q.k", error="bad config line")
     app(repo, "config", "s.q.k", error="invalid config subsection")
     (repo / ".git/config").write_bytes(config)
+    # Setting a key replaces its line, a new key goes to its section, and a new section at the end.
+    app(repo, "config", "user.name", "First")
+    app(repo, "config", "User.Name", "Second")
+    app(repo, "config", "user.email", "first@example.test")
+    app(repo, "config", "fresh.key", "made")
+    assert git(repo, "config", "--get-all", "user.name") == b"Second\n"
+    for key in ("user.name", "user.email", "user.nick", "fresh.key", "core.filemode", "remote.Origin.url"):
+        assert_git_equal(repo, "config", key)
+    text = (repo / ".git/config").read_bytes()
+    assert text.count(b"[user]") == 1 and text.count(b"[fresh]") == 1 and b"Quoted" not in text, text
+    git(repo, "config", "--add", "user.nick", "second")
+    app(repo, "config", "user.nick", "one", error="cannot overwrite multiple values")
     assert app(repo, "cat-file", "-p", shared) == b"from an alternate\n"
     (repo / "tool").chmod(0o644)
     write(repo, ".gitignore", b"*.LOG\n")
     write(repo, "debug.log", b"ignored when case is folded\n")
     assert_git_equal(repo, "status", "--porcelain", "-uall")
-    print("PASS config syntax, booleans, subsections, alternates and ignorecase")
+    print("PASS config syntax, booleans, subsections, setting keys, alternates and ignorecase")
 
 
 def exercise_saved_executable(root):

@@ -16,17 +16,27 @@
 \\ Git's config syntax: comments, sections, subsections kept as written, and values with quotes,
 \\ escapes and comments. A key without = has the value true, which reads as "".
 (define parse-config
-  Text D -> (let V (buffer.from-string Text) (config-items V 0 (buffer.length V) "" D)))
+  Text D -> (remember-settings (config-items Text) D))
 
+(define remember-settings
+  [] D -> D
+  [[setting _ Key Value _ _] | Items] D -> (remember-settings Items (remember D Key Value))
+  [_ | Items] D -> (remember-settings Items D))
+
+\\ What Text holds, in order: [header Section Stop] for a section's header, which ends at Stop, and
+\\ [setting Section Key Value Start Stop] for a setting, from its name to the end of its value.
 (define config-items
-  _ End End _ D -> D
-  V At End Section D ->
+  Text -> (let V (buffer.from-string Text) (reverse (config-walk V 0 (buffer.length V) "" []))))
+
+(define config-walk
+  _ End End _ Items -> Items
+  V At End Section Items ->
     (let B (buffer.u8 V At)
-      (cases (space-byte? B) (config-items V (+ At 1) End Section D)
-             (element? B [35 59]) (config-items V (line-end V At End) End Section D)
+      (cases (space-byte? B) (config-walk V (+ At 1) End Section Items)
+             (element? B [35 59]) (config-walk V (line-end V At End) End Section Items)
              (= B 91) (let Header (config-section V (+ At 1) End)
-                        (config-items V (snd Header) End (fst Header) D))
-             true (config-entry V At End Section D))))
+                        (config-walk V (snd Header) End (fst Header) [[header (fst Header) (snd Header)] | Items]))
+             true (config-entry V At End Section Items))))
 
 (define line-end
   V At End -> (find-byte V 10 At End))
@@ -68,15 +78,16 @@
              true (config-subsection V (+ At 1) End (buffer.append-byte! B C)))))
 
 (define config-entry
-  V At End Section D ->
+  V At End Section Items ->
     (let Stop (name-end V At End)
          _ (ensure (and (> Stop At) (not (= Section ""))) "invalid config line")
          Key (cn Section (cn "." (lowercase (buffer.string (buffer.slice V At (- Stop At))))))
          Next (blank-end V Stop End)
          B (if (< Next End) (buffer.u8 V Next) 10)
       (cases (= B 61) (let Value (config-value-text V (+ Next 1) End (buffer.builder (control-limit)) [] false)
-                        (config-items V (snd Value) End Section (remember D Key (fst Value))))
-             (element? B [10 13 35 59]) (config-items V Next End Section (remember D Key true))
+                        (config-walk V (snd Value) End Section
+                                     [[setting Section Key (fst Value) At (snd Value)] | Items]))
+             (element? B [10 13 35 59]) (config-walk V Next End Section [[setting Section Key true At Next] | Items])
              true (git-error "invalid config line"))))
 
 \\ Whitespace outside quotes is kept only between other bytes; Pending holds it in reverse.
@@ -180,13 +191,44 @@
          _ (ensure (no-bytes? (buffer.from-string Value) [0 10 13 34 92] 0 (size Value)) "unsupported config value")
          Path (fs.join (repo.common Repo) "config")
       (with-lock Path (/. Lock
-        (let Text (control-or Path "")
-             Added (make-string "~%[~A]~%	~A = c#34;~Ac#34;~%" (fst Pair) (snd Pair) Value)
-             Contents (cn Text Added)
+        (let Contents (config-with (control-or Path "") (fst Pair) (config-key Key)
+                                   (make-string "	~A = c#34;~Ac#34;" (snd Pair) Value))
              D (worktree-config (repo.dir Repo) (parse-config Contents (dictionary)))
           (do (finish-lock Lock Path (buffer.from-string Contents))
               (repo.config-> Repo D)
               true))))))
+
+\\ Text with Key set by Line, as Git sets it: in place of its setting, else after the last of its
+\\ section, else in a new section at the end.
+(define config-with
+  Text Section Key Line ->
+    (let Items (config-items Text)
+         Old (mapcan (/. I (if (setting-of? Key I) [I] [])) Items)
+         _ (ensure (< (length Old) 2) (cn "cannot overwrite multiple values of " Key))
+         Last (section-stop (lowercase Section) Items -1)
+      (cases (cons? Old) (splice Text (item-start (hd Old)) (item-stop (hd Old)) Line)
+             (>= Last 0) (splice Text Last Last (cn (lf) Line))
+             true (make-string "~A~A[~A]~%~A~%" Text (if (or (= Text "") (suffix? (lf) Text)) "" (lf)) Section Line))))
+
+(define setting-of?
+  Key [setting _ Key | _] -> true
+  _ _ -> false)
+
+(define item-start
+  [setting _ _ _ Start _] -> Start)
+
+(define item-stop
+  [setting _ _ _ _ Stop] -> Stop)
+
+\\ Where the last header or setting of Section ends, or Last if it has none.
+(define section-stop
+  _ [] Last -> Last
+  Section [[header Section Stop] | Items] _ -> (section-stop Section Items Stop)
+  Section [[setting Section _ _ _ Stop] | Items] _ -> (section-stop Section Items Stop)
+  Section [_ | Items] Last -> (section-stop Section Items Last))
+
+(define splice
+  Text Start Stop Line -> (cn (nth-byte Text 0 Start) (cn Line (nth-byte Text Stop (- (size Text) Stop)))))
 
 (define resolve-from
   Dir Path -> (real-path (fs.join Dir Path)))

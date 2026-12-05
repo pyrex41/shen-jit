@@ -107,7 +107,9 @@ lets patterns name the outcomes without the prefix:
   paths; a path that one side puts below a file of the other is a conflict.
   `(git.commit! Repo Message AllowEmpty)` commits the index.
 - `(git.config-value Repo Key)` gives `[]` or `[Value]`, `[""]` for a key without a value.
-  `(git.set-config! Repo Key Value)` writes a local `section.name` setting.
+  `(git.set-config! Repo Key Value)` writes a local `section.name` setting as Git does: in place of
+  the key's setting, after the last of its section, or in a new section, and refuses a key with more
+  than one value.
 
 The index records each staged file's stat data as Git does: ctime, mtime with nanoseconds, device,
 inode, mode, owner, group and size. Status, diff, staging and switching read a file again only when
