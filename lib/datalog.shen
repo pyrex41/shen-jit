@@ -840,7 +840,7 @@
        (cases (= Op count) (length Matches)
               (= Op sum) (in-range (datalog.sum Values 0))
               (empty? Values) []
-              (= Op mean) (quot (datalog.sum Values 0) (length Values))
+              (= Op mean) (shen-jit.quotient (datalog.sum Values 0) (length Values))
               (= Op min) (fold-pick (function <) Values)
               true (fold-pick (function >) Values))))
 
@@ -871,8 +871,8 @@
   * A B -> (in-range (* A B))
   / _ 0 -> []
   % _ 0 -> []
-  / A B -> (in-range (quot A B))
-  % A B -> (- A (* B (quot A B)))
+  / A B -> (in-range (shen-jit.quotient A B))
+  % A B -> (shen-jit.remainder A B)
   band A B -> (shen-jit.bit-and A B)
   bor A B -> (shen-jit.bit-or A B)
   bxor A B -> (shen-jit.bit-xor A B)
@@ -883,18 +883,6 @@
   bshl _ B -> (overflowed) where (> B 30)
   bshl A B -> (in-range (shen-jit.shift-left A B))
   bshr A B -> (shen-jit.shift-right A (if (> B 31) 31 B)))
-
-\\ A / B truncated toward zero, B not 0, by long division.
-(define quot
-  A B -> (let Q (floor-quot (if (< A 0) (- 0 A) A) (if (< B 0) (- 0 B) B))
-           (if (= (< A 0) (< B 0)) Q (- 0 Q))))
-
-(define floor-quot
-  N D -> (if (< N D)
-             0
-             (let Q (floor-quot N (* 2 D))
-                  R (- N (* Q (* 2 D)))
-               (+ (* 2 Q) (if (< R D) 0 1)))))
 
 \\ The string functions, on Shen's strings, by their bytes, which pos and tlstr count; substr keeps
 \\ what of its range the string has.
@@ -2078,7 +2066,7 @@
 \\ An aggregate's accumulator a, given the next value t: none until min or max has seen one.
 (define datalog.mean
   _ 0 -> none
-  Sum Count -> (quot Sum Count))
+  Sum Count -> (shen-jit.quotient Sum Count))
 
 (define fold-init
   count -> 0
@@ -3348,9 +3336,6 @@
 (define log2
   X N -> (if (<= X 1) N (log2 (shen-jit.shift-right X 1) (+ N 1))))
 
-(define quotient
-  A B Q -> (if (< A B) Q (quotient (- A B) B (+ Q 1))))
-
 \\ How many tuples an atom is expected to give for one set of known columns: the average per key if
 \\ there is an index to say, and otherwise as if the columns were alike and independent. For an
 \\ equivalence, the class of a pair's value, which a join's keys meet more often in a large class
@@ -3376,7 +3361,7 @@
                    none)
        (if (and (not (= Slot none)) (element? Slot (<-address Rec 1)) (> (index.keys (<-address Rec Slot)) 0))
            (/ Size (index.keys (<-address Rec Slot)))
-           (shen-jit.shift-left 1 (quotient (* (log2 Size 0) (- Arity Known)) Arity 0)))))
+           (shen-jit.shift-left 1 (shen-jit.quotient (* (log2 Size 0) (- Arity Known)) Arity)))))
 
 (define estimator
   Run -> (if (value *adaptive*)
