@@ -298,9 +298,9 @@
              (rxp.all?
                (/. S (let Len (shen-jit.bytes-length S)
                           DfaM (regex.match-string? R S)
-                          PikeM (not (= (regex.pike-run Nfa S 0 Len 0 true true false 0 0 "") none))
+                          PikeM (not (= (regex.pike-run Nfa S 0 Len 0 true true false 0 0 "" none) none))
                           DfaF (regex.find-string R S)
-                          PikeRaw (regex.pike-run Nfa S 0 Len 0 false false false 0 0 "")
+                          PikeRaw (regex.pike-run Nfa S 0 Len 0 false false false 0 0 "" none)
                           PikeF (if (= PikeRaw none) (option.none)
                                     (option.some (@p (nth 1 PikeRaw) (nth 2 PikeRaw))))
                        (and (= DfaM PikeM) (= DfaF PikeF))))
@@ -385,11 +385,65 @@
            Class (regex.t.prefilter-class R)
         (rxp.all?
           (/. S (let Len (shen-jit.bytes-length S)
-                  (and (= (regex.pike-run Nfa S 0 Len 0 false false false Kind Byte Class)
-                          (regex.pike-run Nfa S 0 Len 0 false false false 0 0 ""))
-                       (rxp.same-slots? (regex.pike-run Nfa S 0 Len 0 false false true Kind Byte Class)
-                                        (regex.pike-run Nfa S 0 Len 0 false false true 0 0 "")
+                  (and (= (regex.pike-run Nfa S 0 Len 0 false false false Kind Byte Class none)
+                          (regex.pike-run Nfa S 0 Len 0 false false false 0 0 "" none))
+                       (rxp.same-slots? (regex.pike-run Nfa S 0 Len 0 false false true Kind Byte Class none)
+                                        (regex.pike-run Nfa S 0 Len 0 false false true 0 0 "" none)
                                         (* 2 (regex.capture-count R))))))
           Inputs)))))
+
+\\ ---------------------------------------------------------------------------
+\\ Property 5: find-all, which keeps the states its searches had past their matches where they can read
+\\ on (find-all-past), finds what find-from finds a match at a time, over inputs long enough for a
+\\ search to read far past its match, and patterns that do: two alternatives that read on, each to an
+\\ end of its own, then one that matches sooner, as (?:a.*z|b.*b|a) does, with an assertion at times,
+\\ which the PikeVM runs. With one alternative that reads on, searches come to a position in the same
+\\ states, and a memo that took any states kept there for the same would pass. Last, patterns whose
+\\ alternatives read on in pairs and threes of bytes, to a space and to a newline: a search reads
+\\ further than the one before, and the memo grows keeping what it holds, where a state at the wrong
+\\ position matches again.
+
+(define rxp.find-each
+  R V Pos Len ->
+    (if (> Pos Len)
+        []
+        (let Hit (regex.find-from R V Pos)
+          (if (empty? Hit)
+              []
+              (let Span (hd Hit)
+                   S (fst Span)
+                   E (snd Span)
+                [Span | (rxp.find-each R V (if (= S E) (+ E 1) E) Len)])))))
+
+(define rxp.long-input-gen
+  -> (prop.map (fn rxp.join)
+       (prop.list 60 (rxp.elements ["a" "b" "z" "ab" "aaaaaaaa" "bbbbbbbb" " " "c#10;"]))))
+
+(define rxp.reads-on-gen
+  -> (prop.map (/. Ps [or [seq (nth 1 Ps) [* (nth 2 Ps)] "z" (nth 5 Ps)]
+                          [seq (nth 3 Ps) [* (nth 2 Ps)] "b" (nth 5 Ps)]
+                          (nth 4 Ps)])
+       (prop.tuple [(rxp.sre-gen 1 true) (rxp.sre-gen 1 true) (rxp.sre-gen 1 true)
+                    (rxp.sre-gen 1 true) (rxp.elements ["" wb nwb])])))
+
+(define rxp.phased-gen
+  -> (rxp.elements
+       [[or [seq "a" [* [seq [not [set " "]] [not [set " "]]]] "z"]
+            [seq "b" [* [seq [not [set "c#10;"]] [not [set "c#10;"]] [not [set "c#10;"]]]] "z"]
+            "a" "b"]
+        [or [seq "a" [* [seq [not [set " "]] [not [set " "]]]] "z" wb]
+            [seq "b" [* [seq [not [set "c#10;"]] [not [set "c#10;"]] [not [set "c#10;"]]]] "z" nwb]
+            "a" "b"]]))
+
+(rxp.check-prop "find-all agrees with find-from a match at a time"
+  (prop.check-seed "find-all" 8105 200
+    (prop.tuple [(prop.one-of [(rxp.sre-gen 2 true) (rxp.reads-on-gen) (rxp.phased-gen)])
+                 (prop.list-of-length 4 (rxp.long-input-gen))])
+    (/. Case
+      (let R (regex.sre (nth 1 Case))
+        (rxp.all?
+          (/. S (let V (buffer.from-string S)
+                  (= (regex.find-all R V 100000) (rxp.find-each R V 0 (buffer.length V)))))
+          (nth 2 Case))))))
 
 (output "~A passed, ~A failed (regex prop)~%" (value rxp.*passed*) (value rxp.*failed*))

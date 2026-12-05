@@ -37,6 +37,7 @@
          RevDfa (nth 3 Dfas)
          HasDfa (and (not (= MatchDfa none)) (not (= FindDfa none))
                      (or AStart AEnd (not (= RevDfa none))))
+         Past (if (and HasDfa (not AStart) (not AEnd)) (past-table FindDfa) none)
       (:t anchored-start <- AStart
           anchored-end <- AEnd
           capture-count <- (nfa-prog.num-caps FullNfa)
@@ -48,7 +49,10 @@
           find-dfa <- (if HasDfa FindDfa none)
           rev-dfa <- (if HasDfa RevDfa none)
           body-nfa <- BodyNfa
-          nfa <- FullNfa)))
+          nfa <- FullNfa
+          runs-past <- (or (not HasDfa) (not (= Past none)))
+          past <- (if (= Past none) none (hd Past))
+          past-width <- (if (= Past none) 0 (hd (tl Past))))))
 
 (define build-all-dfas
   Body BodyNfa AStart AEnd ->
@@ -196,47 +200,49 @@
 \\ Run PikeVM over Input[Start..End) searching from SearchFrom.
 \\ If WantCaps? is false, returns [MatchStart MatchEnd] or none.
 \\ If WantCaps? is true, returns Slots absvector (2 * NumCaps) or none.
+\\ M is find-all's memo (find-all-past), or none.
 (define pike-run
-  Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? PfKind PfByte PfClass ->
+  Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? PfKind PfByte PfClass M ->
     (let NSlots (* (nfa-prog.num-caps Nfa) 2)
          Vis (make-zero-absvector (nfa-prog.num-states Nfa))
          GenBox (address-> (absvector 1) 0 1)
       (if (or AnchStart? (= PfKind 0))
           (pike-start Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? NSlots
-                      PfKind PfByte PfClass Vis GenBox)
+                      PfKind PfByte PfClass Vis GenBox M)
           (pike-jump Nfa Input Start End SearchFrom AnchStart? AnchEnd? WantCaps? NSlots
-                     PfKind PfByte PfClass Vis GenBox))))
+                     PfKind PfByte PfClass Vis GenBox M))))
 
 \\ No thread is left and none has matched: a match can only start at a byte the prefilter
 \\ accepts, so the search goes on from the next one at or after From.
 (define pike-jump
-  Nfa Input Start End From AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox ->
+  Nfa Input Start End From AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox M ->
     (let Jump (if (= PfKind 1)
                   (bytes.find Input From End PfByte)
                   (bytes.span Input From End PfClass))
       (if (>= Jump End)
           none
           (pike-start Nfa Input Start End Jump AnchStart? AnchEnd? WantCaps? NSlots
-                      PfKind PfByte PfClass Vis GenBox))))
+                      PfKind PfByte PfClass Vis GenBox M))))
 
 \\ Starts a thread at Pos, with no match yet, and runs from there.
 (define pike-start
-  Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox ->
+  Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots PfKind PfByte PfClass Vis GenBox M ->
     (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) Pos) Pos)
          R (pike-add Nfa (nfa-prog.start Nfa) Slots
                      Input Start End Pos AnchEnd? WantCaps? NSlots Vis (next-gen GenBox) none [])
       (pike-loop Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots
-                 PfKind PfByte PfClass Vis GenBox (nth 2 R) (reverse (nth 3 R)))))
+                 PfKind PfByte PfClass Vis GenBox (nth 2 R) (reverse (nth 3 R)) M)))
 
 (define pike-loop
-  _ _ _ End Pos _ _ _ _ _ _ _ _ _ Best _ -> Best where (>= Pos End)
+  _ _ _ End Pos _ _ _ _ _ _ _ _ _ Best _ _ -> Best where (>= Pos End)
   Nfa Input Start End Pos AnchStart? AnchEnd? WantCaps? NSlots
-  PfKind PfByte PfClass Vis GenBox Best Cur ->
+  PfKind PfByte PfClass Vis GenBox Best Cur M ->
     (cases (and (empty? Cur) (not (= Best none))) Best
            (and (empty? Cur) AnchStart?) none
            (and (empty? Cur) (not (= PfKind 0)))
              (pike-jump Nfa Input Start End (+ Pos 1) AnchStart? AnchEnd? WantCaps? NSlots
-                        PfKind PfByte PfClass Vis GenBox)
+                        PfKind PfByte PfClass Vis GenBox M)
+           (and (not (= M none)) (not (= Best none)) (pike-seen? M Best Cur Pos)) Best
            true
              (let Byte (shen-jit.u8 Input Pos)
                   NextPos (+ Pos 1)
@@ -248,14 +254,34 @@
                   Restart (and (= Best1 none) (not AnchStart?))
                (if (and Restart (empty? Next1) (not (= PfKind 0)))
                    (pike-jump Nfa Input Start End NextPos AnchStart? AnchEnd? WantCaps? NSlots
-                              PfKind PfByte PfClass Vis GenBox)
+                              PfKind PfByte PfClass Vis GenBox M)
                    (let R2 (if Restart
                                (let Slots (if WantCaps? (make-slots (nfa-prog.num-caps Nfa) NextPos) NextPos)
                                  (pike-add Nfa (nfa-prog.start Nfa) Slots
                                            Input Start End NextPos AnchEnd? WantCaps? NSlots Vis Gen Best1 Next1))
                                R1)
                      (pike-loop Nfa Input Start End NextPos AnchStart? AnchEnd? WantCaps? NSlots
-                                PfKind PfByte PfClass Vis GenBox (nth 2 R2) (reverse (nth 3 R2))))))))
+                                PfKind PfByte PfClass Vis GenBox (nth 2 R2) (reverse (nth 3 R2)) M))))))
+
+\\ find-all's memo (find-all-past), of the threads' states, as dfa-past-loop keeps the DFA's: once a
+\\ search has a match it starts no threads, and the states of those left, in order, are all that
+\\ decides what follows. Kept where no thread matched at Pos, among those at Pos - lo in states, with
+\\ Pos as where the search ended so far; true where they hold the same: nothing matches again.
+(define pike-seen?
+  M [_ End] Cur Pos ->
+    (if (= End Pos)
+        false
+        (let Lo (memo.lo M)
+             Bytes (memo.bytes M)
+          (if (and (> Pos Lo) (<= Pos (memo.hi M)))
+              (let Key (map (fn hd) Cur)
+                   States (memo.states M)
+                   Kept (<-address States (- Pos Lo))
+                   Keys (if (cons? Kept) Kept [])
+                (if (element? Key Keys)
+                    (do (shen-jit.s32! Bytes 0 -1) true)
+                    (do (shen-jit.s32! Bytes 0 Pos) (address-> States (- Pos Lo) [Key | Keys]) false)))
+              (do (shen-jit.s32! Bytes 0 Pos) false)))))
 
 \\ ---------------------------------------------------------------------------
 \\ Core matching & search dispatch over (Input, Start, End, SearchFrom).
@@ -264,7 +290,7 @@
   R Input Start End ->
     (if (t.has-dfa R)
         (dfa-match? (t.match-dfa R) Input Start End)
-        (not (= (pike-run (t.nfa R) Input Start End Start true true false 0 0 "") none))))
+        (not (= (pike-run (t.nfa R) Input Start End Start true true false 0 0 "" none) none))))
 
 (define find-range
   R Input Start End SearchFrom ->
@@ -274,7 +300,7 @@
             (find-range-dfa R Input Start End SearchFrom)
             (let Res (pike-run (t.nfa R) Input Start End SearchFrom
                                (t.anchored-start R) (t.anchored-end R) false
-                               (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R))
+                               (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R) none)
               (if (= Res none) (option.none) (option.some (@p (nth 1 Res) (nth 2 Res))))))))
 
 (define find-range-dfa
@@ -318,22 +344,96 @@
               (let Pair (hd Span)
                    MS (fst Pair)
                    ME (snd Pair)
-                   Slots (pike-run (t.body-nfa R) Input MS ME MS true true true 0 0 "")
+                   Slots (pike-run (t.body-nfa R) Input MS ME MS true true true 0 0 "" none)
                 (if (= Slots none)
                     (option.none)
                     (option.some (slots->captures Slots 0 (* (t.capture-count R) 2)))))))
         (let Slots (pike-run (t.nfa R) Input Start End SearchFrom
                              (t.anchored-start R) (t.anchored-end R) true
-                             (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R))
+                             (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R) none)
           (if (= Slots none)
               (option.none)
               (option.some (slots->captures Slots 0 (* (t.capture-count R) 2)))))))
 
 (define find-all-range
   R Input Start End Limit ->
-    (if (< Limit 0)
-        (error "regex: find-all limit ~S must be nonnegative" Limit)
-        (find-all-loop R Input Start End Start Limit [])))
+    (cases (< Limit 0) (error "regex: find-all limit ~S must be nonnegative" Limit)
+           (t.runs-past R)
+             (find-all-past R Input Start End Start Limit []
+                            (:memo bytes <- (shen-jit.bytes 4) states <- none lo <- 0 hi <- 0 reached <- 0))
+           true (find-all-loop R Input Start End Start Limit [])))
+
+\\ A search reads on past its match while a longer one may come, to the end of the input where it never
+\\ does, and the next starts again at the match's end: matches such as those of (?:a.*z|a) over
+\\ "aaa...", one after another, took time quadratic in the input. What follows a state at a position
+\\ does not depend on the search that came to it, so where a search can read on past its match
+\\ (t.runs-past), find-all keeps in M the states searches had there, and one that comes to a position
+\\ in a state kept there stops: no match follows. M grows to cover what a search reads more than 16
+\\ bytes past its match, where an earlier search read on past that match too, keeping what it held
+\\ from there (keep-past). Past their matches, searches read a position in a state once where M
+\\ covers it, and a position at most twice where it does not yet, beside 16 bytes a match, so
+\\ find-all takes time linear in the input, times the number of states that can follow a match.
+(define find-all-past
+  _ _ _ _ _ 0 Acc _ -> (reverse Acc)
+  R Input Start End Pos Rem Acc M ->
+    (if (> Pos End)
+        (reverse Acc)
+        (let Hit (find-range-past R Input Start End Pos M)
+          (if (empty? Hit)
+              (reverse Acc)
+              (let Span (hd Hit)
+                   S (fst Span)
+                   E (snd Span)
+                   _ (keep-past R M E)
+                   NextPos (if (= S E) (+ E 1) E)
+                (find-all-past R Input Start End NextPos (- Rem 1) [Span | Acc] M))))))
+
+\\ find-range for find-all-past: unanchored, as runs-past is only there.
+(define find-range-past
+  R Input Start End SearchFrom M ->
+    (cases (> SearchFrom End) (option.none)
+           (t.has-dfa R)
+             (let MEnd (dfa-find-past (t.find-dfa R) Input SearchFrom End
+                                      (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R)
+                                      (memo.bytes M) (memo.lo M) (memo.hi M)
+                                      (t.past R) (t.past-width R))
+               (if (< MEnd 0)
+                   (option.none)
+                   (option.some (@p (dfa-find-start (t.rev-dfa R) Input SearchFrom MEnd) MEnd))))
+           true
+             (let Res (pike-run (t.nfa R) Input Start End SearchFrom
+                                (t.anchored-start R) (t.anchored-end R) false
+                                (t.prefilter-kind R) (t.prefilter-byte R) (t.prefilter-class R) M)
+               (if (= Res none) (option.none) (option.some (@p (nth 1 Res) (nth 2 Res)))))))
+
+\\ Grows M to cover E + 1 to where the last search ended, keeping what M has from E + 1 on, where
+\\ that is more than 16 bytes past E and past what M covers, and an earlier search read on past E:
+\\ where none did, as where each match reads on to the end of its line, no search would look.
+(define keep-past
+  R M E ->
+    (let Ended (shen-jit.s32 (memo.bytes M) 0)
+         Lo (memo.lo M)
+         Hi (memo.hi M)
+         Kept (if (> Hi E) (- Hi E) 0)
+         Reached (memo.reached M)
+         _ (if (> Ended Reached) (memo.reached-> M Ended) skip)
+      (if (and (< E Reached) (> Ended (+ E 16)) (> Ended Hi))
+          (do (if (t.has-dfa R)
+                  (let W (t.past-width R)
+                       Bytes (shen-jit.bytes (+ 4 (* W (+ (- Ended E) 1))))
+                    (memo.bytes-> M (if (> Kept 0)
+                                        (shen-jit.copy-bytes Bytes (+ 4 W) (memo.bytes M)
+                                                             (+ 4 (* W (+ (- E Lo) 1))) (* W Kept))
+                                        Bytes)))
+                  (memo.states-> M (copy-kept (make-zero-absvector (+ (- Ended E) 1)) 1
+                                              (memo.states M) (+ (- E Lo) 1) Kept)))
+              (memo.lo-> M E)
+              (memo.hi-> M Ended))
+          skip)))
+
+(define copy-kept
+  To _ _ _ 0 -> To
+  To I From J N -> (do (address-> To I (<-address From J)) (copy-kept To (+ I 1) From (+ J 1) (- N 1))))
 
 (define find-all-loop
   _ _ _ _ _ 0 Acc -> (reverse Acc)

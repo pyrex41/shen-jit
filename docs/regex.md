@@ -75,9 +75,12 @@ string literals (`"a+b"`) and regex strings (`"a+b"`) are never confused:
   - Compiled `regex.t` values are immutable and safe across saved images and isolates.
 - **Successive matches:** `find-all`, `split` and `replace-all` search again from the end of each
   match, or one byte past an empty match, so an empty match may follow a non-empty one (`a*` over
-  `baaa` gives 0–0, 1–4 and 4–4). Each search takes time linear in the input, but one may read past
-  the end of its match, as `a.*z|a` reads to the end looking for `z`, and with every match doing so
-  the whole takes time quadratic in the input.
+  `baaa` gives 0–0, 1–4 and 4–4). A search may read past the end of its match, as `a.*z|a` reads to
+  the end looking for `z`. Where the next reads on over the same bytes, these keep the states the
+  searches had there, and one that comes to a byte in a state kept there stops, as no match follows:
+  together they take time linear in the input, times the number of states that can follow a match.
+  A DFA with more than 64 of those keeps none, and a loop over `find-from` shares nothing: either can
+  take time quadratic in the input.
 
 ## API
 

@@ -163,6 +163,44 @@
         trans <- Trans
         accept <- Accept)))
 
+\\ The states a search can be in past a match where it matches nothing, those that do not accept but
+\\ follow one that does, which find-all keeps (find-all-past), a bit for each at each position: as
+\\ [Table Width], Table holding the byte of a state's bit at 2S and its bit at 2S + 1, 0 for another,
+\\ and Width the bytes a position takes. none where there are none, or more than 64, which would take
+\\ more than 8 bytes a position.
+(define past-table
+  Dfa -> (let N (dfa-table.num-states Dfa)
+              Seen (shen-jit.bytes N)
+              _ (reach Dfa (accepting Dfa 0 []) Seen)
+              Table (shen-jit.bytes (* 2 N))
+              Count (number-past Dfa Seen Table 0 0)
+           (if (or (= Count 0) (> Count 64))
+               none
+               [Table (shen-jit.shift-right (+ Count 7) 3)])))
+
+(define accepting
+  Dfa S Acc -> Acc where (>= S (dfa-table.num-states Dfa))
+  Dfa S Acc -> (accepting Dfa (+ S 1) (if (= (shen-jit.u8 (dfa-table.accept Dfa) S) 1) [S | Acc] Acc)))
+
+(define reach
+  _ [] _ -> ok
+  Dfa [S | Ss] Seen -> (reach Dfa Ss Seen) where (= (shen-jit.u8 Seen S) 1)
+  Dfa [S | Ss] Seen -> (do (shen-jit.u8! Seen S 1) (reach Dfa (successors Dfa S 0 Ss) Seen)))
+
+(define successors
+  Dfa S C Acc -> Acc where (>= C (dfa-table.num-classes Dfa))
+  Dfa S C Acc -> (let Next (shen-jit.u16 (dfa-table.trans Dfa) (* 2 (+ (* S (dfa-table.num-classes Dfa)) C)))
+                   (successors Dfa S (+ C 1) (if (= Next 65535) Acc [Next | Acc]))))
+
+(define number-past
+  Dfa _ _ S Count -> Count where (>= S (dfa-table.num-states Dfa))
+  Dfa Seen Table S Count ->
+    (if (and (= (shen-jit.u8 Seen S) 1) (= (shen-jit.u8 (dfa-table.accept Dfa) S) 0))
+        (do (shen-jit.u8! Table (* 2 S) (shen-jit.shift-right Count 3))
+            (shen-jit.u8! Table (+ (* 2 S) 1) (shen-jit.shift-left 1 (shen-jit.bit-and Count 7)))
+            (number-past Dfa Seen Table (+ S 1) (+ Count 1)))
+        (number-past Dfa Seen Table (+ S 1) Count)))
+
 (define pack-dfa-states
   S NumStates _ _ _ _ _ -> ok where (>= S NumStates)
   S NumStates NumClasses TransRows AcceptVec Trans Accept ->

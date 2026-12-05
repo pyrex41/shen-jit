@@ -48,7 +48,23 @@
   find-dfa
   rev-dfa
   body-nfa
-  nfa)
+  nfa
+  runs-past
+  past
+  past-width)
+
+\\ What find-all keeps between its searches where they can read on past a match (find-all-past): where
+\\ the last ended, as an s32 at 0 of bytes, -1 where it stopped at a state kept; the furthest any
+\\ ended, as reached; and the states its
+\\ searches had past their matches at each position from lo + 1 to hi: for the DFA, the bits of
+\\ past-table, past-width bytes from 4 + past-width (Pos - lo) in bytes; for the PikeVM, a list of
+\\ thread lists at Pos - lo in states.
+(defstruct memo
+  (mutable bytes)
+  (mutable states)
+  (mutable lo)
+  (mutable hi)
+  (mutable reached))
 
 \\ ---------------------------------------------------------------------------
 \\ Outer anchor stripping: ^[...]$ without internal assertions can run in the DFA.

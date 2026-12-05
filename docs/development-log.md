@@ -7970,10 +7970,40 @@ The two facts that conditions on the network code lacked.
   with that syntax, differed nowhere but in loops whose body can match empty, where a backtracking engine and Thompson's construction
   give different spans and groups; the oracle in `tests/regex_prop.shen` leaves those out too. A fourth property
   compares the PikeVM with its prefilter and without, and a planted jump one byte too far fails it and a unit case.
+- **`find-all` in linear time** (2026-12-05, Apple M3 Max, against the library before, three runs of each in turn).
+  Successive matches took time quadratic in the input: `find-all` of `(?:a.*z|a)` over 2 KB of "a" took 4 ms and
+  over 8 KB 62 ms, as each search read to the end for a `z`, then the next started again one byte on. What follows
+  a state at a position does not depend on the search that came to it, so where the DFA can read on past a match
+  without matching again (some accepting state leads to one that does not), `find-all` keeps the states its
+  searches had past their matches, a bit for each such state at each position, and a search that comes to a
+  position in a state kept there stops. The PikeVM keeps the list of its threads' states, as once a search has a
+  match it starts no thread. The memo grows to cover what a search reads more than 16 bytes past its match where
+  an earlier one read past that match too, keeping what it held. `(?:a.*z|a)` over 8 KB of "a" 68 ms to 0.78, over
+  32 KB 1,080 to 2.3; 32 KB of "a" and 63 "b" in turn 16.7 to 0.40; `(?:a.*z|b.*y|a|b)` over 16 KB of "ab" 270 to
+  1.23; in the PikeVM, `(?:a.*z|a\B)` over 8 KB of "a" 2,690 to 5.6 and `(?:\ba.*z|a)` over 24 KB of "ab " 8,100
+  to 9.9. Patterns that never read on past a match keep the loops they had: `qux`, `[a-z]+` and `b[a-z]*` over
+  1 MB, timed alone, 4.08-4.18 to 4.08-4.10, 17.05-17.24 to 16.59-16.64 and 7.88-7.98 to 7.76-7.90 ms. Those that
+  read on but never over another's bytes pay the memo's arguments and fields, about 10 ns a match:
+  `(?:ERROR.*timeout|ERROR)` over 16,384 lines of 39 bytes 3.06-3.21 to 3.33-3.37 ms, and with `\b` after
+  `timeout`, in the PikeVM, 58.7-60.0 to 63.2-63.4. A fifth property compares `find-all` with `find-from` a
+  match at a time, over patterns that read on in two alternatives, with assertions at times, and in pairs and
+  threes of bytes to a space and to a newline, so that the memo grows over what it holds; a planted bug in each
+  of five places fails it: a state taken for another, in the DFA and in the PikeVM, a stop that drops the match,
+  and what the memo keeps moved a position when it grows, in each.
+  - **Rejected: the memo in the loops every search runs.** Ordinary `find-all`s took 15 to 24% longer, so a pattern
+    that cannot read on past a match runs the loops it had.
+  - **Rejected: one state for each position,** which was all `(?:a.*z|a)` needs. Two alternatives that read on in
+    turn, `(?:a.*z|b.*y|a|b)` over "abab...", put the other's state there each time: 16 KB took 573 ms, against
+    255 before, and a bit for each state ends that.
+  - **Rejected: growing the memo wherever a search reads more than 16 bytes past its match.** Over lines where
+    each match reads on to the end of its own, each match made a memo no search looked at: the 16,384 lines 3.2 to
+    3.6 ms, and 3.4 now that it grows only where searches overlap. Taking the range test out of the loop gave 3.34,
+    so what is left is in passing the memo, which a loop without it until an overlap would save at the cost of a
+    third copy of the loop.
 - **Left as it is.**
-  - Successive matches can take time quadratic in the input: `find-all` of `(?:a.*z|a)` over 2 KB of "a" took 4 ms
-    and over 8 KB 62 ms, as each search reads to the end for a `z`. RE2 and Rust's `regex` do the same; the page
-    says so.
+  - A DFA where more than 64 states can follow a match keeps no memo, as its bits would take more than 8 bytes a
+    position, and `find-all` over it can still take time quadratic in the input. So can a loop over `find-from`,
+    which shares nothing between its searches. The page says so.
   - The parser refuses `(?:^)*` and `(?i:$)?` ("cannot repeat anchor") and `a{` ("expected repeat count"), which
     RE2 accepts, reading a `{` that starts no count as itself. Errors, not wrong matches.
   - `\s` holds `\v`, as POSIX `space` does; RE2's does not. The page says so.
