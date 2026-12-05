@@ -31,7 +31,7 @@
   (mutable ipv6-first : boolean)
   (mutable routes : (list net-routes.route))
   (mutable next : fixnum)
-  (mutable dropped : fixnum))
+  (mutable lost : fixnum))
 
 (define hardware
   {fixnum --> fixnum --> fixnum}
@@ -82,7 +82,7 @@
             ipv6-first <- false
             routes <- Routes
             next <- 1
-            dropped <- 0)
+            lost <- 0)
           (error "net/ethernet: invalid address, MTU, or neighbor capacity"))))
 
 (define enable-ipv6
@@ -100,22 +100,19 @@
   {adapter --> fixnum --> neighbor}
   A I -> (fx<-vector (adapter.neighbors A) I))
 
-(define clear-pending
-  {net-link.ring --> boolean}
-  R -> (if (net-link.ready? R 0) (do (net-link.consume R) (clear-pending R)) true))
-
+\\ Forgets a neighbor, giving how many packets waiting for it are dropped.
 (define clear-neighbor
-  {neighbor --> boolean}
-  N -> (do (clear-pending (neighbor.pending N))
-           (neighbor.ip-> N 0)
-           (neighbor.mac-> N 0)
-           (neighbor.expires-> N 0)
-           true))
+  {neighbor --> fixnum}
+  N -> (let Dropped (net-ndp.free-queue (neighbor.pending N) 0)
+         (do (neighbor.ip-> N 0)
+             (neighbor.mac-> N 0)
+             (neighbor.expires-> N 0)
+             Dropped)))
 
 (define flush-cache
   {adapter --> fixnum --> boolean}
   _ 0 -> true
-  A I -> (do (clear-neighbor (neighbor-at A I))
+  A I -> (do (note-drops A (clear-neighbor (neighbor-at A I)))
              (flush-cache A (fx- I 1))))
 
 (define configure
@@ -129,7 +126,22 @@
 
 (define note-drop
   {adapter --> boolean}
-  A -> (do (adapter.dropped-> A (fx+ (adapter.dropped A) 1)) true))
+  A -> (note-drops A 1))
+
+(define note-drops
+  {adapter --> fixnum --> boolean}
+  A N -> (do (adapter.lost-> A (fx+ (adapter.lost A) N)) true))
+
+\\ The packets dropped here, and the IPv6 packets that its neighbor discovery host dropped waiting for
+\\ a neighbor, which only this adapter queues there.
+(define adapter.dropped
+  {adapter --> fixnum}
+  A -> (fx+ (adapter.lost A) (ipv6-dropped (adapter.ipv6 A))))
+
+(define ipv6-dropped
+  {(list net-ndp.host) --> fixnum}
+  [] -> 0
+  [H | _] -> (net-ndp.host.dropped H))
 
 (define find
   {adapter --> fixnum --> fixnum --> fixnum}
@@ -156,7 +168,7 @@
       (if (= I 0) 0
           (let N (neighbor-at A I)
             (do (if (or (= Known 0) (fx<= (neighbor.expires N) Now))
-                    (do (clear-neighbor N)
+                    (do (note-drops A (clear-neighbor N))
                         (neighbor.ip-> N IP)
                         (neighbor.expires-> N (fx+ Now 3000))
                         (neighbor.request-at-> N Now)
@@ -356,7 +368,7 @@
   A N Now ->
     (let Q (neighbor.pending N)
       (cases (not (net-link.ready? Q 0)) false
-             (fx<= (neighbor.expires N) Now) (do (clear-neighbor N) (note-drop A))
+             (fx<= (neighbor.expires N) Now) (note-drops A (clear-neighbor N))
              (fx> (neighbor.mac N) 0) (and (send-ip A Q (neighbor.mac N) (wire.ipv4-type) Now) (net-link.consume Q))
              (fx<= (neighbor.request-at N) Now)
                (and (arp A (neighbor.ip N) 0 (broadcast-mac) 1 Now)

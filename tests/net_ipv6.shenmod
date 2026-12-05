@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name net-ipv6-test)
-  (requires net/interface net/ipv6 net/ndp)
+  (requires net/interface net/ipv6 net/ndp net/ethernet)
   (typed)
-  (sources tc+ "net_ipv6.shen" tc+ "net_ipv6_extensions.shen"))
+  (sources tc+ "net_ipv6.shen" tc+ "net_ipv6_extensions.shen" tc+ "net_ethernet.shen"))

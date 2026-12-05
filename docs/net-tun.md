@@ -113,7 +113,7 @@ next deadline in monotonic milliseconds.
 | `net-ethernet.enable-ipv6 Adapter Host` | Carry IPv6 too, with the neighbor discovery host of the interface's IPv6. |
 | `net-ethernet.pump Adapter Budget` | Move at most `Budget` frames and packets each way, answering ARP. Returns how many moved. |
 | `net-ethernet.next-deadline Adapter` | When it next has work, a frame or packet waiting or a neighbor's ARP retry or expiry, in monotonic milliseconds, or `-1`. |
-| `net-ethernet.adapter.dropped Adapter` | How many packets were dropped, for want of a route, a neighbor or room. |
+| `net-ethernet.adapter.dropped Adapter` | How many packets were dropped, for want of a route, a neighbor or room. Each packet that waited for a neighbor counts once, when the neighbor expires, its entry is reused or the cache is flushed, and with IPv6 enabled this includes the host's `net-ndp.host.dropped`. |
 | `net-routes.make Network Prefix Gateway` | A route to `Network`/`Prefix` through `Gateway`, or directly connected when `Gateway` is 0. |
 
 Run `make test-net-tap` under the same Linux requirements as the TUN check. The
@@ -200,6 +200,7 @@ destination's corresponding Ethernet multicast address.
 | Operation | Meaning |
 | --- | --- |
 | `net-ipv6.make-address A B C D` | Construct an address from four unsigned 32-bit words, in network order. |
+| `net-ndp.host.dropped Host` | How many packets waiting for a neighbor were dropped, as the neighbor expired or its entry was reused. |
 | `net-ndp.host.link-local Host`, `net-ndp.host.global Host` | Borrow the host's address records. Check `net-ndp.local-ready?` or `net-ndp.global-ready?` before using them. Copy an address if it must survive host reconfiguration. |
 | `net-interface.connect6 Interface IP Port`, `net-stream.connect6 Stream IP Port` | Open TCP using a usable source address selected for the destination's scope. Existing TCP accept, read, write, and shutdown operations work for both families. |
 | `net-interface.udp-send6 Interface LocalPort IP Port Payload Count` | Send unicast IPv6 over the selected binding. Returns `net-interface.no-address` while no usable address is available for the destination's scope. |

@@ -13,7 +13,8 @@
           host.device host.link-local host.global host.local-state host.global-state
           host.preferred-until host.valid-until host.router host.router-until
           tentative usable duplicate absent address-state local-ready? global-ready? source-address
-          neighbor neighbor.mac neighbor.pending neighbor-at neighbor-ready? host.slots host.mac route)
+          neighbor neighbor.mac neighbor.pending neighbor-at neighbor-ready? host.slots host.mac route
+          host.dropped free-queue)
 
 \\ RFC 4862 5.4: an address being checked for duplicates, in use, found duplicate, or not had.
 (datatype address-states
@@ -63,6 +64,7 @@
   (mutable router-until : fixnum)
   (mutable preferred-until : fixnum)
   (mutable valid-until : fixnum)
+  (mutable dropped : fixnum)
   (option-state : grammar.state)
   (mutable source-link : fixnum)                   \\ The options' first link-layer addresses, or -1.
   (mutable target-link : fixnum))
@@ -120,7 +122,8 @@
             prefix-until <- 0
             router-until <- 0
             preferred-until <- 0
-            valid-until <- 0)
+            valid-until <- 0
+            dropped <- 0)
           (error "IPv6: invalid interface identifier, MAC, neighbor capacity, or link MTU"))))
 
 (define configure-static
@@ -167,9 +170,14 @@
   _ _ 0 -> 0
   H IP I -> (if (net-ipv6.same? IP (neighbor.ip (neighbor-at H I))) I (find H IP (fx- I 1))))
 
+\\ Empties a neighbor's queue, adding to N each packet it drops.
 (define free-queue
-  {net-link.ring --> boolean}
-  R -> (if (net-link.ready? R 0) (do (net-link.consume R) (free-queue R)) true))
+  {net-link.ring --> fixnum --> fixnum}
+  R N -> (if (net-link.ready? R 0) (do (net-link.consume R) (free-queue R (fx+ N 1))) N))
+
+(define note-drops
+  {host --> fixnum --> boolean}
+  H N -> (do (host.dropped-> H (fx+ (host.dropped H) N)) true))
 
 (define find-available
   {host --> fixnum --> fixnum --> fixnum --> fixnum}
@@ -190,7 +198,7 @@
       (if (= Index 0) 0
           (let N (neighbor-at H Index)
             (do (if (or (= Old 0) (fx<= (neighbor.expires N) Now))
-                    (do (free-queue (neighbor.pending N))
+                    (do (note-drops H (free-queue (neighbor.pending N) 0))
                         (net-ipv6.copy-address (neighbor.ip N) IP)
                         (neighbor.mac-> N 0)
                         (neighbor.expires-> N (fx+ Now 3000))
@@ -547,7 +555,7 @@
          Q (neighbor.pending N)
          Address (neighbor.ip N)
       (do (if (net-link.ready? Q 0)
-              (cases (fx<= (neighbor.expires N) Now) (free-queue Q)
+              (cases (fx<= (neighbor.expires N) Now) (note-drops H (free-queue Q 0))
                      (and (= (neighbor.mac N) 0) (fx<= (neighbor.probe-at N) Now) (local-ready? H))
                        (and (emit H (host.link-local H)
                                   (net-ipv6.solicited-node (host.group H) Address) Address neighbor-solicitation 0 0 Now)

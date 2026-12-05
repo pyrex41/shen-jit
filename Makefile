@@ -674,11 +674,11 @@ test-net-interface: $(BUILD)/shen-jit
 test-net-clients: $(BUILD)/shen-jit
 	$(BUILD)/shen-jit eval -m tests/net_clients.shenmod -e '(net-clients-test.run)' | $(FFI_RESULT)
 
-# Portable dual-stack transport and IPv6 address discovery checks.
+# Portable dual-stack transport, IPv6 address discovery and Ethernet drop count checks.
 .PHONY: test-net-ipv6
 test-net-ipv6: $(BUILD)/shen-jit
-	$(BUILD)/shen-jit eval -m tests/net_ipv6.shenmod -e '(do (net-ipv6-test.run) (net-ipv6-ext-test.run))' \
-	  | grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } / 0 failed/ { n++ } END { exit n != 2 }' # Each suite reports.
+	$(BUILD)/shen-jit eval -m tests/net_ipv6.shenmod -e '(do (net-ipv6-test.run) (net-ipv6-ext-test.run) (net-ethernet-test.run))' \
+	  | grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } / 0 failed/ { n++ } END { exit n != 3 }' # Each suite reports.
 
 # IGMP and MLD membership state, timing, and legacy compatibility.
 .PHONY: test-net-multicast

@@ -104,7 +104,7 @@ Run what the change can break, and nothing more: CI runs everything on every pus
 | `net/dhcp`, `net/dns` | `make test-net-clients` for portable client state and wire checks |
 | `net/ipv6`, `net/ipv6-headers`, `net/fragments6`, `net/ndp` | `make test-net-ipv6` for IPv6 transport, reassembly, ICMPv6, and SLAAC checks |
 | `net/multicast` | `make test-net-multicast` for group lifecycle, queue backpressure and legacy query compatibility |
-| `net/tun`, `net/ethernet` | `make test-net-tun test-net-tap` in an isolated Linux network namespace with `/dev/net/tun`, `iproute2`, `ping`, and Python 3 |
+| `net/tun`, `net/ethernet` | `make test-net-tun test-net-tap` in an isolated Linux network namespace with `/dev/net/tun`, `iproute2`, `ping`, and Python 3; `make test-net-ipv6` for Ethernet's portable drop counts |
 | `git` (`lib/git/`) or `example-apps/shen-git` | `make test-shen-git`, `make test-fs` when `lib/fs.*` changes, and `make test-prop` when `lib/git/diff.shen` does |
 | An application in `example-apps/` | `test-http` for `sqlite-http`, `test-datalog` for `depends` and `source-deps`, `test-tree-sitter` for `source-facts` |
 | `tools/change-map*`, `tools/change-history.*`, `tools/check-roots.shen` | `make test-change-map` (about 6 s), and `make check-roots` with `sh tools/check-roots.sh build/shen-jit fixture` for `check-roots` |
