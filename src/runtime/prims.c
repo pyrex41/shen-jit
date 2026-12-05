@@ -1502,7 +1502,12 @@ static V wide_access(VM *vm, unsigned prim)
     case P_S64: {
         int64_t n;
         memcpy(&n, at, sizeof n);
-        return fix_fits(n) ? fix(n) : sj_raise_value(vm, "shen-jit.s64: the value at ~S does not fit in an integer", i);
+        if (fix_fits(n))
+            return fix(n);
+        char text[96];
+        snprintf(text, sizeof text, "shen-jit.s64: the word %lld at %lld does not fit in an integer", (long long)n,
+                 (long long)fixval(i));
+        return sj_raise_text(vm, text);
     }
     case P_F32: {
         float f;

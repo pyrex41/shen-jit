@@ -765,6 +765,14 @@ for setting in garbage -1 8MBogus 17179869184G; do
     echo "status $?" >> "$dir/size.out"
     check "size-refused-$setting" "$dir/size.out" "status 1"
 done
+# And SHEN_JIT_GC_STRESS, a count, as well.
+for setting in garbage -1 1M; do
+    SHEN_JIT_GC_STRESS="$setting" "$SHEN" eval -e '1' > "$dir/stress.out" 2>&1
+    echo "status $?" >> "$dir/stress.out"
+    check "stress-refused-$setting" "$dir/stress.out" "status 1"
+done
+SHEN_JIT_GC_STRESS=100000 "$SHEN" eval -e '(+ 1 1)' > "$dir/stress.out" 2>&1
+check stress-taken "$dir/stress.out" "2"
 # A write that fails raises, from write-byte once the buffer fills and from close for what is left.
 # Only Linux has it: MSYS2's shell shows one on Windows, which a native program cannot open.
 if [ "$(uname -s)" = Linux ] && [ -w /dev/full ]; then

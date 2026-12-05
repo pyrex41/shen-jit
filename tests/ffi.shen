@@ -67,7 +67,7 @@
 (ffi-test.check "the largest fixnum" 2305843009213693951 (freeze (biggest)))
 (ffi-test.check "the smallest fixnum" (- -2305843009213693951 1) (freeze (smallest)))
 (ffi-test.check "too big for a fixnum"
-                [error "foreign: the result 2305843009213693952 is too big for an integer"]
+                [error "foreign: the result 2305843009213693952 does not fit in an integer"]
                 (freeze (too-big)))
 (ffi-test.check "int32 sign-extends" -5 (freeze (neg32)))
 (ffi-test.check "uint32 does not" 4000000000 (freeze (big32)))

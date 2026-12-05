@@ -104,11 +104,19 @@ static bool call0(VM *vm, const char *name)
 }
 
 /* For testing: collect after every N words allocated, from as soon as the VM exists, so that
-   startup is tested too. */
+   startup is tested too. Unset or empty is none; anything but a count ends the process, as the size
+   settings do, as it would otherwise mean another count or none. */
 static void set_stress(VM *vm)
 {
-    const char *stress = getenv("SHEN_JIT_GC_STRESS");
-    vm->stress = stress ? strtoul(stress, NULL, 10) : 0;
+    const char *text = getenv("SHEN_JIT_GC_STRESS");
+    char *end = NULL;
+    errno = 0;
+    unsigned long n = text && *text ? strtoul(text, &end, 10) : 0;
+    if (end && (text[0] < '0' || text[0] > '9' || errno || *end)) {
+        fprintf(stderr, "shen-jit: SHEN_JIT_GC_STRESS is not a count: %s\n", text);
+        exit(1);
+    }
+    vm->stress = n;
 }
 
 static int stage1(const char *dir, const char *image)

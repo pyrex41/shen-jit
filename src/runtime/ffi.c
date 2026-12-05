@@ -480,7 +480,7 @@ V h_foreign(VM *vm)
         if (!fix_fits((int64_t)word)) {
             free_blocks(&c);
             char text[80];
-            snprintf(text, sizeof text, "foreign: the result %lld is too big for an integer", (long long)word);
+            snprintf(text, sizeof text, "foreign: the result %lld does not fit in an integer", (long long)word);
             return sj_raise_text(vm, text);
         }
         out = fix((int64_t)word);

@@ -8216,6 +8216,15 @@ What the review of the libraries found done two ways where one would do, each ma
   `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and Ethernet's `pump` read
   the device's clock and take a budget: DNS sits on a socket the interface fills, as the layers below it do,
   which take the time too.
+- **A word too large for a fixnum, and `SHEN_JIT_GC_STRESS`, said one way.** A word that does not fit a fixnum said
+  "the word N does not fit in an integer" where native or typed code boxes it, "foreign: the result N is too big
+  for an integer" from C, and "shen-jit.s64: the value at I does not fit in an integer", which named the index
+  and not the word; the other two now say what the first does, `s64` with the word and the index.
+  `SHEN_JIT_GC_STRESS` was read with a bare `strtoul`, so `abc` meant none and `1M` meant 1; it now ends the
+  process with "is not a count", as the size settings do with what is not a size. Not changed: the FFI's
+  `shen-jit.foreign:` and `foreign:`, which follow the runtime's rule, the primitive's own name for a description
+  it cannot take, which `define-foreign` never gives it, and `foreign:` for what was declared and for calls, as
+  `lib/ffi.shen`'s errors say.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

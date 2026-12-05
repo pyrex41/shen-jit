@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file. The format is b
 - `curl` loads `http`, whose field syntax it now shares, and `http` loads `bytes`.
 - `mmap`, `sqlite` and curl's `ca-file` take a path as `io/file` does, which they now load: an empty path or one with a NUL raises `io`'s error, a relative one is joined to the directory `cd` set with a separator where that has none, and on Windows a drive with no separator after it, as in `C:name`, is refused, where they took it as a root.
 - `prop.smt-models` and `prop.smt-gen` give models as `smt` does, `[[Var Value] ...]`, typed `smt.model` and read with `smt.integer`. `prop.smt-value` and `prop.smt-model` are gone.
+- `SHEN_JIT_GC_STRESS` that is not a count, such as `abc` or `1M`, is refused, as the size settings refuse what is not a size, where it meant none or 1. A C function's result, or `shen-jit.s64`'s, that does not fit a fixnum says so as native code does, `... does not fit in an integer`, with the word.
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 
