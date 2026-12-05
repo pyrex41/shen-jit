@@ -568,16 +568,20 @@ shen-jit eval -m io/file -l program.shen
 A library of several parts lives in a directory (`io/`, `http/`, `process/`, `git/`, `hyperloglog/`, `net/`); the
 others sit directly in `lib/`, each with a `.shenmod` descriptor and, for typed APIs, its companion source files.
 
-The libraries use namespaces. Their existing qualified names work directly, and a namespace client can
-use prefixes or import their exported names:
+The libraries use namespaces, and code outside a namespace writes their qualified names as they are, such as
+`buffer.length`. Inside a namespace, a dotted prefix that the namespace does not declare stays local, in types as
+in calls: without its `(use buffer)`, `example.bytes` below would read `buffer.length` as
+`example.bytes.buffer.length`, and the type `buffer.view` as `example.bytes.buffer.view`. So a namespace client
+declares each library it names with `use`, which keeps its prefix or gives it another, or imports its exported
+names. System functions, such as `module.use`, keep their names in any namespace.
 
 ```shen
 (shen.x.namespace example.bytes
-  (use buffer => b)
+  (use buffer)
   (use cursor => c)
   (export first-byte)
 
-  (define first-byte Text -> (c.read (c.new (b.from-string Text)))))
+  (define first-byte Text -> (c.read (c.new (buffer.from-string Text)))))
 
 (example.bytes.first-byte "A")    \\ 65
 ```

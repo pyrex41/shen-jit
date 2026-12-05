@@ -2138,6 +2138,15 @@ that. Its readings decided nothing below.
   moved HTTP rules first went into `http-head.shen`'s externals, 9 entries becoming 29, though none of its code uses
   them; a `with-externals` around the datatype keeps them bare there instead, and the header lists what the file's own
   code shares. Rules were moved whole, in their order; `make test-core test-libs` passes, typed clients included.
+- **Library names in a namespace need its `use`; resolving them without one rejected** (2026-12-05). A typed test
+  in a namespace named `buffer.view` and `buffer.length` without `(use buffer)` and failed to typecheck, though the
+  guide said the libraries' qualified names work directly. Both became the namespace's own `buffer.view` and
+  `buffer.length`: the kernel's extension keeps a dotted prefix the namespace does not declare local, as its
+  documentation says, and the port's sources `use` `shen` and `module` for that reason. Resolving an undeclared
+  prefix that names a loaded namespace to that namespace would override the kernel's qualifier in the port, read
+  the same source otherwise than Shen/Scheme does, and make a name's meaning depend on what was loaded first,
+  where a namespace's own dotted names and a library's can share a prefix. The guide's sentence meant code outside
+  a namespace, and now says that a client declares each library it names, in types as in calls.
 
 - **Self-hosting check** (2026-11-01, Apple M3 Max). The lowerer inside Shen/JIT must give stage 0's output exactly:
   1,162 defuns in 0.29 s, against 0.36 s under Shen/Scheme. It found: `read-file` macroexpands, so stage 0 reads
