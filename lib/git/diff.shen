@@ -388,12 +388,30 @@
                      (unified-hunks Emit (patch-lines Left 0 (buffer.length Left) [])
                                     (patch-lines Right 0 (buffer.length Right) []))))))
 
+\\ A path that changes between a file, a link and a submodule is a deletion then a creation, as Git
+\\ writes it, since a patch cannot change what a path is.
 (define write-patch
   Repo Work C Emit ->
     (let Path (change.path C)
          Old (change.before C)
          New (change.after C)
-         A (quote-path (cn "a/" Path) false)
+      (if (kind-changed? Old New)
+          (do (write-pair Repo Work Path Old [] Emit)
+              (write-pair Repo Work Path [] New Emit))
+          (write-pair Repo Work Path Old New Emit))))
+
+(define kind-changed?
+  [Old] [New] -> (not (= (path-kind (entry.mode Old)) (path-kind (entry.mode New))))
+  _ _ -> false)
+
+(define path-kind
+  40960 -> link
+  57344 -> submodule
+  _ -> file)
+
+(define write-pair
+  Repo Work Path Old New Emit ->
+    (let A (quote-path (cn "a/" Path) false)
          B (quote-path (cn "b/" Path) false)
          _ (emit-line Emit (make-string "diff --git ~A ~A" A B))
          _ (show-mode-change Emit Old New)

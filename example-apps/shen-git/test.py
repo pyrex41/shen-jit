@@ -761,7 +761,26 @@ def exercise_diff(root):
     git(single, "commit", "-qm", "base")
     write(single, "multi", b"".join(changed))
     assert_git_equal(single, "diff")
-    print("PASS multi-hunk diffs and quoted paths applied by Git")
+    # A file that becomes a link and a link that becomes a file: each a deletion then a creation.
+    kinds = root / "diff-kinds"
+    git(root, "init", "-q", "-b", "main", kinds)
+    write(kinds, "becomes-link", b"plain\n")
+    os.symlink("target", kinds / "becomes-file")
+    git(kinds, "add", ".")
+    git(kinds, "commit", "-qm", "base")
+    (kinds / "becomes-link").unlink()
+    os.symlink("plain", kinds / "becomes-link")
+    (kinds / "becomes-file").unlink()
+    write(kinds, "becomes-file", b"now a file\n")
+    assert_git_equal(kinds, "diff")
+    patch = app(kinds, "diff")
+    git(kinds, "checkout", "--", ".")
+    git(kinds, "apply", "-", data=patch)
+    assert os.readlink(kinds / "becomes-link") == "plain"
+    assert (kinds / "becomes-file").read_bytes() == b"now a file\n"
+    app(kinds, "add", "-A")
+    assert_git_equal(kinds, "diff", "--cached")
+    print("PASS multi-hunk diffs, quoted paths and changes of kind applied by Git")
 
 
 def tree_bytes(mode, name, oid):
