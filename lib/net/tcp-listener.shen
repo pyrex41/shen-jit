@@ -491,7 +491,13 @@
 (define table-ingress
   {listener --> buffer.view --> fixnum --> fixnum --> fixnum --> boolean --> boolean}
   L B I Count Now Listening ->
-    (and (valid-segment? B I Count) (= (wire.ipv4.destination B I) (listener.ip L))
+    (and (net-ipv4.valid? B I Count (wire.tcp-protocol)) (table-ingress-checked L B I Count Now Listening)))
+
+\\ The same from an interface, which has checked the header, and that the packet is whole and of TCP.
+(define table-ingress-checked
+  {listener --> buffer.view --> fixnum --> fixnum --> fixnum --> boolean --> boolean}
+  L B I Count Now Listening ->
+    (and (valid-tcp-segment? B I Count) (= (wire.ipv4.destination B I) (listener.ip L))
          (let T (fx+ I (wire.ipv4.size))
               IP (wire.ipv4.source B I)
               Port (wire.tcp.source-port B T)

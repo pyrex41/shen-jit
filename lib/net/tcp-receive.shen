@@ -77,10 +77,14 @@
 
 (define valid-segment?
   {buffer.view --> fixnum --> fixnum --> boolean}
+  B I N -> (and (net-ipv4.valid? B I N (wire.tcp-protocol)) (valid-tcp-segment? B I N)))
+
+\\ What follows a valid IPv4 header: the TCP header and the checksum.
+(define valid-tcp-segment?
+  {buffer.view --> fixnum --> fixnum --> boolean}
   B I N ->
-    (let T (fx+ I (wire.ipv4.size))
-         Count (fx- N (wire.ipv4.size))
-      (and (net-ipv4.valid? B I N (wire.tcp-protocol)) (valid-tcp? B T Count)
+    (let Count (fx- N (wire.ipv4.size))
+      (and (valid-tcp? B (fx+ I (wire.ipv4.size)) Count)
            (= (net-ipv4.transport-checksum B I (wire.tcp-protocol) Count) 0))))
 
 (define addressed-to?

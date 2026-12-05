@@ -13,7 +13,7 @@
           make-link left right ipv4 bind make-recv-info packet-send packet-recv-into
           send send6 recv-into echo-step valid-datagram6-at? inbox-ingress6-at reserve-inbox
           sent would-block too-large received empty budget-exhausted too-small send-result receive-result
-          inbox inbox.peer inbox.dropped make-inbox inbox-ingress inbox-recv-into inbox-ready? inbox-discard inbox-ingress-broadcast inbox-ingress-multicast valid-datagram? write-packet)
+          inbox inbox.peer inbox.dropped make-inbox inbox-ingress inbox-ingress-checked inbox-recv-into inbox-ready? inbox-discard inbox-ingress-broadcast inbox-ingress-multicast valid-datagram? valid-udp? write-packet)
 
 (synonyms link net-link.link device net-link.device)
 
@@ -209,11 +209,17 @@
 (define valid-datagram?
   {buffer.view --> fixnum --> fixnum --> boolean}
   B I N ->
+    (and (fx>= N (headers4))
+         (net-ipv4.valid? B I N (wire.udp-protocol))
+         (net-ipv4.unicast? (wire.ipv4.source B I))
+         (valid-udp? B I N)))
+
+\\ What follows a valid header: the ports, the length and the checksum.
+(define valid-udp?
+  {buffer.view --> fixnum --> fixnum --> boolean}
+  B I N ->
     (let T (datagram4 I)
-      (and (fx>= N (headers4))
-           (net-ipv4.valid? B I N (wire.udp-protocol))
-           (net-ipv4.unicast? (wire.ipv4.source B I))
-           (port? (wire.udp.source-port B T))
+      (and (port? (wire.udp.source-port B T))
            (port? (wire.udp.destination-port B T))
            (= (wire.udp.length B T) (fx- N (wire.ipv4.size)))
            (or (= (wire.udp.checksum B T) 0) (= (udp-checksum B I (fx- N (wire.ipv4.size))) 0)))))
@@ -322,6 +328,12 @@
 (define inbox-ingress
   {inbox --> buffer.view --> fixnum --> fixnum --> boolean}
   Q B I N -> (and (accept? (inbox.peer Q) B I N) (store-inbox Q B I N)))
+
+\\ The same from an interface, which has checked the header, that the packet is whole, of UDP, from
+\\ a unicast source and to its address, and the port.
+(define inbox-ingress-checked
+  {inbox --> buffer.view --> fixnum --> fixnum --> boolean}
+  Q B I N -> (and (valid-udp? B I N) (store-inbox Q B I N)))
 
 \\ Queue the base header and UDP together so a reader can use a fixed offset.
 (define store-inbox6

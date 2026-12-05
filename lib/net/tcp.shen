@@ -15,7 +15,7 @@
   (shadow listen release)
   (export peer make-peer listen connect state send recv-into shutdown-write poll
           listener make-listener listener-poll accept connection-index connection-state
-          listener-ingress listener-transmit make-table table-ingress table-connect accept-on
+          listener-ingress listener-transmit make-table table-ingress table-ingress-checked table-connect accept-on
           listener-deadline connection-readable? connection-writable? connection-abort
           path-mtu path-mtu6
           table-ingress6 table-ingress6-at header-fits? table-connect6 expire-addresses6

@@ -5592,6 +5592,16 @@ and Linux's TUN and TAP suites pass with no heap words.
   datagrams and a new datagram echoed, and the second TCP wave reused the listener slots.
   The eight streams echoed 131,124 bytes in total. The heap probe measured zero Shen heap words
   for the full workload and five words for the positive control.
+- **A header checked once** (2026-12-05, Apple M3 Max, against main 40bd5366 with its `lib/`). The interface
+  checks an IPv4 header, its checksum included, and that its source is unicast, reassembles a fragment, and
+  dispatches by protocol; UDP's `accept?` and TCP's `table-ingress` checked all of it again. They now say what
+  they check past the header, `udp.valid-udp?` and `tcp.valid-tcp-segment?`, and the interface calls
+  `udp.inbox-ingress-checked` and `tcp.table-ingress-checked`, which check only that; `inbox-ingress` and
+  `table-ingress` check everything, as before, for a caller with a packet of its own. A broadcast and a
+  multicast datagram are checked whole still. 200,000 packets through `net-interface.ingress`, best of seven,
+  three rounds alternated: a UDP datagram of 66 bytes, delivered and discarded, 383 to 391 → 262 to 265 ns,
+  and a TCP reset that finds no connection 358 to 360 → 271 to 272. A bad UDP or header checksum, a broadcast
+  source and a wrong UDP length are dropped as before.
 
 ### Bounded TCP listeners (2026-11-19, Linux 7.0.14 in Docker Desktop)
 

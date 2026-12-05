@@ -446,10 +446,10 @@
   {interface --> (list udp.inbox) --> fixnum --> buffer.view --> fixnum --> fixnum --> fixnum -->
    boolean --> boolean}
   F [] _ B I N Now Multicast ->
-    (and (not Multicast) (udp.valid-datagram? B I N) (unreachable F B I N port-unreachable Now))
+    (and (not Multicast) (udp.valid-udp? B I N) (unreachable F B I N port-unreachable Now))
   F [Q | Rest] Port B I N Now Multicast ->
     (if (= (udp.peer.port (udp.inbox.peer Q)) Port)
-        (if Multicast (udp.inbox-ingress-multicast Q B I N) (udp.inbox-ingress Q B I N))
+        (if Multicast (udp.inbox-ingress-multicast Q B I N) (udp.inbox-ingress-checked Q B I N))
         (udp-ingress F Rest Port B I N Now Multicast)))
 
 \\ An echo request is answered; fragmentation needed, quoting our header, may lower a connection's
@@ -482,7 +482,7 @@
                (udp-ingress F (interface.udp-bindings F) (wire.udp.destination-port B T) B I N Now Multicast)
              Multicast false                                     \\ A group's datagrams are UDP.
              (and (= Proto (wire.tcp-protocol)) (fx>= N (fx+ (wire.ipv4.size) (wire.tcp.size))))
-               (tcp.table-ingress (interface.listener F) B I N Now
+               (tcp.table-ingress-checked (interface.listener F) B I N Now
                                   (element? (wire.tcp.destination-port B T) (interface.tcp-ports F)))
              (= Proto (wire.icmp-protocol)) (icmp-ingress F B I N Now)
              (or (= Proto (wire.tcp-protocol)) (= Proto (wire.udp-protocol))) false
