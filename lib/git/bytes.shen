@@ -266,6 +266,9 @@
             End (bytes.span-back S Start N (spaces))
          (shen-jit.bytes->string S Start (- End Start))))
 
+(define trim-end
+  S -> (shen-jit.bytes->string S 0 (bytes.span-back S 0 (shen-jit.bytes-length S) (spaces))))
+
 (define strip-eol
   S -> (if (suffix? (lf) S) (before S (lf)) S))
 

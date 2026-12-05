@@ -516,20 +516,11 @@ summary { cursor: pointer; margin: 1rem 0 0.4rem; font-weight: 600; }
               []
               [(make-string "<tr><td class=c#34;idc#34;>~A</td><td><a href=c#34;/map?from=~A&to=~Ac#34;>~A</a> <span class=c#34;dimc#34;>~A</span></td><td class=c#34;madec#34;>~A</td></tr>"
                             (short Tip) (hd Bases) Tip (escape (git.after "refs/heads/" Name))
-                            (escape (subject (commit-text Repo Tip))) (made-mark Setup (hd Bases) Tip))]))
+                            (escape (git.commit-subject (commit-text Repo Tip))) (made-mark Setup (hd Bases) Tip))]))
         []))
 
 (define commit-text
   Repo Id -> (buffer.string (snd (git.read-object Repo Id))))
-
-\\ A commit's subject: its message's first line.
-(define subject
-  Text -> (after-blank (pieces 10 Text)))
-
-(define after-blank
-  [] -> ""
-  ["" L | _] -> L
-  [_ | More] -> (after-blank More))
 
 (define script
   -> "<script>

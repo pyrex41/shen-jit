@@ -493,6 +493,25 @@ def exercise_merge(root):
     print("PASS clean three-way merge and conflict refusal")
 
 
+def exercise_log(root):
+    """log's order where commits share a time, as after a rebase, and subjects of two lines."""
+    repo = root / "log"
+    git(root, "init", "-q", "-b", "main", repo)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "root")
+    git(repo, "switch", "-qc", "side")
+    for number in range(1, 4):
+        git(repo, "commit", "-q", "--allow-empty", "-m", f"side {number}")
+    git(repo, "switch", "-q", "main")
+    for number in range(1, 4):
+        git(repo, "commit", "-q", "--allow-empty", "--cleanup=verbatim",
+            "-m", f"\n main {number}  \nwrapped\t\n \nbody")
+    git(repo, "merge", "-q", "--no-ff", "side", "-m", "merge")
+    assert_git_equal(repo, "log", "--oneline")
+    assert_git_equal(repo, "log", "--oneline", "side")
+    assert_git_equal(repo, "log", "--oneline", "--first-parent")
+    print("PASS log order where commits share a time, and subjects of two lines")
+
+
 def exercise_bases_and_export(root):
     """Merge bases against Git's merge-base --all, and a tree written out against git archive."""
     repo = root / "bases"
@@ -904,6 +923,7 @@ with tempfile.TemporaryDirectory(prefix="shen-git-") as directory:
     exercise_deltas(root)
     exercise_packs(root)
     exercise_merge(root)
+    exercise_log(root)
     exercise_bases_and_export(root)
     exercise_rollback(root)
     exercise_clones(root)

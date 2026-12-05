@@ -21,6 +21,7 @@ All notable changes to this project are documented in this file. The format is b
 - `net-ethernet.adapter.dropped` counts each packet that waited for a neighbor that never answered: an IPv4 neighbor that expired counted one for its whole queue, and a reused or flushed one none, while IPv6's neighbor discovery counted none. A host's own count is `net-ndp.host.dropped`.
 - `make change-map HTML=FILE` writes a page whose JSON is UTF-8 however the code it shows is written: a byte that would begin a surrogate, an overlong form or a code point past U+10FFFF is written U+FFFD, as other bytes that begin no sequence were, and a control byte such as a carriage return as `\u00XX`, where it was dropped.
 - `make change-history` makes a map again when a library that the tools making it load changes, such as `git`, where it kept serving the map made before.
+- `git.each-commit`, and so `shen-git log`, gives commits of the same time in Git's order, each after the commits found before it, as after a rebase, where it could give a parent before its children. A subject is the message's first paragraph, its lines joined by a space, as Git's, where it was the first line; `git.commit-subject` gives it from a commit's text, and `make change-history` shows it for branches too.
 
 ## [0.15] - 2026-12-04
 
