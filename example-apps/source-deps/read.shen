@@ -2,6 +2,7 @@
 
 (shen.x.namespace source-deps
   (use buffer)
+  (use bytes)
   (use io)
   (import result let-ok ok err)
   (use json)
@@ -43,11 +44,7 @@
     (let _ (if (string? Text) true (error "expected text"))
          B (shen-jit.string->bytes Text)
          N (shen-jit.bytes-length B)
-      (if (and (or Empty (> N 0)) (no-nul B 0 N)) Text (error "invalid text field"))))
-
-(define no-nul
-  _ End End -> true
-  B At End -> (and (not (= (shen-jit.u8 B At) 0)) (no-nul B (+ At 1) End)))
+      (if (and (or Empty (> N 0)) (= (bytes.find B 0 N 0) N)) Text (error "invalid text field"))))
 
 (define uint
   Value ->
@@ -99,16 +96,12 @@
               (let-ok _ (lines Name Limits State View 0 N)
                 (read-more Reader Name Limits State))))))
 
-(define find-lf
-  _ End End -> End
-  Data At End -> (if (= (shen-jit.u8 Data At) 10) At (find-lf Data (+ At 1) End)))
-
 (define lines
   _ _ _ _ End End -> (:ok done)
   Name Limits State View At End ->
     (let Data (buffer.owner View)
          Offset (buffer.offset View)
-         LF (- (find-lf Data (+ Offset At) (+ Offset End)) Offset)
+         LF (- (bytes.find Data (+ Offset At) (+ Offset End) 10) Offset)
          Part (buffer.slice View At (- LF At))
          Appended (trap-error
                     (do (buffer.append! (<-address State 7) Part) (:ok done))

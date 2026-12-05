@@ -3,6 +3,7 @@
 
 (shen.x.namespace source-syntax
   (use buffer)
+  (use bytes)
   (use io)
   (use shen-jit)
   (use treesitter)
@@ -149,8 +150,7 @@
     (let Byte (shen-jit.u8 Data At)
          Part (cond ((and (>= Byte 32) (<= Byte 126)) (n->string Byte))
                     ((= Byte 10) "c#92;n") ((= Byte 13) "c#92;r") ((= Byte 9) "c#92;t")
-                    (true (cn "c#92;x" (cn (pos "0123456789abcdef" (/ (- Byte (shen.mod Byte 16)) 16))
-                                            (pos "0123456789abcdef" (shen.mod Byte 16))))))
+                    (true (cn "c#92;x" (bytes.hex Data At (+ At 1)))))
       (excerpt-loop Data (+ At 1) End (cn Text Part))))
 
 )

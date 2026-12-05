@@ -3,6 +3,7 @@
 
 (shen.x.namespace source-deps
   (use buffer)
+  (use bytes)
   (use datalog)
   (use fs)
   (use io)
@@ -55,7 +56,8 @@
 (define query-lines
   _ End End _ Reversed -> (reverse Reversed)
   Bytes At End Count Reversed ->
-    (let LF (find-lf (buffer.owner Bytes) At End)
+    (let Offset (buffer.offset Bytes)
+         LF (- (bytes.find (buffer.owner Bytes) (+ Offset At) (+ Offset End) 10) Offset)
          View (buffer.slice Bytes At (- LF At))
       (if (blank? View 0 (buffer.length View))
           (query-lines Bytes (io.min End (+ LF 1)) End Count Reversed)

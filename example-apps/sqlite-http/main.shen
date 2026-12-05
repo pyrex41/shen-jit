@@ -3,6 +3,7 @@
 (shen.x.namespace counter-app
   (import result ok err)
   (use buffer)
+  (use bytes)
   (use counter-app)
   (use deadline)
   (use grammar)
@@ -235,21 +236,8 @@
   _ Request _ -> (counter-app.error 400 "this route expects an empty body") where (> (http.content-length Request) 0)
   Db Request Resource -> (serve Db (http.method Request) Resource))
 
-(define lower
-  Text ->
-    (let B (buffer.from-string Text)
-         _ (lower-bytes (buffer.owner B) 0 (buffer.length B))
-      (buffer.string B)))
-
-(define lower-bytes
-  _ At At -> true
-  B At End ->
-    (let Byte (shen-jit.u8 B At)
-         _ (if (and (>= Byte 65) (<= Byte 90)) (shen-jit.u8! B At (+ Byte 32)) true)
-      (lower-bytes B (+ At 1) End)))
-
 (define json-type?
-  [Value] -> (element? (lower Value)
+  [Value] -> (element? (bytes.lower Value)
                 ["application/json" "application/json; charset=utf-8" "application/json;charset=utf-8"])
   _ -> false)
 
@@ -321,18 +309,9 @@
         (handle Db Request)))
 
 (define port-number
-  Text ->
-    (let B (shen-jit.string->bytes Text)
-         N (shen-jit.bytes-length B)
-      (if (> N 0) (port-digits B 0 N 0) (error "empty port"))))
-
-(define port-digits
-  _ At At N -> N
-  B At End N ->
-    (let Digit (- (shen-jit.u8 B At) 48)
-      (if (and (>= Digit 0) (<= Digit 9) (<= N 6553) (or (< N 6553) (<= Digit 5)))
-          (port-digits B (+ At 1) End (+ (* N 10) Digit))
-          (error "port must be decimal 0..65535"))))
+  Text -> (let B (shen-jit.string->bytes Text)
+               Port (bytes.decimal B 0 (shen-jit.bytes-length B) 65535)
+            (if (< Port 0) (error "port must be decimal 0..65535") Port)))
 
 (define main
   [_ Path Port] -> (run Path (port-number Port))

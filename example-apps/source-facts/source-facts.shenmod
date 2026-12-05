@@ -1,5 +1,5 @@
 (shen.module
   (version 1)
   (name source-facts)
-  (requires fs json tree-sitter result)
+  (requires bytes fs json tree-sitter result)
   (sources tc- "syntax.shen" "diagnostics.shen" "facts.shen"))

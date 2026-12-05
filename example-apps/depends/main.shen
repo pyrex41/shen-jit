@@ -5,7 +5,8 @@
   (import result ok => success err)
   (use shen-jit)
   (externals [!= *argv* at calls count cycle cyclic datalog.sort datalog.unique datalog.value< dead defdatalog defined
-    defines depth equivalence external-call fact fan-in file-depends file-uses in-file integer live min ok place
+    deepest defines depth equivalence external-call fact fan-in file-depends file-uses in-file integer live max min ok
+    place
     reaches recursive relation root rule some-root some? tsv var])
 
 \* depends: what calls what among Shen and KL source files, worked out by lib/datalog.shen.
@@ -39,6 +40,7 @@
   (relation external-call [symbol symbol])
   (relation fan-in [symbol integer])
   (relation depth [symbol integer] min)
+  (relation deepest [symbol integer])
   (rule (defined F) <-- (defines F _))
   (rule (in-file F File) <-- (defines F [at File _]))
   (rule (file-uses A B) <-- (in-file F A) (calls F G) (in-file G B) (!= A B))
@@ -57,7 +59,8 @@
   (rule (external-call F G) <-- (calls F G) (external G))
   (rule (fan-in G N) <-- (defined G) (= N (count (calls _ G))))
   (rule (depth F 0) <-- (root F))
-  (rule (depth G D) <-- (depth F D0) (calls F G) (defined G) (= D (+ D0 1))))
+  (rule (depth G D) <-- (depth F D0) (calls F G) (defined G) (= D (+ D0 1)))
+  (rule (deepest F D) <-- (depth F D) (= D (max E (depth _ E)))))
 
 \* ---- Facts from source. *\
 
@@ -175,7 +178,7 @@
                ok
                (do (output "from ~A: ~A live, ~A dead, ~A deepest at ~A calls~%"
                            (words Roots) (datalog.count Db live) (datalog.count Db dead)
-                           (length (deepest (datalog.tuples Db depth))) (max-depth (datalog.tuples Db depth) 0))
+                           (datalog.count Db deepest) (greatest (datalog.tuples Db deepest)))
                    (map (/. T (output "  dead: ~A~%" (hd T))) (datalog.sorted Db dead))
                    ok)))))
 
@@ -220,11 +223,8 @@
   _ [] -> []
   N [X | Xs] -> [X | (take (- N 1) Xs)])
 
-(define max-depth
-  [] M -> M
-  [[_ D] | Ds] M -> (max-depth Ds (if (> D M) D M)))
-
-(define deepest
-  Depths -> (let M (max-depth Depths 0) (filter (/. T (= (hd (tl T)) M)) Depths)))
+(define greatest
+  [] -> 0
+  [[_ D] | _] -> D)
 
 )

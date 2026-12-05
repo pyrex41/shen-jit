@@ -8090,6 +8090,13 @@ share, and checked by the suites of each.
   and the dozen helpers both tools copy, one to three lines each, which differ in their limits and in the tool
   their errors name, too little for a module of their own with imports in both and a third file in the maps'
   cache key.
+- **The example applications over `bytes` and Datalog.** sqlite-http lowercased a content type and read its port a
+  byte at a time, source-deps looked for a NUL and for line ends, and source-facts wrote a byte's two hexadecimal
+  digits; they are `bytes.lower`, `bytes.decimal` with 65535 as the limit, `bytes.find` and `bytes.hex`, which the
+  three already loaded through `json` and now name. The batch reader of source-deps now adds its view's offset,
+  as the line reader did. depends found its deepest functions in Shen, though it exists to show Datalog: a rule,
+  `(deepest F D) <-- (depth F D) (= D (max E (depth _ E)))`, gives them. Over the kernel's KL from `shen.shen`,
+  `load` and `eval`, the report is the same, 1 deepest at 12 calls, in the same 0.09 s. 26 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
