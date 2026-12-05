@@ -15,10 +15,11 @@
 \\ GET /map?from=A&to=B gives the map of the commits B reaches and A does not, where A is an ancestor of
 \\ B; otherwise the answer is 400. B may be worktree, for the work not yet committed, from A, which HEAD
 \\ must reach. A map of commits is kept in build/change-history/A-B-T.html, T a hash of the tools that
-\\ make it, so that a change to them makes it again, and is served from there; that of the work not yet
-\\ committed is made again each time the list asks for it, with new=1. A map not made yet is queued, and
-\\ the answer is a page that reloads every 2 s, with its place in the queue, or while it is made the steps
-\\ it has begun, from its log, or if that failed, the end of the log, with new=1 to try again.
+\\ make it and the libraries they load, so that a change to them makes it again, and is served from
+\\ there; that of the work not yet committed is made again each time the list asks for it, with new=1. A
+\\ map not made yet is queued, and the answer is a page that reloads every 2 s, with its place in the
+\\ queue, or while it is made the steps it has begun, from its log, or if that failed, the end of the
+\\ log, with new=1 to try again.
 \\
 \\ One isolate, the worker, owns the queue, and makes one map at a time, each a program of its own,
 \\ tools/change-map-gather.shen, in a process group, with a heap limit and 15 minutes, which it keeps to,
@@ -38,7 +39,7 @@
   (import result ok err)
   (import process exited signalled)
   (externals [*argv* *sterror* cwd environment stdin stdout stderr group null append file closed ready
-              timeout down max-connections response-body-limit])
+              timeout down max-connections response-body-limit requires sources])
   (export main)
 
 \\ Text
@@ -189,13 +190,44 @@
 \\ the tools that make them. The handlers' Config is [Requests Worker], the worker's send endpoint and
 \\ the worker.
 
-\\ The tools a map is made with, hashed as one blob, for the names of the maps they make.
+\\ The tools a map is made with, hashed as one blob, for the names of the maps they make: the files
+\\ the gatherer runs or reads, and the descriptor and sources of each module it, change-map and
+\\ check-roots load, so that a fix to lib/git, say, makes the maps again.
 (define tools-tag
-  Repo Tool -> (short (git.object-id Repo "blob"
-                        (buffer.from-string
-                          (cn-all (map (/. F (read-text (fs.join Tool F)))
-                                       ["change-map-gather.shen" "change-map.shen" "change-map.html"
-                                        "change-map-typed.shen" "check-roots.shen" "tree-sitter-c.sh"]))))))
+  Repo Tool -> (let In (/. F (fs.join Tool F))
+                 (short (git.object-id Repo "blob"
+                          (buffer.from-string
+                            (cn-all (map (fn read-text)
+                                         (append (map In ["change-map.html" "change-map-typed.shen" "tree-sitter-c.sh"])
+                                                 (module-files (map In ["change-map-gather.shenmod" "change-map.shenmod"
+                                                                        "check-roots.shenmod"])
+                                                               [])))))))))
+
+\\ The descriptors at Paths with their sources, and those of the modules they require, each once.
+(define module-files
+  [] _ -> []
+  [Path | Paths] Seen -> (module-files Paths Seen) where (element? Path Seen)
+  [Path | Paths] Seen ->
+    (let Fields (tl (hd (read-from-string-unprocessed (read-text Path))))
+      (append [Path | (source-paths (fs.parent Path) (field-of sources Fields))]
+              (module-files (append Paths (map (fn descriptor) (field-of requires Fields))) [Path | Seen]))))
+
+\\ The sources in Dir, past the tc+ and tc- among them.
+(define source-paths
+  _ [] -> []
+  Dir [F | Fs] -> [(fs.join Dir F) | (source-paths Dir Fs)] where (string? F)
+  Dir [_ | Fs] -> (source-paths Dir Fs))
+
+(define field-of
+  Key Fields -> (let Field (assoc Key Fields) (if (cons? Field) (tl Field) [])))
+
+\\ Where a module's descriptor is, as the loader finds it on the path.
+(define descriptor
+  Name -> (descriptor-in (cn (str Name) ".shenmod") (module.path)))
+
+(define descriptor-in
+  File [] -> (die (make-string "no ~A on the module path" File))
+  File [Root | Roots] -> (let Path (fs.join Root File) (if (file? Path) Path (descriptor-in File Roots))))
 
 (define shen-of
   [Shen _ _ _ _] -> Shen)
