@@ -9,10 +9,51 @@
 
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#if defined(__wasm__) || defined(SJ_PORTABLE_MEM)
+#define SJ_PORTABLE_MEM_ACTIVE 1
+#else
+#define SJ_PORTABLE_MEM_ACTIVE 0
+#endif
+#if !defined(_WIN32) && !SJ_PORTABLE_MEM_ACTIVE
 #include <sys/mman.h>
 #endif
 
+#if SJ_PORTABLE_MEM_ACTIVE
+#ifndef SJ_PORTABLE_PROGRAM_BYTES
+#define SJ_PORTABLE_PROGRAM_BYTES ((size_t)4 << 20)
+#endif
+
+static bool commit(uint64_t *at, size_t words)
+{
+    (void)at;
+    (void)words;
+    return true;
+}
+
+bool program_init(Space *p)
+{
+    memset(p, 0, sizeof *p);
+    for (size_t bytes = SJ_PORTABLE_PROGRAM_BYTES; bytes >= ((size_t)1 << 20); bytes /= 2)
+        if ((p->base = malloc(bytes))) {
+            p->bytes = bytes;
+            p->objects = p->base + bytes / 4 / sizeof(uint64_t);
+            p->end = p->base + bytes / sizeof(uint64_t);
+            p->symbols_next = p->base;
+            p->symbols_committed = p->objects;
+            p->objects_next = p->objects;
+            p->objects_committed = p->end;
+            return true;
+        }
+    return false;
+}
+
+void program_release(Space *p)
+{
+    free(p->base);
+    p->base = NULL;
+    p->bytes = 0;
+}
+#else
 #define PROGRAM_BYTES ((size_t)8 << 30) /* reserved: an eighth for symbols, the rest for objects */
 #define LEAST_BYTES ((size_t)64 << 20)
 #define COMMIT_WORDS ((size_t)1 << 17) /* 1 MiB at a time */
@@ -63,6 +104,10 @@ void program_release(Space *p)
     p->base = NULL;
     p->bytes = 0;
 }
+#endif
+#ifndef COMMIT_WORDS
+#define COMMIT_WORDS ((size_t)1 << 17)
+#endif
 
 /* Commits up to `want`, which must lie before `limit`, in whole chunks where it can. */
 static bool commit_to(uint64_t **committed, uint64_t *want, uint64_t *limit)

@@ -9,11 +9,13 @@
 
 #include <errno.h>
 #include <math.h>
+#if !defined(__wasm__) && !defined(SJ_NO_THREADS) && !defined(SJ_AOT)
 #include <pthread.h>
 #include <signal.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__wasm__) && !defined(SJ_AOT)
 #include <sys/select.h>
 #endif
 #include <sys/stat.h>
@@ -955,6 +957,13 @@ static FILE *open_path(VM *vm, const char *mode)
    constants and symbols reach and no frames, so there is nothing to go on
    with: here the frames are dropped, as the launcher's return does. The file
    is written beside Path and renamed, so a binary can replace itself. */
+#ifdef SJ_AOT
+static V save_executable(VM *vm, bool closed)
+{
+    (void)closed;
+    return sj_raise(vm, "save-executable is not available in AOT binaries");
+}
+#else
 static V save_executable(VM *vm, bool closed)
 {
     if (!vm_is_builder(vm))
@@ -1021,6 +1030,7 @@ static V save_executable(VM *vm, bool closed)
     }
     exit(0); /* flushes every open stream */
 }
+#endif
 
 static V open_file(VM *vm)
 {
@@ -1181,6 +1191,32 @@ bool sj_take_interrupt(VM *vm)
    when it is about to wait. The wait is in select, which a signal always ends,
    in slices of 100 ms while isolates exist, so that a kill reaches one waiting.
    Isolates reading at once take turns over the buffer (read_stdin). */
+#if defined(__wasm__) || defined(SJ_AOT)
+static V read_stdin(VM *vm)
+{
+    (void)vm;
+    fflush(stdout);
+    int c = fgetc(stdin);
+    if (c == EOF && ferror(stdin))
+        return raise_io_failed(vm, "read-byte", errno);
+    return fix(c == EOF ? -1 : c);
+}
+
+static V read_byte(VM *vm, V s)
+{
+    FILE *f = stream_file(vm, s, false);
+    if (!f)
+        return sj_raise_value(vm, "read-byte: ~S is not an open input stream", s);
+    if (f == stdin)
+        return read_stdin(vm);
+    int c = fgetc(f);
+    if (c == EOF && ferror(f))
+        return raise_io_failed(vm, "read-byte", errno);
+    return fix(c == EOF ? -1 : c);
+}
+
+static void catch_interrupts(VM *vm) { (void)vm; }
+#else
 static unsigned char input[4096];
 static size_t input_next, input_end;
 
@@ -1312,6 +1348,7 @@ static void catch_interrupts(VM *vm)
     sigaction(SIGINT, &sa, NULL);
 #endif
 }
+#endif
 
 static V write_byte(VM *vm, V b, V s)
 {
@@ -1333,6 +1370,17 @@ static V get_time(VM *vm)
         return made(vm, make_float(vm, win_run_seconds()));
     if (symbol_named(kind, "unix"))
         return made(vm, make_float(vm, win_unix_seconds()));
+#elif defined(__wasm__)
+    if (symbol_named(kind, "run")) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return made(vm, make_float(vm, (double)ts.tv_sec + ts.tv_nsec * 1e-9));
+    }
+    if (symbol_named(kind, "unix")) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        return made(vm, make_float(vm, (double)ts.tv_sec + ts.tv_nsec * 1e-9));
+    }
 #else
     if (symbol_named(kind, "run"))
         return made(vm, make_float(vm, (double)clock() / CLOCKS_PER_SEC));

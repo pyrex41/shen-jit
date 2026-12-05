@@ -1,0 +1,12 @@
+{
+  "name": "shen-jit-aot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node tools/aot-server.mjs",
+    "start": "node tools/aot-server.mjs",
+    "build": "make aot-emit",
+    "lint": "node --check tools/aot-server.mjs"
+  }
+}
