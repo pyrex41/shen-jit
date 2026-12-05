@@ -273,7 +273,8 @@ itself, as `if` or `let`, has none.
   `requires` names it. A module that requires one of these is not bound, nor is a library, whatever was loaded before.
   In the REPL and in files that are no module's, what has been loaded is for all. Of several modules' contracts of a
   function, each that is for a module holds there. The functions that a [layout](layout.md) makes test what they are
-  given, and need no proof.
+  given, and need no proof; those a [codec](codec.md) makes have contracts of their own where the module asks for
+  `refine`.
 
 So contracts go in modules of their own, and a library need not require `refine` to have them. The module
 `buffer/contracts` has those of [buffers](buffers.md): that an index is in its view, that a slice and a copy fit, and

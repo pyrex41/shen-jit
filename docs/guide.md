@@ -635,7 +635,7 @@ adapter shipped beside it, or in its `lib/`.
 | `egraph`, `egraph/smt` | E-graphs, bounded equality saturation, extraction and optional SMT rule verification | Yes | No | [E-graphs](egraph.md) |
 | `option`, `result` | Optional values and typed error results (`let-ok`) | Yes | No | [Option](option.md), [Result](result.md) |
 | `buffer`, `cursor`, `bytes` | Checked byte views, cursors and SIMD byte scans/conversions | Yes | No | [Buffers](buffers.md), [Bytes](bytes.md) |
-| `layout`, `grammar`, `regex`, `json` | Binary wire layouts, compiled byte grammars, linear-time regular expressions and JSON | Yes | No | [Layout](layout.md), [Grammar](grammar.md), [Regex](regex.md), [JSON](json.md) |
+| `layout`, `codec`, `grammar`, `regex`, `json` | Binary wire layouts, binary record codecs, compiled byte grammars, linear-time regular expressions and JSON | Yes | No | [Layout](layout.md), [Codecs](codec.md), [Grammar](grammar.md), [Regex](regex.md), [JSON](json.md) |
 | `io`, `frame`, `deadline` | Bounded chunk I/O over memory, binary framing and deadlines | Yes | No | [Chunk I/O](io.md), [Framing](framing.md), [Deadlines](deadlines.md) |
 | `io/file`, `io/socket`, `clock`, `socket` | File/socket I/O endpoints, monotonic clock and TCP sockets | No | No | [Chunk I/O](io.md), [Socket I/O](io-sockets.md), [Sockets](#sockets) |
 | `fs`, `process`, `process/io` | Filesystem operations, child processes and pipelines | No | `make fs`, `make process` | [Filesystem](fs.md), [Processes](processes.md) |
@@ -667,6 +667,11 @@ that parse, which cannot compile, as `http.listen` does, or saving an image. `sh
 [Binary layouts](https://github.com/tizoc/shen-jit/blob/main/docs/layout.md): `lib/layout.shen` declares a fixed binary
 format as its specification draws it, fields in order with their widths, and defines typed accessors for each field,
 which inline where they are called, a way to write a whole layout in packed stores, and named bits.
+
+[Binary codecs](https://github.com/tizoc/shen-jit/blob/main/docs/codec.md): the module `codec` declares records whose
+fields follow one another, with lengths, counts and tags that earlier fields give, and defines a struct of each, a
+`validate` that allocates nothing, `parse`, `write!` and `encode`. Where a module asks for `refine`, they are proved
+to stay in their views, and so are loops over them (experimental).
 
 [JSON](https://github.com/tizoc/shen-jit/blob/main/docs/json.md): `lib/json.shen` decodes JSON from views and encodes
 it into them, with strict UTF-8, numbers kept as written until converted exactly, and limits on what it reads and
@@ -1318,7 +1323,7 @@ Run `make deps-tree-sitter` once for the optional binding's pinned native test d
 | Target | What it does |
 | --- | --- |
 | `make test-core` | `test`, `test-jit`, `test-ops`, `test-kl`, `check-lowerer`, `check-generated`, `test-kernel`, `test-stlib`, `test-thorn`, `test-native`, `test-ffi`, `test-overrides`, `test-structs`, `test-isolates`, `test-modules`, `test-closed` and `test-typed` |
-| `make test-libs` | `test-buffer`, `test-bytes`, `test-layout`, `test-hyperloglog`, `test-json`, `test-io`, `test-net-udp`, `test-net-tcp`, `test-net-interface`, `test-net-clients`, `test-net-ipv6`, `test-net-multicast`, `test-fs`, `test-process`, `test-tree-sitter`, `test-http`, `test-datalog`, `test-curl`, `test-namespaces`, `test-parallel`, `test-shen-git`, `test-bignum`, `test-smt`, `test-prop`, `test-egraph` and `test-regex` |
+| `make test-libs` | `test-buffer`, `test-bytes`, `test-layout`, `test-hyperloglog`, `test-json`, `test-io`, `test-net-udp`, `test-net-tcp`, `test-net-interface`, `test-net-clients`, `test-net-ipv6`, `test-net-multicast`, `test-fs`, `test-process`, `test-tree-sitter`, `test-http`, `test-datalog`, `test-curl`, `test-namespaces`, `test-parallel`, `test-shen-git`, `test-bignum`, `test-smt`, `test-prop`, `test-egraph`, `test-regex` and `test-codec` |
 | `make test` | The runtime's unit tests |
 | `make test-jit`, `make test-ops` | The JIT and the instructions, on small programs |
 | `make test-kl` | The `eval-kl` cases, and the lowerer running inside Shen/JIT against its stage 0 output |
@@ -1331,6 +1336,7 @@ Run `make deps-tree-sitter` once for the optional binding's pinned native test d
 | `make test-prop` | `prop` and `prop/smt`: generators, edge-value biasing, choice-stream shrinking, SMT seeding, typed clients and library oracles (`json`, `buffer`, `word`, `bytes`, `hyperloglog`, `git/diff`) |
 | `make test-egraph` | `egraph` and `egraph/smt`: congruence closure, saturation, analyses, extraction, SMT rule verification, typed clients and property cross-tests |
 | `make test-regex` | `regex`: RE2-style strings, SRE S-expressions, typed constructors, bounded immutable DFA with SIMD prefiltering, PikeVM fallback/captures, ReDoS timing, isolates and differential property tests |
+| `make test-codec` | `codec`: each kind of field read, refused and written, untyped, typed and under `refine`, the executable's own image header, typed loops that `refine` proves and ones it refuses, and properties over generated records and mangled bytes |
 | `make test-parallel` | `parallel.map` over isolates: order, balance, errors, what crosses and shared arguments |
 | `make test-kernel` | The kernel's test suite, the extension tests, the contract examples and `tests/cli.sh` |
 | `make test-stlib` | The executable with the standard library |

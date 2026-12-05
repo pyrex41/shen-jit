@@ -7933,6 +7933,66 @@ The two facts that conditions on the network code lacked.
     RE2 accepts, reading a `{` that starts no count as itself. Errors, not wrong matches.
   - `\s` holds `\v`, as POSIX `space` does; RE2's does not. The page says so.
 
+### Binary codecs (2026-12-05, Apple M3 Max, against loops written by hand)
+
+- **Built:** `lib/codec`, `defcodec` over byte views. Fields are integers of either order, doubles and 64-bit words,
+  constants, byte ranges, nested records, repeats and alternatives, with lengths, counts and tags that earlier fields
+  give. Each codec gets a struct, `validate`, `parse`, `encoded-size`, `write!` and `encode`, and `validate-within`
+  and `parse-within`, which take an end. They are `define-checked` under `(tc +)` where `refine` is loaded and the
+  loading module requires it, through others or not, or in the REPL; elsewhere they are plain typed definitions.
+  `buffer` gained `u16-le`, `u32-le`, `s32-be`, `s32-le` and `f64-le`, with their stores, contracts and ranges.
+- **Measured:** 4 MB of 65,536 PNG chunks of 64 bytes, counted by a loop in a typed module, three runs of each mode in
+  turn, in ns a chunk:
+  - in a module that does not ask for `refine`: by hand 17.3 to 17.4, `validate` 18.4 to 18.6, `parse` 57.9 to 58.7,
+    as it makes a struct and two slices;
+  - under `refine`, whose calls test what they need as they run: by hand, `define-checked` with the same contract,
+    24.8, `validate` 29.6, `parse` 69.7 to 69.8, as `validate` and `validate-within` each test their own;
+  - under `refine` after `(refine.test -)`: by hand 17.4 to 17.5, `validate` 17.8 to 17.9, `parse` 57.4 to 57.8.
+
+  Loading the thirteen codecs of `tests/codec_formats.shen` took 24 to 26 ms untyped, 37 to 42 typed and 55 typed and
+  checked by `refine`. `make test-codec` takes 1.9 s.
+- **A plain entry tests its range, and reads the view's length once.** Untested, `validate` at -1 of a codec that reads
+  nothing, `(a : u8) (b : u8)`, gave 1. Testing the three conditions at each entry cost 3.5 ns a chunk, 18.0 to 21.4:
+  the offset's sign alone cost nothing (17.9), sign and order 18.2 to 18.9. The rest was the view's length, read again
+  by `validate-within` after `validate` read it to pass it on. Each entry now tests its range and calls a body, which
+  the codec's own calls use, and `validate` and `parse` read the length once: 18.5.
+- **Where it differs from the proposal, and why:**
+  - `validate-within` and `parse-within`, with an end. A nested record, a repeat and an alternative must end within
+    their parent, and a slice for each would allocate.
+  - A nested record's end is tested again after `parse` and `write!` of it, two comparisons, as `refine` knows nothing
+    of what a result holds and could not prove the parent's reads after it. A caller's loop over `parse-within` does
+    the same.
+  - A switch's alternatives are codecs, distinct, and the tag is said by the alternative where only the switch names
+    it. A scalar would need a struct of its own to be in a union, and one codec for two values could not say which to
+    write.
+  - A switch's value becomes its alternative's by a private `codec.%cast`, `{A --> B}`, called only after a `where`
+    guard tests the alternative. Rejected: a `verified` datatype rule from the union to its member. With its premises
+    in one order it looped with the union's own rule ("maximum inferences exceeded"). Reordered, it held only under a
+    `where`, as the kernel adds `P : verified` for a clause's guard and not for `if`, and a codec in two unions could
+    loop again.
+  - 64-bit words are two 32-bit reads in `codec`, not accessors in `buffer`, which nothing else needs yet.
+  - Checked definitions only where the loading module asks for `refine`, not wherever it is loaded. A contract binds
+    the modules that ask for it, so a module that does not would get contracts it cannot see, and what a library's
+    codecs became would depend on what was loaded before it. A checked codec names only checked ones, refused as it
+    expands, as `refine` could prove nothing of what it calls of the others.
+  - The module does not require `option`, which nothing in it uses.
+  - A length may also mask or shift right by a constant, which `smt` decides. IPv4 keeps its header length in a
+    nibble, where the proposal's example reads a whole byte.
+  - A failed `write!` may leave the fields before the failure written; `encode` writes a view of its own. Testing all
+    first would read every field twice.
+  - Padding (`_`) is refused in this version, and `where` is only of scalars; a length or count has `(min N)` and
+    `(max N)`. A repeat of a codec that can take no bytes needs `(max N)`, and a `repeat-bytes` records of a byte or
+    more, which end it.
+  - The round trip is checked as the bytes of a record parsed back encoding to the same bytes, since records hold views
+    and doubles, which `=` does not compare by value.
+- **Tested:** each kind of field read, refused and written, untyped, typed and checked; Shen/JIT's image header and
+  trailer, read from the executable and encoded back to the same 120 bytes; typed loops over `validate`,
+  `parse-within` and `write!` that `refine` proves, and seven that it refuses, as if `validate` gave -1, or for an end
+  past the view; six refused calls of the new `buffer` accessors; 28 properties of 300 trials. Those are a round trip;
+  `validate` and `parse` agreeing on records cut short, changed or after junk, about half of them whole, and on random
+  bytes from every offset; and `write!` agreeing with `encode`. A planted `validate` that ignores its end fails two of
+  them, shrunk to a view of one byte.
+
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
 - **Image and startup.** The image is 1,339,584 bytes against 1,179,472 (+14%), most of it the lowerer, whose

@@ -6,7 +6,8 @@
 (shen.x.namespace buffer
   (use shen-jit)
   (shadow index length)
-  (export check end index length new offset offset-at owner range u8 u8-> u16-be u16-be-> u32-be u32-be-> wrap)
+  (export check end index length new offset offset-at owner range u8 u8-> u16-be u16-be-> u32-be u32-be->
+          u16-le u16-le-> u32-le u32-le-> s32-be s32-be-> s32-le s32-le-> f64-le f64-le-> wrap)
 
 \\ An index: a fixnum that is not negative. The bit operation raises for a number that is not one.
 (define index
@@ -151,6 +152,83 @@
     (let Checked (check V)
          At (field-offset Checked I 4)
       (do (shen-jit.u32! (view.owner Checked) At (shen-jit.bswap32 Value)) V)))
+
+\\ Little-endian and signed fields. The primitives read and write the machine's order, which is
+\\ little-endian on every platform this runs on; a big-endian signed field is its unsigned 32 bits,
+\\ sign-extended. A store checks its value as u16-be-> does, before any byte changes.
+(define u16-le
+  {view --> fixnum --> fixnum}
+  V I -> (let Checked (check V)
+           (shen-jit.u16 (view.owner Checked) (field-offset Checked I 2))))
+
+(define u32-le
+  {view --> fixnum --> fixnum}
+  V I -> (let Checked (check V)
+           (shen-jit.u32 (view.owner Checked) (field-offset Checked I 4))))
+
+(define s32-le
+  {view --> fixnum --> fixnum}
+  V I -> (let Checked (check V)
+           (shen-jit.s32 (view.owner Checked) (field-offset Checked I 4))))
+
+(define s32-be
+  {view --> fixnum --> fixnum}
+  V I -> (let Checked (check V)
+           (fx- (shen-jit.bit-xor (shen-jit.bswap32 (shen-jit.u32 (view.owner Checked) (field-offset Checked I 4)))
+                                  2147483648)
+                2147483648)))
+
+(define f64-le
+  {view --> fixnum --> float}
+  V I -> (let Checked (check V)
+           (shen-jit.f64 (view.owner Checked) (field-offset Checked I 8))))
+
+(define u16-le->
+  {view --> fixnum --> fixnum --> view}
+  V I Value ->
+    (let Checked (check V)
+         At (field-offset Checked I 2)
+         N (shen-jit.bit-or Value 0)
+      (if (and (fx>= N 0) (fx<= N 65535))
+          (do (shen-jit.u16! (view.owner Checked) At N) V)
+          (error "buffer: ~S does not fit in an unsigned 16-bit field" Value))))
+
+(define u32-le->
+  {view --> fixnum --> fixnum --> view}
+  V I Value ->
+    (let Checked (check V)
+         At (field-offset Checked I 4)
+         N (shen-jit.bit-or Value 0)
+      (if (and (fx>= N 0) (fx<= N 4294967295))
+          (do (shen-jit.u32! (view.owner Checked) At N) V)
+          (error "buffer: ~S does not fit in an unsigned 32-bit field" Value))))
+
+(define s32-le->
+  {view --> fixnum --> fixnum --> view}
+  V I Value ->
+    (let Checked (check V)
+         At (field-offset Checked I 4)
+         N (shen-jit.bit-or Value 0)
+      (if (and (fx>= N -2147483648) (fx<= N 2147483647))
+          (do (shen-jit.s32! (view.owner Checked) At N) V)
+          (error "buffer: ~S does not fit in a signed 32-bit field" Value))))
+
+(define s32-be->
+  {view --> fixnum --> fixnum --> view}
+  V I Value ->
+    (let Checked (check V)
+         At (field-offset Checked I 4)
+         N (shen-jit.bit-or Value 0)
+      (if (and (fx>= N -2147483648) (fx<= N 2147483647))
+          (do (shen-jit.u32! (view.owner Checked) At (shen-jit.bswap32 (shen-jit.bit-and N 4294967295))) V)
+          (error "buffer: ~S does not fit in a signed 32-bit field" Value))))
+
+(define f64-le->
+  {view --> fixnum --> float --> view}
+  V I Value ->
+    (let Checked (check V)
+         At (field-offset Checked I 8)
+      (do (shen-jit.f64! (view.owner Checked) At Value) V)))
 
 (define wrap
   {storage --> view}

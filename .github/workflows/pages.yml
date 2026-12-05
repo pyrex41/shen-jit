@@ -29,6 +29,7 @@ on:
       - docs/buffers.md
       - docs/bytes.md
       - docs/layout.md
+      - docs/codec.md
       - docs/grammar.md
       - docs/regex.md
       - docs/io.md

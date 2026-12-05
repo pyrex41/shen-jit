@@ -65,11 +65,21 @@
 (refine.trust (buffer.u8-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
 (refine.trust (buffer.u16-be-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
 (refine.trust (buffer.u32-be-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
+(refine.trust (buffer.u16-le-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
+(refine.trust (buffer.u32-le-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
+(refine.trust (buffer.s32-le-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
+(refine.trust (buffer.s32-be-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
+(refine.trust (buffer.f64-le-> V I N) --> R where (fx= (buffer.length R) (buffer.length V)))
 (refine.trust (buffer.copy-into! V I W J N) --> R where (fx= (buffer.length R) (buffer.length V)))
 (refine.trust (buffer.u8 V I) --> R where (and (fx<= 0 R) (fx<= R 255)))
 (refine.trust (buffer.u16-be V I) --> R where (and (fx<= 0 R) (fx<= R 65535)))
 (refine.trust (buffer.u32-be V I) --> R where (and (fx<= 0 R) (fx<= R 4294967295)))
+(refine.trust (buffer.u16-le V I) --> R where (and (fx<= 0 R) (fx<= R 65535)))
+(refine.trust (buffer.u32-le V I) --> R where (and (fx<= 0 R) (fx<= R 4294967295)))
+(refine.trust (buffer.s32-le V I) --> R where (and (fx<= -2147483648 R) (fx<= R 2147483647)))
+(refine.trust (buffer.s32-be V I) --> R where (and (fx<= -2147483648 R) (fx<= R 2147483647)))
 
 (map (/. F (put F refine.library buffer))
      [buffer.length buffer.new buffer.wrap buffer.bytes buffer.slice buffer.u8-> buffer.u16-be-> buffer.u32-be-> buffer.copy-into!
-      buffer.u8 buffer.u16-be buffer.u32-be])
+      buffer.u8 buffer.u16-be buffer.u32-be buffer.u16-le buffer.u32-le buffer.s32-le buffer.s32-be
+      buffer.u16-le-> buffer.u32-le-> buffer.s32-le-> buffer.s32-be-> buffer.f64-le->])

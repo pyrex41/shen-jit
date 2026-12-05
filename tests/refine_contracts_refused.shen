@@ -64,3 +64,15 @@
 (define-checked from-0 {N : fixnum --> fixnum} {requires (fx<= 0 N)} N -> N)
 (define refused {buffer.view --> fixnum} V -> (from-0 (buffer.length V)))
 (define buffer.length {buffer.view --> fixnum} V -> (fx- 0 1))
+\\ next
+(define-checked refused {V : buffer.view --> fixnum} {requires (fx>= (buffer.length V) 8)} V -> (buffer.u16-le V 7))
+\\ next
+(define-checked refused {V : buffer.view --> fixnum} {requires (fx>= (buffer.length V) 8)} V -> (buffer.s32-be V 5))
+\\ next
+(define-checked refused {V : buffer.view --> float} {requires (fx>= (buffer.length V) 8)} V -> (buffer.f64-le V 1))
+\\ next
+(define-checked refused {V : buffer.view --> buffer.view} {requires (fx>= (buffer.length V) 8)} V -> (buffer.u32-le-> V 4 4294967296))
+\\ next
+(define-checked refused {V : buffer.view --> buffer.view} {requires (fx>= (buffer.length V) 8)} V -> (buffer.s32-le-> V 4 2147483648))
+\\ next
+(define-checked refused {V : buffer.view --> N : fixnum --> buffer.view} {requires (fx>= (buffer.length V) 8) (fx<= N 0)} V N -> (buffer.s32-be-> V 4 N))

@@ -103,7 +103,7 @@ jobs:
         run: make deps-tree-sitter
       - name: Tests
         run: |
-          for suite in check-generated test test-jit test-ops test-kl test-kernel test-stlib test-thorn test-native test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-isolates test-parallel test-bignum test-smt test-prop test-egraph test-regex test-tree-sitter test-http test-datalog test-ffi test-curl test-shen-git test-namespaces test-modules test-closed test-typed test-structs test-overrides; do
+          for suite in check-generated test test-jit test-ops test-kl test-kernel test-stlib test-thorn test-native test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-isolates test-parallel test-bignum test-smt test-prop test-egraph test-regex test-codec test-tree-sitter test-http test-datalog test-ffi test-curl test-shen-git test-namespaces test-modules test-closed test-typed test-structs test-overrides; do
             echo "::group::$suite"
             make "KERNEL_DIR=$KERNEL_DIR" "$suite"
             echo "::endgroup::"

@@ -171,6 +171,22 @@ test-regex: $(BUILD)/shen-jit
 	$(BUILD)/shen-jit eval -m regex -m prop -l tests/regex_prop.shen < /dev/null | \
 	  grep -a '^FAIL \|^[0-9]* passed' | awk '{ print } END { exit !/ 0 failed/ }'
 
+# Binary codecs (lib/codec.shenmod, lib/codec/*.shen): what defcodec makes, untyped, typed and proved by
+# refine, over the executable's own image too; typed code over it that refine proves or refuses, a module
+# that does not ask for refine, and properties over generated records and bytes.
+.PHONY: test-codec
+test-codec: $(BUILD)/shen-jit
+	$(BUILD)/shen-jit eval -m codec -m io/file -l tests/codec_formats.shen \
+	  -e '(set codec-test.*binary* "$(BUILD)/shen-jit")' -l tests/codec.shen < /dev/null | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m codec -m io/file -e '(tc +)' -l tests/codec_formats.shen -e '(tc -)' \
+	  -e '(set codec-test.*binary* "$(BUILD)/shen-jit")' -l tests/codec.shen < /dev/null | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m refine -m buffer/contracts -m codec -m io/file -e '(tc +)' -l tests/codec_formats.shen \
+	  -e '(tc -)' -e '(set codec-test.*binary* "$(BUILD)/shen-jit")' -l tests/codec.shen < /dev/null | $(FFI_RESULT)
+	$(BUILD)/shen-jit eval -m tests/codec-test.shenmod < /dev/null | $(FFI_RESULT)
+	SHEN_JIT_MAX_HEAP=512M sh tests/refused.sh $(SHEN_JIT) tests/codec_refused.shen \
+	  -m refine -m buffer/contracts -m codec -e '(tc +)' -l tests/codec_formats.shen
+	$(BUILD)/shen-jit eval -m prop -m codec -l tests/codec_formats.shen -l tests/codec_prop.shen < /dev/null | $(FFI_RESULT)
+
 .PHONY: tree-sitter test-tree-sitter deps-tree-sitter check-roots change-map change-history test-change-map
 tree-sitter: $(TREE_SITTER_ADAPTER)
 
@@ -381,7 +397,7 @@ check-docs:
 
 # The guide, docs/guide.md, with the documents that have a page of their own, as GitHub Pages
 # serves them and release archives carry them.
-GUIDE_PAGES := design semantics bytecode ffi performance structs modules numbers floats word words bignum smt refine prop egraph option result buffers bytes layout grammar regex io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
+GUIDE_PAGES := design semantics bytecode ffi performance structs modules numbers floats word words bignum smt refine prop egraph option result buffers bytes layout codec grammar regex io fs processes parallel tree-sitter framing io-sockets git hyperloglog networking net-udp net-tcp net-tun deadlines http-head http http-streaming http-listener json datalog curl
 PANDOC ?= pandoc
 GUIDE_PANDOC := $(PANDOC) -f gfm -t html --standalone --toc --toc-depth=2 --section-divs --wrap=none \
   --template=site/template.html --lua-filter=site/guide.lua
@@ -526,7 +542,7 @@ test-isolates-stress: $(BUILD)/shen-jit
 
 # Every library's suite, without the collections test-lib-stress adds (about 30 s).
 test-libs: test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-tree-sitter test-http test-datalog test-curl test-namespaces \
-  test-parallel test-shen-git test-bignum test-smt test-prop test-egraph test-regex
+  test-parallel test-shen-git test-bignum test-smt test-prop test-egraph test-regex test-codec
 
 .PHONY: test-isolates test-isolates-stress test-parallel
 

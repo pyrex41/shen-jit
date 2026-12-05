@@ -24,6 +24,9 @@ transport EOF declaration. Failed captures and movement leave its position uncha
 | `buffer.u8 V I`, `buffer.u8-> V I Byte` | Checked relative byte access. A store returns V. |
 | `buffer.u16-be V I`, `buffer.u32-be V I` | Read an unsigned 16- or 32-bit fixnum in big-endian order at relative byte offset I |
 | `buffer.u16-be-> V I X`, `buffer.u32-be-> V I X` | Store an unsigned fixnum in big-endian order at relative byte offset I and return V |
+| `buffer.u16-le V I`, `buffer.u32-le V I`, `buffer.u16-le-> V I X`, `buffer.u32-le-> V I X` | The same in little-endian order |
+| `buffer.s32-be V I`, `buffer.s32-le V I`, `buffer.s32-be-> V I X`, `buffer.s32-le-> V I X` | A signed 32-bit fixnum, in either order |
+| `buffer.f64-le V I`, `buffer.f64-le-> V I X` | A little-endian double, read as a float, and stored from one |
 | `buffer.bytes V`, `buffer.string V` | Independent copies of the logical bytes; no UTF-8 validation |
 | `buffer.copy-into! To I From J Count` | Checked overlapping copy, returning To |
 | `buffer.equal? A B` | Compare logical bytes, without comparing owner margins |
@@ -34,8 +37,8 @@ transport EOF declaration. Failed captures and movement leave its position uncha
 | `cursor.view C Count`, `cursor.bytes C Count`, `cursor.string C Count` | Borrow or copy Count bytes, then advance |
 
 Indices/counts must be nonnegative fixnums; an integral boxed float is refused. Empty views are valid.
-Big-endian accesses allow any alignment. The entire field must fit inside the view. A store also checks that
-its value fits the unsigned width and that the view's storage is writable before changing any bytes.
+Multi-byte accesses allow any alignment. The entire field must fit inside the view. A store also checks that
+its value fits the width, unsigned or signed, and that the view's storage is writable before changing any bytes.
 Views share mutations; captures copy. Generic `=` on view records is not logical byte equality, and mutable
 views should not be dictionary keys. Hot scanners can unpack owner/start/end once instead of using a cursor
 for each byte.

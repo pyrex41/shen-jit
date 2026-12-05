@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 KERNEL_DIR=$(cd "${KERNEL_DIR:-.deps/kernel}" && pwd)
 IMAGE_arm64=gcc@sha256:fb2568a8cc0609134396aeb1eae1f3a91c8ceec54aaee67c798d9602593abd66
 IMAGE_amd64=gcc@sha256:3ae7320d7dd41f446a48930e1edf4e7a41c7be5ae43a5ddbf017c53fe6495738
-SUITES="check-generated test test-jit test-ops test-kl test-kernel test-stlib test-thorn test-native test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-isolates test-parallel test-bignum test-smt test-prop test-egraph test-regex test-tree-sitter test-http test-datalog test-ffi test-curl test-shen-git test-namespaces test-modules test-closed test-typed test-structs test-overrides test-differential test-kernel-stress test-kl-stress test-lib-stress test-san"
+SUITES="check-generated test test-jit test-ops test-kl test-kernel test-stlib test-thorn test-native test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-isolates test-parallel test-bignum test-smt test-prop test-egraph test-regex test-codec test-tree-sitter test-http test-datalog test-ffi test-curl test-shen-git test-namespaces test-modules test-closed test-typed test-structs test-overrides test-differential test-kernel-stress test-kl-stress test-lib-stress test-san"
 
 make dist < /dev/null > /dev/null
 tarball=$(ls -t build/shen-jit-*.tar.gz | head -1)
