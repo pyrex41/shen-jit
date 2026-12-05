@@ -255,6 +255,7 @@
     (do (ensure (regular-index? Index) "cannot write tree with unresolved or intent-to-add entries")
         (write-tree-table Repo (tree-from-index Index (dictionary)))))
 
+\\ Each part of a path was checked as its tree was read, so that only the path's length is left.
 (define expand-tree-entries
   _ [] _ _ Acc -> Acc
   Repo [E | Rest] Path Depth Acc ->
@@ -262,7 +263,8 @@
          Mode (tree-entry.mode E)
          Next (if (= Mode 16384)
                   (expand-tree Repo (tree-entry.id E) (cn Name "/") (+ Depth 1) Acc)
-                  [(make-entry (checked-work-path Name) Mode (tree-entry.id E)) | Acc])
+                  (do (ensure (<= (size Name) 4096) (make-string "invalid index path ~S" Name))
+                      [(make-entry Name Mode (tree-entry.id E)) | Acc]))
       (expand-tree-entries Repo Rest Path Depth Next)))
 
 (define expand-tree

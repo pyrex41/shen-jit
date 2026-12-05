@@ -9773,6 +9773,11 @@ relation of one tuple a key or rule that makes a string, as interned values must
   caller that passes it. Best of nine, three rounds alternated: 50,000 IDs through `unhex` 5.32 to 5.42 → 3.97 to
   4.05 ms, `checked-work-path` over 50,000 paths 22.0 to 22.3 → 12.4 to 13.0, `read-index` of them 50.3 to 53.5 →
   42.1 to 45.1, and `committed-index` of their tree 78.8 to 80.3 → 68.4 to 68.6.
+- **A committed tree's paths checked once** (2026-12-05, Apple M3 Max, against main 59d0cceb with its `lib/`).
+  `committed-index`, under status, diff, switch, merge and restore, gave each path to `checked-work-path`, which
+  split it and checked each part again, though reading each tree had checked every name; only the limit of
+  4,096 bytes was new, and is all it tests now. The tree of 50,000 paths, best of nine, three rounds alternated:
+  69.1 to 71.1 → 51.2 to 53.5 ms.
 
 ## Benchmark results
 
