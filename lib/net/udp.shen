@@ -17,13 +17,15 @@
 
 (synonyms link net-link.link device net-link.device)
 
-\\ A datagram is sent, waits for room, or is too large; one is received, none is waiting, the budget
-\\ of packets examined ran out first, or the caller's buffer is too small for it.
-(datatype results
+\\ A datagram is sent, waits for room, or is too large.
+(datatype send-result
   if (element? Result [sent would-block too-large])
   _________________________________________________
-  Result : send-result;
+  Result : send-result;)
 
+\\ One is received, none is waiting, the budget of packets examined ran out first, or the caller's buffer
+\\ is too small for it.
+(datatype receive-result
   if (element? Result [received empty budget-exhausted too-small])
   _______________________________________________________________
   Result : receive-result;)

@@ -8206,6 +8206,16 @@ What the review of the libraries found done two ways where one would do, each ma
   or counterexample, and the three call it. Not made one: `egraph/smt`'s `proved`, `refuted` and `inconclusive`
   carry the rule's name, and check-opt's verdicts a `vacuous` for assumptions that contradict, which `smt`'s three
   results have no room for.
+- **UDP's two outcome families, two datatypes.** `udp.shen` gave `send-result` and `receive-result` one datatype,
+  `results`, where each family has its own. Left as they are: DHCP's ports, written in the interface, which sits
+  below `net/dhcp` and routes its broadcasts before an address is set, once each with a comment; and IPv4
+  reassembly, whose slots expire after 30 s, as IPv6's do after 60, without IPv6's `expire` and its ICMPv6 Time
+  Exceeded, which RFC 8200 asks for and RFC 1122 only advises for IPv4, a feature rather than a fold. Left for
+  the owner, as each changes the stack's API: `udp.` and `tcp.` without the `net-` of the other net modules, 942
+  uses in 36 files; `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` acting on the first binding where
+  `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and Ethernet's `pump` read
+  the device's clock and take a budget: DNS sits on a socket the interface fills, as the layers below it do,
+  which take the time too.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
