@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file. The format is b
 - `sqlite.open` and curl's `ca-file` take a relative path from the directory `cd` set, as `io/file`, `mmap` and `open` do, not from the process's own.
 - Datalog reads an integer field or a `to-number` string of more than 32 bits with its own error, which names the file and line, where a long one raised a bare "integer overflow".
 - `egraph` keeps a fixnum and a float apart, as leaves and in patterns: 2 and 2.0 were one e-class, so a simplified `[fl* x 2.0]` could come back as `[fl* x 2]`.
+- `net/tcp` ignores the reserved bits of a segment it receives, as RFC 9293 asks, where it dropped the segment.
 
 ## [0.15] - 2026-12-04
 

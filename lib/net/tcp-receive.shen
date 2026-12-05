@@ -72,8 +72,7 @@
 (define valid-tcp?
   {buffer.view --> fixnum --> fixnum --> boolean}
   B T Count ->
-    (and (header-fits? B T Count)
-         (= (wire.tcp.reserved B T) 0)
+    (and (header-fits? B T Count)                                                       \\ Reserved bits are ignored, RFC 9293 3.1.
          (not (flag? (wire.tcp.flags B T) (flag-bits control urg)))))                     \\ URG is refused.
 
 (define valid-segment?

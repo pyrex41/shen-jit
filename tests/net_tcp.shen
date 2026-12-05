@@ -104,6 +104,24 @@
            (expect (= (net-link.packet-recv-into (pair.right F) Packet) 48) "SYN wire length")
            (expect (buffer.equal? Packet Expected) "independent SYN fixture"))))
 
+\\ RFC 9293 3.1: reserved bits are zero when sent and ignored when received. A SYN with one set, its
+\\ checksum made again, still opens the connection; it used to be dropped.
+(define reserved-bits
+  {fixnum --> boolean}
+  Mtu ->
+    (let F (setup Mtu)
+         C (pair.client F) S (pair.server F)
+         Syn (buffer.new 48)
+      (do (expect (tcp.listen S 100) "listen for a SYN with a reserved bit")
+          (expect (tcp.connect C 4294967294) "start client for a reserved bit")
+          (tcp.poll C 0)
+          (expect (= (net-link.packet-recv-into (pair.right F) Syn) 48) "take the SYN")
+          (buffer.u8-> Syn 32 (shen-jit.bit-or (buffer.u8 Syn 32) 2))
+          (checksum-segment Syn 28)
+          (expect (= (net-link.packet-send (pair.left F) Syn 48) net-link.sent) "queue SYN with a reserved bit")
+          (tcp.poll S 1)
+          (expect (= (tcp.state S) tcp.syn-received) "a reserved bit is ignored"))))
+
 \\ The malformed fixture has a valid checksum, so the option parser must reject it.
 (define option-fixtures
   {fixnum --> boolean}
@@ -1506,7 +1524,7 @@
 (define checks
   {fixnum --> boolean}
   Mtu -> (and (presence-maps 203) (presence-maps 64) (presence-maps 9)
-              (fixture Mtu) (option-fixtures Mtu) (receive-window 41) (partial-read 45)
+              (fixture Mtu) (option-fixtures Mtu) (reserved-bits Mtu) (receive-window 41) (partial-read 45)
               (ring-wrap 43) (overlapping-replay 43) (receive-window-edge 43) (reordered-fin 43) (reset-staged-slot 43)
               (answer-unacceptable Mtu) (repeated-syn 43 false) (repeated-syn 43 true)
               (timeout-after-syn-loss Mtu) (listener-reuse Mtu) (listener-fairness Mtu)
