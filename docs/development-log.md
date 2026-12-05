@@ -8128,6 +8128,22 @@ share, and checked by the suites of each.
   large objects, and the loader's sealed slots and packed code. Four needed room for more than one item, so
   `grow_to` takes the count needed, doubling until it fits, and `grow_array` is it for one more. The handler push
   keeps its test before the call, as it is on every `trap-error`. 26 lines fewer.
+- **Defining a function, raising and `cn`'s copy, once each.** The loader defined a function with the three steps
+  of `program_install`, the JIT's hook, the cell and the sealed slot, which are now `program_define`, for both.
+  `sj_raise_value` and `sj_raise_text_value` differed in one line, how the message is made, and share
+  `raise_with`. `cn`'s C primitive copied with two `memcpy`s, and the JIT's helper by words with no frame; the
+  primitive now allocates and calls that helper, `sj_cn_bytes`. Best of five, three runs alternated against the
+  build before: a million short `cn`s with every primitive sent to C (`SHEN_JIT_SLOW_PRIMS=1`) 19.1 to 19.6 → 14.7
+  to 14.8 ms, and 2,000 of 100 KB strings, which go to the primitive anyway, 13.3 to 13.5 → 13.3 to 13.4 ms at an
+  odd offset and 5.87 to 5.93 → 5.87 to 5.89 at a word's, the same. 12 lines fewer.
+- **Not folded in the runtime.** The JIT's table of call sites is not made an `AddrMap`: a site's address comes
+  back when freed code's memory is reused, and the table replaces its entry, where `AddrMap` adds another, so
+  that its lookups would find the old one; replacing would add a compare to the isolate copier's loop, whose
+  map is the same, for 40 lines of a table read only for backtraces. Of the eight places that tell an object
+  with a header from a pair, three ask a value, not a word of a space (`closed.c`), two are the isolate copier's
+  loops, which write a pair's two words without a loop, and two need the type as well (the heap's census and
+  `uncompile`), which leaves the image's save and restore, too little for a helper. Finding the executable's
+  directory is three lines in `main.c` and `ffi.c`, and stays in each.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

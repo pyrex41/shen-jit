@@ -270,6 +270,7 @@ V sj_raise_arity(VM *vm, V name, size_t arity, size_t given);
 #include "win32.h"
 V sj_raise_value(VM *vm, const char *message, V value);
 V sj_raise_text(VM *vm, const char *text);
+V sj_cn_bytes(uint64_t *p, V a, V b);
 V sj_raise_text_value(VM *vm, const char *text, V value);
 
 /* vm.c */
@@ -321,6 +322,7 @@ bool program_publish_all(VM *vm);
 V program_promote(VM *vm, V closure, const char **why);
 V program_promote_foreign(VM *vm, V proc, const char **why);
 bool program_install(VM *vm, V name, V proc);
+void program_define(VM *vm, size_t cell, V proc);
 
 /* From an object's old address to its copy, so that a copy keeps sharing and cycles (program.c). */
 enum { ADDR_MAP_SMALL = 16 };

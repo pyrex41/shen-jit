@@ -239,9 +239,9 @@ size_t sj_trace_text(VM *vm, char *text, size_t size, bool newline_first)
     return len;
 }
 
-/* The value, if any, takes the place of ~S in the message when the text is
-   read (exception_message). */
-V sj_raise_value(VM *vm, const char *message, V value)
+/* The exception, unless a quiet handler takes it: its message the text, made once for a message
+   that lasts (message_string), or copied now. */
+static V raise_with(VM *vm, const char *text, V value, bool lasts)
 {
     if (quiet_handler(vm)) {
         vm->exception = V_NIL;
@@ -249,30 +249,21 @@ V sj_raise_value(VM *vm, const char *message, V value)
     }
     vm_root(vm, &value);
     capture_trace(vm);
-    V s = message_string(vm, message);
+    V s = lasts ? message_string(vm, text) : make_string(vm, text, strlen(text));
     V e = s == V_CLEARED ? V_CLEARED : make_exception(vm, s, value);
     vm_unroot(vm, 1);
     vm->exception = e == V_CLEARED ? V_NIL : e;
     return V_CLEARED;
 }
+
+/* The value, if any, takes the place of ~S in the message when the text is
+   read (exception_message). */
+V sj_raise_value(VM *vm, const char *message, V value) { return raise_with(vm, message, value, true); }
 
 V sj_raise(VM *vm, const char *message) { return sj_raise_value(vm, message, V_CLEARED); }
 
 /* For rare errors whose text is built when they are raised, or lasts no longer. */
-V sj_raise_text_value(VM *vm, const char *text, V value)
-{
-    if (quiet_handler(vm)) {
-        vm->exception = V_NIL;
-        return V_CLEARED;
-    }
-    vm_root(vm, &value);
-    capture_trace(vm);
-    V s = make_string(vm, text, strlen(text));
-    V e = s == V_CLEARED ? V_CLEARED : make_exception(vm, s, value);
-    vm_unroot(vm, 1);
-    vm->exception = e == V_CLEARED ? V_NIL : e;
-    return V_CLEARED;
-}
+V sj_raise_text_value(VM *vm, const char *text, V value) { return raise_with(vm, text, value, false); }
 
 V sj_raise_text(VM *vm, const char *text) { return sj_raise_text_value(vm, text, V_CLEARED); }
 
@@ -640,15 +631,43 @@ static V substring(VM *vm, size_t from, size_t len)
     return s;
 }
 
+/* cn's copy into the string p, which native code or concatenate allocated: a's bytes, then b's,
+   with zeros to the end of the last word. Strings are padded with zeros to a whole word, so the
+   copy is whole words: a's, then b's shifted to follow a's last byte, each word of the result
+   stored once and nothing past it. It calls nothing, so native code calls it with no frame:
+   libc's memcpy cost more than the copy for the few bytes cn usually moves, and the compiler
+   turns the plain loops into wide copies for long strings. */
+V sj_cn_bytes(uint64_t *p, V a, V b)
+{
+    const uint64_t *x = ptr(a) + 1, *y = ptr(b) + 1;
+    uint64_t *d = p + 1;
+    size_t la = string_length(a), lb = string_length(b);
+    size_t nb = (lb + 7) / 8, n = (la + lb + 7) / 8, q = la / 8;
+    unsigned shift = (unsigned)(la % 8) * 8;
+    if (!n)
+        d[0] = 0;
+    for (size_t i = 0; i < q; i++)
+        d[i] = x[i];
+    if (!shift) {
+        for (size_t i = 0; i < nb; i++)
+            d[q + i] = y[i];
+        return tagged(p, TAG_OBJECT);
+    }
+    uint64_t w = x[q]; /* a's last bytes, then zeros */
+    for (size_t i = 0; i < nb; i++) {
+        uint64_t v = y[i];
+        d[q + i] = w | v << shift;
+        w = v >> (64 - shift);
+    }
+    if (q + nb < n)
+        d[q + nb] = w;
+    return tagged(p, TAG_OBJECT);
+}
+
 static V concatenate(VM *vm)
 {
-    size_t la = string_length(vm->args[0]), lb = string_length(vm->args[1]);
-    V s = alloc_string(vm, la + lb);
-    if (s != V_CLEARED) {
-        memcpy(string_bytes(s), string_bytes(vm->args[0]), la);
-        memcpy(string_bytes(s) + la, string_bytes(vm->args[1]), lb);
-    }
-    return s;
+    V s = alloc_string(vm, string_length(vm->args[0]) + string_length(vm->args[1]));
+    return s == V_CLEARED ? s : sj_cn_bytes(ptr(s), vm->args[0], vm->args[1]);
 }
 
 /* Floats print with the shortest digits that read back exactly, always with a

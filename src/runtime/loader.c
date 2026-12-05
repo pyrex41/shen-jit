@@ -541,11 +541,7 @@ bool load_stage0_sealed(VM *vm, const char *text, size_t len, size_t seal_until,
             fail(&l, why);
             break;
         }
-        size_t cell = symbol_cell(nth(form, 1));
-        if (vm->program->redefine)
-            vm->program->redefine(vm, cell);
-        *cell_function(vm, cell) = closure;
-        program_clear_sealed_slot(vm->program, cell, true);
+        program_define(vm, symbol_cell(nth(form, 1)), closure);
         if (at < seal_until)
             symbol_seal(nth(form, 1));
         stats->defuns++;

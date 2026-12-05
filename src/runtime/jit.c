@@ -504,40 +504,6 @@ static V h_alloc(VM *vm, size_t words)
 
 static V h_prim(VM *vm, size_t index) { return sj_primitive(vm, index); }
 
-/* cn's copy, for native code that allocated the string itself: a's bytes,
-   then b's, with zeros to the end of the last word. Strings are padded with
-   zeros to a whole word, so the copy is whole words: a's, then b's shifted
-   to follow a's last byte, each word of the result stored once and nothing
-   past it. It calls nothing, so it needs no frame: libc's memcpy cost more
-   than the copy for the few bytes cn usually moves, and the compiler turns
-   the plain loops into wide copies for long strings. */
-static V h_cn_bytes(uint64_t *p, V a, V b)
-{
-    const uint64_t *x = ptr(a) + 1, *y = ptr(b) + 1;
-    uint64_t *d = p + 1;
-    size_t la = string_length(a), lb = string_length(b);
-    size_t nb = (lb + 7) / 8, n = (la + lb + 7) / 8, q = la / 8;
-    unsigned shift = (unsigned)(la % 8) * 8;
-    if (!n)
-        d[0] = 0;
-    for (size_t i = 0; i < q; i++)
-        d[i] = x[i];
-    if (!shift) {
-        for (size_t i = 0; i < nb; i++)
-            d[q + i] = y[i];
-        return tagged(p, TAG_OBJECT);
-    }
-    uint64_t w = x[q]; /* a's last bytes, then zeros */
-    for (size_t i = 0; i < nb; i++) {
-        uint64_t v = y[i];
-        d[q + i] = w | v << shift;
-        w = v >> (64 - shift);
-    }
-    if (q + nb < n)
-        d[q + nb] = w;
-    return tagged(p, TAG_OBJECT);
-}
-
 /* = where the inline tests could not settle it. Equality allocates nothing on
    the heap and does not raise, so it needs no published frame. */
 static V h_equal(V a, V b) { return sj_equal(a, b) ? V_TRUE : V_FALSE; }
@@ -2970,7 +2936,7 @@ static void emit_prim(Emit *e, const uint32_t *p)
         sljit_emit_op1(c, SLJIT_MOV, R2, R1);
         sljit_emit_op1(c, SLJIT_MOV, R1, R0);
         sljit_emit_op1(c, SLJIT_MOV, R0, R4);
-        call_leaf(e, SLJIT_ARGS3(W, P, W, W), (void *)h_cn_bytes);
+        call_leaf(e, SLJIT_ARGS3(W, P, W, W), (void *)sj_cn_bytes);
         store_result(e, dst);
         break;
     }

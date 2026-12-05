@@ -536,14 +536,19 @@ bool program_install(VM *vm, V name, V proc)
             *slot = entry;
         }
     }
-    size_t cell = symbol_cell(name);
+    program_define(vm, symbol_cell(name), proc);
+    if (vm->seal_user)
+        symbol_seal(name);
+    return true;
+}
+
+/* The function of the symbol with this cell is proc from now on, for the JIT and for sealed calls. */
+void program_define(VM *vm, size_t cell, V proc)
+{
     if (vm->program->redefine)
         vm->program->redefine(vm, cell);
     *cell_function(vm, cell) = proc;
     program_clear_sealed_slot(vm->program, cell, true);
-    if (vm->seal_user)
-        symbol_seal(name);
-    return true;
 }
 
 /* A string in the program space, for a value every isolate reads, such as *version*; or
