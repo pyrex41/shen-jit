@@ -132,6 +132,14 @@
                            (/. E (error-to-string E)))
                (layout-raises? (freeze (macroexpand [write-layout layout-test.ipv4 B 0 [protocol 6] [time-to-live 6]])))])
 
+(layout-check "a field stored in pieces names itself and the value it was given, as one of bits does"
+              ["layout-test.odd.count->: 16777216 does not fit 24 bits" "layout-test.ethernet.source->: -1 does not fit 48 bits"
+               "layout-test.ipv4.flags->: 8 does not fit 3 bits"]
+              (let B (buffer.new 64)
+                (map (/. F (trap-error (do (thaw F) ok) (/. E (error-to-string E))))
+                     [(freeze (layout-test.odd.count-> B 0 16777216)) (freeze (layout-test.ethernet.source-> B 0 -1))
+                      (freeze (layout-test.ipv4.flags-> B 0 8))])))
+
 (if (= (value *layout-failed*) 0)
     (output "~A passed, 0 failed~%" (value *layout-passed*))
     (error "~A layout checks failed" (value *layout-failed*)))

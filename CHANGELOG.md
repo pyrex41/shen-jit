@@ -39,6 +39,7 @@ All notable changes to this project are documented in this file. The format is b
 - `git.write-patch`, and so `shen-git diff`, names each hunk as Git does by default, after its `@@ ... @@`, by the last line before it that starts with a letter, `_` or `$`, where it named none.
 - `git.commit!`, and so `shen-git commit`, records the local time zone's offset after the time, as Git does, where it always wrote `+0000`. The `git` adapter has a new function for it: build it again with `make git`.
 - A repository whose `objects/info/alternates` names a directory that is gone opens, as in Git, with a warning on standard error; `git.open-repo` refused it.
+- A layout's field of 24, 40, 48 or 56 bits that is given a value too large or negative says so with the value and the field, as a field of bits does, where it showed what was left after a shift, such as 65536 for 16777216; `buffer.u32-be->` says what the other stores do, where its error was `shen-jit.bswap32`'s.
 - The guide says that a namespace names a library's types and functions by their qualified names, such as `buffer.view` and `buffer.length`, only after `(use buffer)`: without it they are the namespace's own. It said those names worked directly.
 
 ## [0.15] - 2026-12-04

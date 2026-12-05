@@ -122,7 +122,7 @@
   Name Field Bits Bit -> (let Pieces (layout.pieces Bits)
                               At (shen-jit.quotient Bit 8)
                            [(layout.reader-def Name Field (layout.read-pieces Pieces At))
-                            (layout.writer-def Name Field (layout.write-pieces Pieces At Bits))]))
+                            (layout.writer-def Name Field (layout.whole-checked Name Field Bits Pieces (layout.write-pieces Pieces At Bits)))]))
 
 (define layout.pieces
   0 -> []
@@ -139,7 +139,7 @@
                                        [fx+ [shen-jit.shift-left Acc W]
                                             [(layout.reader W) (protect B) (layout.at At)]]))
 
-\\ The first piece's store checks what is left of X; the others take their bits of it.
+\\ X has been checked: the first piece's store takes what is left of it, the others their bits of it.
 (define layout.write-pieces
   [W] At _ -> [(layout.writer W) (protect B) (layout.at At) (protect X)]
   [W | Ws] At Bits -> [do [(layout.writer W) (protect B) (layout.at At)
@@ -165,13 +165,24 @@
                               Rest (- (layout.mask W) (shen-jit.shift-left Mask Shift))
                            [(layout.reader-def Name Field (layout.extract Read Shift Mask))
                             (layout.writer-def Name Field
-                              [if [and [fx>= (protect X) 0] [fx<= (protect X) Mask]]
-                                  [(layout.writer W) (protect B) At
-                                   [shen-jit.bit-or [shen-jit.bit-and Read Rest]
-                                                    (layout.place (protect X) Shift)]]
-                                  [error (cn (str (layout.name Name Field "->"))
-                                             (cn ": ~A does not fit " (cn (str Bits) " bits")))
-                                         (protect X)]])]))
+                              (layout.checked Name Field Bits
+                                [(layout.writer W) (protect B) At
+                                 [shen-jit.bit-or [shen-jit.bit-and Read Rest]
+                                                  (layout.place (protect X) Shift)]]))]))
+
+\\ One store of 8, 16 or 32 bits tests X as buffer's does; a field of several tests it whole first, where the
+\\ first store would see only what is left of it.
+(define layout.whole-checked
+  _ _ _ [_] Store -> Store
+  Name Field Bits _ Store -> (layout.checked Name Field Bits Store))
+
+\\ Store, where X fits the field's Bits.
+(define layout.checked
+  Name Field Bits Store -> [if [= [shen-jit.shift-right (protect X) Bits] 0]
+                               Store
+                               [error (cn (str (layout.name Name Field "->"))
+                                          (cn ": ~A does not fit " (cn (str Bits) " bits")))
+                                      (protect X)]])
 
 (define layout.container
   Name Field Bits _ [] -> (error "deflayout: ~A.~A crosses a 32-bit word" Name Field)

@@ -141,9 +141,8 @@
   V I Value ->
     (let Checked (check V)
          At (field-offset Checked I 2)
-         N (shen-jit.bit-or Value 0)
-      (if (and (fx>= N 0) (fx<= N 65535))
-          (do (shen-jit.u16! (view.owner Checked) At (swap16 N)) V)
+      (if (= (shen-jit.shift-right Value 16) 0)
+          (do (shen-jit.u16! (view.owner Checked) At (swap16 Value)) V)
           (error "buffer: ~S does not fit in an unsigned 16-bit field" Value))))
 
 (define u32-be->
@@ -151,7 +150,9 @@
   V I Value ->
     (let Checked (check V)
          At (field-offset Checked I 4)
-      (do (shen-jit.u32! (view.owner Checked) At (shen-jit.bswap32 Value)) V)))
+      (if (= (shen-jit.shift-right Value 32) 0)
+          (do (shen-jit.u32! (view.owner Checked) At (shen-jit.bswap32 Value)) V)
+          (error "buffer: ~S does not fit in an unsigned 32-bit field" Value))))
 
 \\ Little-endian and signed fields. The primitives read and write the machine's order, which is
 \\ little-endian on every platform this runs on; a big-endian signed field is its unsigned 32 bits,
@@ -188,9 +189,8 @@
   V I Value ->
     (let Checked (check V)
          At (field-offset Checked I 2)
-         N (shen-jit.bit-or Value 0)
-      (if (and (fx>= N 0) (fx<= N 65535))
-          (do (shen-jit.u16! (view.owner Checked) At N) V)
+      (if (= (shen-jit.shift-right Value 16) 0)
+          (do (shen-jit.u16! (view.owner Checked) At Value) V)
           (error "buffer: ~S does not fit in an unsigned 16-bit field" Value))))
 
 (define u32-le->
@@ -198,9 +198,8 @@
   V I Value ->
     (let Checked (check V)
          At (field-offset Checked I 4)
-         N (shen-jit.bit-or Value 0)
-      (if (and (fx>= N 0) (fx<= N 4294967295))
-          (do (shen-jit.u32! (view.owner Checked) At N) V)
+      (if (= (shen-jit.shift-right Value 32) 0)
+          (do (shen-jit.u32! (view.owner Checked) At Value) V)
           (error "buffer: ~S does not fit in an unsigned 32-bit field" Value))))
 
 (define s32-le->

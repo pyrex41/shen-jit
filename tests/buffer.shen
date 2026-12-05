@@ -65,6 +65,13 @@
       (buffer-test.raises "integral float unsigned store" (freeze (buffer.u32-be-> V 2 (+ 0.5 0.5))))
       (buffer-test.raises "u16-be overflow" (freeze (buffer.u16-be-> V 0 65536)))
       (buffer-test.raises "u32-be overflow" (freeze (buffer.u32-be-> V 2 4294967296)))
+      (buffer-test.check "an unsigned store's error names its width, whatever its order"
+        [[error "buffer: 4294967296 does not fit in an unsigned 32-bit field"]
+         [error "buffer: -1 does not fit in an unsigned 32-bit field"]
+         [error "buffer: 65536 does not fit in an unsigned 16-bit field"]]
+        (freeze (map (/. F (trap-error (thaw F) (/. E [error (error-to-string E)])))
+                     [(freeze (buffer.u32-be-> V 2 4294967296)) (freeze (buffer.u32-le-> V 2 -1))
+                      (freeze (buffer.u16-le-> V 0 65536))])))
       (buffer-test.check "failed big-endian stores preserve the bytes" [33 18 52 137 171 205 239 63]
         (freeze (map (/. I (buffer.u8 B I)) [0 1 2 3 4 5 6 7])))
       (buffer.u16-be-> V 0 65535)

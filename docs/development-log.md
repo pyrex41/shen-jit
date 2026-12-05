@@ -8176,6 +8176,18 @@ What the review of the libraries found done two ways where one would do, each ma
   `net/ipv6`. The missing ones go at the end of each list, where they have loaded by then, so what loads, and in
   which order, is the same, but for `-m deadline` and `-m clock`, which no longer load `io` and `result`;
   `tests/deadline.shen` loads `io` for its recorded clock.
+- **A store's error shows the value it was given.** A layout's field stored in pieces, of 24, 40, 48 or 56 bits,
+  was tested by its first store on what was left of the value, so `(deflayout hdr (a 24) ...)`'s
+  `hdr.a-> B 0 16777216` said "buffer: 65536 does not fit in an unsigned 16-bit field"; it now tests the value
+  whole first, as a field of bits does: "hdr.a->: 16777216 does not fit 24 bits". `buffer.u32-be->` had no test of
+  its own, so its error was `shen-jit.bswap32`'s; it now says what `u32-le->` does. The unsigned stores test with
+  one shift, `(= (shen-jit.shift-right Value 16) 0)`, where they made a fixnum of the value with `bit-or` and
+  compared it twice. 2M stores, best of five, three rounds alternated against the lib before: `u16-le->` 19.5 to
+  19.6 → 18.7 ms, `u32-le->` 19.6 to 19.7 → 18.6, a 16-bit field 22.0 to 22.1 → 21.2 to 21.3, a 24-bit one 38.2 to
+  38.4 → 38.2 with its new test, and a 4-bit one the same; `u32-be->`'s new test costs 18.2 to 18.3 → 19.1 to 19.2,
+  and a 32-bit field 19.6 → 20.7. A field of one store, 8, 16 or 32 bits, keeps buffer's test and text: the
+  layout's own test there cost 0.8 ns a store, 7%, to name the field. `buffer.u8->` keeps the primitive's "bytes:
+  256 does not fit", which shows the value, as a test of its own would cost on the most frequent store.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 
