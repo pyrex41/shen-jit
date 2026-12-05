@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file. The format is b
 - `egraph` keeps a fixnum and a float apart, as leaves and in patterns: 2 and 2.0 were one e-class, so a simplified `[fl* x 2.0]` could come back as `[fl* x 2]`.
 - `net/tcp` ignores the reserved bits of a segment it receives, as RFC 9293 asks, where it dropped the segment.
 - `net-ethernet.adapter.dropped` counts each packet that waited for a neighbor that never answered: an IPv4 neighbor that expired counted one for its whole queue, and a reused or flushed one none, while IPv6's neighbor discovery counted none. A host's own count is `net-ndp.host.dropped`.
+- `make change-map HTML=FILE` writes a page whose JSON is UTF-8 however the code it shows is written: a byte that would begin a surrogate, an overlong form or a code point past U+10FFFF is written U+FFFD, as other bytes that begin no sequence were, and a control byte such as a carriage return as `\u00XX`, where it was dropped.
 
 ## [0.15] - 2026-12-04
 

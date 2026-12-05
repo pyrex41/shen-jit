@@ -551,7 +551,7 @@ put lib/shapes.shen << 'EOF'
   S -> (str (area S)))
 
 (define show-box
-  B -> "boxc#255;é")
+  B -> "boxc#255;c#237;c#160;c#128;c#13;é")
 
 (define nudge
   X Y -> (+ X Y))
@@ -871,9 +871,10 @@ for field in '"binds":[' '"unbound":{' '"bindings":[' '"field vm->count"' '"stil
     if ! grep -qF "$field" "$dir/page.html"; then echo "change-map: FAIL the page has no $field"; status=1; fi
 done
 if grep -qF '"label":"all data"' "$dir/page.html"; then echo 'change-map: FAIL the page draws a case of data alone'; status=1; fi
-if LC_ALL=C grep -q "$(printf '\377')" "$dir/page.html" || ! grep -qF 'box\ufffd' "$dir/page.html" ||
-   ! grep -qF 'é' "$dir/page.html"; then
-    echo "change-map: FAIL the page's JSON is not UTF-8, or lost the byte 255 or the é"; status=1
+# The byte 255, a surrogate's three bytes and a carriage return, then an é.
+if LC_ALL=C grep -q "$(printf '\377')" "$dir/page.html" || LC_ALL=C grep -q "$(printf '\355\240')" "$dir/page.html" ||
+   ! grep -qF 'box\ufffd\ufffd\ufffd\ufffd\u000dé' "$dir/page.html"; then
+    echo "change-map: FAIL the page's JSON is not UTF-8, or lost a byte it cannot hold, the carriage return or the é"; status=1
 fi
 git add -A
 git commit -q -m change -m 'describe now gives what measures gives, which sized and perimeter make.' \

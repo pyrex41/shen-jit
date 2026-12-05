@@ -4588,7 +4588,7 @@
                  (if (< B 128)
                      (json-bytes S (+ I 1) N (prepend (json-char B) Acc))
                      (let K (continued B)
-                       (if (and (number? K) (continuations? S (+ I 1) K N))
+                       (if (and (number? K) (continuations? S (+ I 1) K N (second-low B) (second-high B)))
                            (json-bytes S (+ I (+ K 1)) N (prepend (bytes-of S I (+ I (+ K 1))) Acc))
                            (json-bytes S (+ I 1) N (prepend [92 117 102 102 102 100] Acc)))))))
 
@@ -4603,20 +4603,38 @@
               (and (>= N 240) (<= N 244)) 3
               true none))
 
+\\ K bytes from I, each a continuation, the first from Low to High.
 (define continuations?
-  _ _ 0 _ -> true
-  _ I _ N -> false where (>= I N)
-  S I K N -> (let B (shen-jit.u8 S I) (and (>= B 128) (<= B 191) (continuations? S (+ I 1) (- K 1) N))))
+  _ _ 0 _ _ _ -> true
+  _ I _ N _ _ -> false where (>= I N)
+  S I K N Low High -> (let B (shen-jit.u8 S I)
+                        (and (>= B Low) (<= B High) (continuations? S (+ I 1) (- K 1) N 128 191))))
 
-\\ Quotes and backslashes escaped, < as <, so that the JSON can sit in a script element.
+\\ The range of the byte after a first one, as a sequence may not be overlong, a surrogate or past
+\\ U+10FFFF.
+(define second-low
+  224 -> 160
+  240 -> 144
+  _ -> 128)
+
+(define second-high
+  237 -> 159
+  244 -> 143
+  _ -> 191)
+
+\\ Quotes and backslashes escaped, and < as \u003c, so that the JSON can sit in a script element, and the
+\\ other control bytes as \u00XX, as JSON asks.
 (define json-char
   34 -> [92 34]
   92 -> [92 92]
   60 -> [92 117 48 48 51 99]
   10 -> [92 110]
   9 -> [92 116]
-  B -> [] where (< B 32)
+  B -> [92 117 48 48 (if (< B 16) 48 49) (hex-digit (if (< B 16) B (- B 16)))] where (< B 32)
   B -> [B])
+
+(define hex-digit
+  D -> (if (< D 10) (+ D 48) (+ D 87)))
 
 \\ A string of bytes.
 (define bytes->text
