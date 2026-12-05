@@ -8144,6 +8144,18 @@ share, and checked by the suites of each.
   loops, which write a pair's two words without a loop, and two need the type as well (the heap's census and
   `uncompile`), which leaves the image's save and restore, too little for a helper. Finding the executable's
   directory is three lines in `main.c` and `ffi.c`, and stays in each.
+- **Small copies of what is already there.** `layout` and `codec` summed their constants with a function of their
+  own each, which is the kernel's `sum`; regex read a `\x` escape's two digits with its own `hex-val`, which is
+  `bytes.unhex!`; process/io's `exchange` checked its source and sinks with the four lines of its own
+  `io-arguments`; curl's NUL test, fs's test of a temporary prefix and http's end of a chunk size walked bytes one at a
+  time for what `bytes.find` and `bytes.span` over a class do; git asked whether an error means a missing path with
+  a copy of `fs.absent?`, now exported, but for Windows' two codes, which the library, written for POSIX systems,
+  does not meet; the module loader counted and cut strings a byte at a time with
+  `@s` where `shen-jit.bytes-length` and `shen-jit.bytes->string` do it; and four files built a 64-bit word from
+  two halves, which every Shen reads as fixnums, now `word.of-halves`. That is a call, whose word is boxed as it
+  returns: in a typed FNV loop over a million bytes, twenty times, the constant through it took 3.48 s against 2.44
+  written as `word.+` of `word.shl`, so the guide's FNV example keeps the operations in its loop and uses it for the
+  basis. 52 lines fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

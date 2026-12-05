@@ -21,7 +21,7 @@ true
 (2+) (tc -)
 false : boolean
 
-(3-) (word.hex (fnv (shen-jit.string->bytes "hello") 0 5 (word.+ (word.shl (word.of 3421674724) 32) (word.of 2216829733))))
+(3-) (word.hex (fnv (shen-jit.string->bytes "hello") 0 5 (word.of-halves 3421674724 2216829733)))
 "a430d84680aabd0b"
 ```
 
@@ -57,6 +57,7 @@ a signature is the namespace's own unless it is imported or external, so `buffer
 | Function | Type | |
 | --- | --- | --- |
 | `word.of` | `fixnum --> word.t` | A fixnum as a word, a negative one in two's complement |
+| `word.of-halves` | `fixnum --> fixnum --> word.t` | The word whose high 32 bits are the first fixnum's low 32 and whose low 32 are the second's: a 64-bit constant in two halves, which every Shen reads as fixnums. It is a call, whose word is boxed as it returns: in a loop, `(word.+ (word.shl (word.of High) 32) (word.of Low))` stays in registers |
 | `word.to-fixnum` | `word.t --> fixnum` | The word, read as signed, as a fixnum; one that is no fixnum raises `integer overflow` |
 | `word.to-float` | `word.t --> float` | The float nearest the word, read as signed |
 | `word.+`, `word.-`, `word.*` | `word.t --> word.t --> word.t` | Modulo 2^64 |

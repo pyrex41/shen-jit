@@ -1,6 +1,7 @@
 \\ Path operations and scoped file transfers over the decoded native results.
 (shen.x.namespace fs
   (use buffer)
+  (use bytes)
   (use io)
   (use option)
   (use result)
@@ -9,7 +10,7 @@
   (externals [copy crt directory file foreign limit mkdir posix read
     temp-directory temp-file win32 write])
   (shadow copy-file)
-  (export copy-file exists? fs.lstat => lstat fs.mkdir => mkdir mkdirs
+  (export absent? copy-file exists? fs.lstat => lstat fs.mkdir => mkdir mkdirs
     fs.rename => rename fs.replace => replace fs.stat => stat
     fs.temp-directory => temp-directory fs.temp-file => temp-file
     remove-directory remove-file with-replacement with-temp-file write-new write-replace)
@@ -53,23 +54,13 @@
     (let-ok Paths (resolve-pair From To)
       (rename-path (fst Paths) (snd Paths) true)))
 
-(define prefix-byte?
-  {fixnum --> boolean}
-  B -> (or (and (fx>= B 48) (fx<= B 57)) (and (fx>= B 65) (fx<= B 90))
-           (and (fx>= B 97) (fx<= B 122)) (element? B [45 46 95])))
-
-(define prefix-range?
-  {buffer.storage --> fixnum --> fixnum --> boolean}
-  _ At At -> true
-  B At End -> (and (prefix-byte? (shen-jit.u8 B At)) (prefix-range? B (fx+ At 1) End)))
-
 (define prefix
   {string --> string}
   Prefix ->
     (let _ (checked Prefix)
          B (shen-jit.string->bytes Prefix)
          N (shen-jit.bytes-length B)
-      (if (and (fx<= N 64) (prefix-range? B 0 N))
+      (if (and (fx<= N 64) (= (bytes.span B 0 N (bytes.class [45 46 [48 57] [65 90] 95 [97 122]])) N))
           Prefix
           (error "fs: temporary prefix must be 1..64 ASCII letters, digits or ._-"))))
 

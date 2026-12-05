@@ -32,7 +32,7 @@
   V I [B | Bs] -> (do (buffer.u8-> V I B) (codec-prop.fill V (+ I 1) Bs)))
 
 (define codec-prop.word
-  -> (prop.map (/. P (word.bit-or (word.shl (word.of (fst P)) 32) (word.of (snd P))))
+  -> (prop.map (/. P (word.of-halves (fst P) (snd P)))
                (prop.pair (codec-prop.u32) (codec-prop.u32))))
 
 (define codec-prop.made

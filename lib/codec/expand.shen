@@ -581,7 +581,7 @@
 
 (define codec.encoded-size
   C Fields -> (let Parts (map (/. F (codec.size-of C F (codec.field.shape F))) Fields)
-                   Constant (codec.total (mapcan (/. P (if (shen-jit.fixnum? P) [P] [])) Parts))
+                   Constant (sum (mapcan (/. P (if (shen-jit.fixnum? P) [P] [])) Parts))
                    Rest (mapcan (/. P (if (shen-jit.fixnum? P) [] [P])) Parts)
                 (codec.definition (codec.name C "encoded-size") [[none C] [(protect R) fixnum]] [] [[fx<= 0 (protect R)]]
                   [(protect Rec) -> (codec.sum Constant Rest)])))
@@ -597,10 +597,6 @@
 
 (define codec.value-of
   C F -> [(codec.reader C (codec.field.name F)) (protect Rec)])
-
-(define codec.total
-  [] -> 0
-  [X | Xs] -> (+ X (codec.total Xs)))
 
 (define codec.sum
   Constant [] -> Constant

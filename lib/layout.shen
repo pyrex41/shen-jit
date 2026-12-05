@@ -337,7 +337,7 @@
 (define layout.store
   Storage Base Lo Spans Bound [Start Width] ->
     (let Parts (mapcan (/. Given (layout.part Spans Start Width Given)) Bound)
-         Constant (layout.sum (mapcan (/. P (if (number? P) [P] [])) Parts))
+         Constant (sum (mapcan (/. P (if (number? P) [P] [])) Parts))
          Exprs (mapcan (/. P (if (number? P) [] [P])) Parts)
          Value (layout.combine Constant Exprs)
       [(layout.raw-writer Width) Storage (layout.at-of Base (- (shen-jit.quotient Start 8) Lo))
@@ -385,10 +385,6 @@
 (define layout.low
   X Count N Below -> X where (= (+ Count Below) N)
   X Count _ _ -> [shen-jit.bit-and X (layout.mask Count)])
-
-(define layout.sum
-  [] -> 0
-  [X | Xs] -> (+ X (layout.sum Xs)))
 
 (define layout.combine
   C [] -> C

@@ -128,18 +128,13 @@
       (if (and (<= N Maximum) (or (not (element? I [3 4 8])) (> N 0)))
           N (error "curl: invalid numeric option"))))
 
-(define no-nul
-  _ At At -> true
-  B At End -> (if (= (shen-jit.u8 B At) 0) (error "curl: text contains NUL")
-                 (no-nul B (+ At 1) End)))
-
 (define text
   Text Maximum ->
     (let _ (if (string? Text) true (error "curl: expected a string"))
          B (shen-jit.string->bytes Text)
          N (shen-jit.bytes-length B)
          _ (if (<= N Maximum) true (error "curl: text exceeds limit"))
-      (do (no-nul B 0 N) Text)))
+      (if (< (bytes.find B 0 N 0) N) (error "curl: text contains NUL") Text)))
 
 (define url-check
   URL ->

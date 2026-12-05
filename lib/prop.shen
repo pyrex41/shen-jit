@@ -100,14 +100,9 @@
       where (failed? R)
   R -> (error "prop: ~S is not a property result" R))
 
-\\ 64-bit constants assembled from two positive 32-bit halves so both Shen/JIT and Shen/Scheme read
-\\ them as exact fixnums.
-(define w64
-  Hi Lo -> (word.bit-or (word.shl (word.of Hi) 32) (word.of Lo)))
-
-(define sm-gamma -> (w64 2654435769 2135587861)) \\ 0x9e3779b97f4a7c15
-(define sm-mul1  -> (w64 3210233709 484763065))  \\ 0xbf58476d1ce4e5b9
-(define sm-mul2  -> (w64 2496678331 321982955))  \\ 0x94d049bb133111eb
+(define sm-gamma -> (word.of-halves 2654435769 2135587861)) \\ 0x9e3779b97f4a7c15
+(define sm-mul1  -> (word.of-halves 3210233709 484763065))  \\ 0xbf58476d1ce4e5b9
+(define sm-mul2  -> (word.of-halves 2496678331 321982955))  \\ 0x94d049bb133111eb
 
 \\ Mutable PRNG state holding one boxed word.t in a 1-slot absvector.
 (define rng-new

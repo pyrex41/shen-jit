@@ -423,11 +423,7 @@
          _ (if (and (not (= Input [])) (= (io.endpoint.state Input) open))
                true (error "process: communication requires an open stdin pipe"))
          _ (check-pipes Pipes)
-         _ (io.check Source read [])
-         _ (if (= OutSink []) true (io.check OutSink write []))
-         _ (if (= ErrSink []) true (io.check ErrSink write []))
-         _ (if (or (shen-jit.same? Source OutSink) (shen-jit.same? Source ErrSink))
-               (error "process: input source and output sinks must differ") true)
+         _ (io-arguments Source OutSink ErrSink)
          Feed (:feed-state
                 source <- Source
                 buffer <- (buffer.new (config.chunk-size Config))

@@ -60,16 +60,12 @@
   (:result.ok X) -> X
   (:result.err E) -> (git-error (make-string "~A: ~A" (io.error-resource E) (io.error-message E))))
 
-(define absent-error?
-  E -> (and (element? (io.error-domain E) [posix crt])
-            (element? (io.error-code E) [2 20])))
-
 (define node
   Path -> (node-result (fs.lstat Path)))
 
 (define node-result
   (:result.ok Info) -> (fs.kind Info)
-  (:result.err E) -> (if (absent-error? E) absent (unwrap (:result.err E))))
+  (:result.err E) -> (if (fs.absent? E) absent (unwrap (:result.err E))))
 
 \\ Whether Path is a directory, or a link to one.
 (define stat-directory?

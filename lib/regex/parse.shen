@@ -2,6 +2,7 @@
 \\ Part of module regex (lib/regex.shenmod).
 
 (shen.x.namespace regex
+  (use bytes)
   (use shen-jit)
   (externals [? *? +? ?? alnum alpha any any-byte ascii blank bol bos cap cntrl digit empty eol
               eos lower nocase not nwb or print punct range repeat repeat? seq set space upper wb
@@ -239,20 +240,13 @@
 (define unsupported-escape
   C Pos -> (error "regex: unsupported escape '\~A' at byte ~A" (n->string C) Pos))
 
-(define hex-val
-  C -> (cases (and (>= C 48) (<= C 57))  (- C 48)
-              (and (>= C 97) (<= C 102)) (- C 87)
-              (and (>= C 65) (<= C 70))  (- C 55)
-              true -1))
-
 (define parse-hex-byte
   B Pos End -> (if (> (+ Pos 2) End)
                    (error "regex: incomplete \x escape at byte ~A" Pos)
-                   (let H (hex-val (shen-jit.u8 B Pos))
-                        L (hex-val (shen-jit.u8 B (+ Pos 1)))
-                     (if (or (< H 0) (< L 0))
+                   (let Byte (bytes.unhex! (shen-jit.bytes 1) 0 B Pos (+ Pos 2))
+                     (if (empty? Byte)
                          (error "regex: invalid \x hex digits at byte ~A" Pos)
-                         [(+ (shen-jit.shift-left H 4) L) (+ Pos 2)]))))
+                         [(shen-jit.u8 Byte 0) (+ Pos 2)]))))
 
 \\ Character class '[...]' parsing directly into an SRE [set ...] / [not [set ...]].
 (define parse-char-class

@@ -40,7 +40,7 @@
                 T0 (get-time unix)
                 _ (trace.light Scene (* 88 (length Spheres)) State Tmp Light 0 W H N)
                 _ (trace.develop Light Image 0 Size (float N)
-                                 (word.+ (word.shl (word.of 3421674724) 32) (word.of 2216829733)) Hash)
+                                 (word.of-halves 3421674724 2216829733) Hash)
                 T1 (get-time unix)
              (output "trace ~A s check ~A~A~%" (- T1 T0) (trace.hex (shen-jit.u32 Hash 4) 8)
                      (trace.hex (shen-jit.u32 Hash 0) 8))))

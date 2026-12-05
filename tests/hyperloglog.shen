@@ -16,10 +16,6 @@
   {(lazy A) --> boolean}
   Operation -> (trap-error (do (thaw Operation) false) (/. Error true)))
 
-(define word64
-  {fixnum --> fixnum --> word.t}
-  High Low -> (word.bit-or (word.shl (word.of High) 32) (word.of Low)))
-
 (define fill-bytes
   {buffer.view --> fixnum --> buffer.view}
   B I ->
@@ -53,7 +49,7 @@
   {buffer.view --> (list (list fixnum)) --> boolean}
   _ [] -> true
   B [[Size High Low] | Rest] ->
-    (do (expect (= (h.hash-bytes (buffer.slice B 1 Size)) (word64 High Low)) "XXH64 vector")
+    (do (expect (= (h.hash-bytes (buffer.slice B 1 Size)) (word.of-halves High Low)) "XXH64 vector")
         (hash-vectors-check B Rest)))
 
 \\ SplitMix64's finalizer is a permutation. Consecutive counters have distinct
@@ -61,9 +57,9 @@
 (define sample
   {fixnum --> word.t}
   I ->
-    (let A (word.* (word.of I) (word64 2654435769 2135587861))
-         B (word.* (word.bit-xor A (word.shr A 30)) (word64 3210233709 484763065))
-         C (word.* (word.bit-xor B (word.shr B 27)) (word64 2496678331 321982955))
+    (let A (word.* (word.of I) (word.of-halves 2654435769 2135587861))
+         B (word.* (word.bit-xor A (word.shr A 30)) (word.of-halves 3210233709 484763065))
+         C (word.* (word.bit-xor B (word.shr B 27)) (word.of-halves 2496678331 321982955))
       (word.bit-xor C (word.shr C 31))))
 
 (define add-range

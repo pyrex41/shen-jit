@@ -573,7 +573,7 @@
 (define typed.instructions
   F -> (hd (tl (tl (tl (tl (tl (hd (tl (tl (shen-jit.code F)))))))))))
 (define typed.seed
-  -> (word.+ (word.shl (word.of 1234567) 32) (word.of 89101112)))
+  -> (word.of-halves 1234567 89101112))
 (typed.check "words in registers, as C computes them"
   [1114011315718371988 0.44672172732768156 0 true true]
   (let S (word-ops.steps (typed.seed) 10)
@@ -582,7 +582,7 @@
 (typed.check "FNV-1a over bytes, a word stored, and an unsigned comparison"
   [true true true true true true]
   (let H (word-ops.fnv (shen-jit.string->bytes "hello") 0 5 (word-ops.basis))
-       Want (word.+ (word.shl (word.of 2754664518) 32) (word.of 2158673163))
+       Want (word.of-halves 2754664518 2158673163)
        S (typed.seed)
        B (word-ops.stored (shen-jit.bytes 16) S)
     [(= H Want) (= (word.get B 8) (word.rotl S 7)) (typed.has? word-store64 word-ops.stored)

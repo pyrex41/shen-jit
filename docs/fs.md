@@ -85,7 +85,7 @@ Windows `lstat` conservatively reports reparse points, including directory junct
 ```
 
 `fs.exists?` returns `(:result.ok true)`, `(:result.ok false)` or `(:result.err Error)`. Only missing paths and a non-directory
-prefix count as absent; access and other native failures remain errors. A broken link is absent
+prefix count as absent, which `(fs.absent? Error)` tells of an `io.error`; access and other native failures remain errors. A broken link is absent
 when followed, while `fs.lstat` can still describe it. Metadata can become stale immediately after
 the call; opening a resource is authoritative.
 

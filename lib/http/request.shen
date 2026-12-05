@@ -35,8 +35,9 @@
 (define hex?
   B -> (or (digit? B) (and (>= B 65) (<= B 70)) (and (>= B 97) (<= B 102))))
 
-\\ A class of bytes for bytes.span, made as the code is read.
+\\ Classes of bytes for bytes.span, made as the code is read.
 (define digit-bytes -> (bytes.class [[48 57]]))
+(define hex-bytes -> (bytes.class [[48 57] [65 70] [97 102]]))
 
 (define ows?
   B -> (or (= B 32) (= B 9)))
@@ -623,11 +624,6 @@
       (let-ok _ (body-budget B D (body-state.total B))
         (:ok (buffer.slice Line 0 (- (buffer.length Line) 2))))))
 
-(define chunk-hex-end
-  Data At End ->
-    (if (and (< At End) (hex? (shen-jit.u8 Data At)))
-        (chunk-hex-end Data (+ At 1) End) At))
-
 (define chunk-hex-value
   B -> (cond ((<= B 57) (- B 48)) ((<= B 70) (- B 55)) (true (- B 87))))
 
@@ -636,7 +632,7 @@
     (let Data (buffer.owner V)
          Start (buffer.offset V)
          End (buffer.end V)
-         Stop (chunk-hex-end Data Start End)
+         Stop (bytes.span Data Start End (hex-bytes))
          _ (if (> Stop Start) true (invalid "empty or invalid chunk size"))
          _ (if (= Stop End)
                true

@@ -262,15 +262,11 @@
 
 (define relative?
   File -> (and (string? File) (not (= File "")) (not (= (pos File 0) "/")) (not (backslash? File))
-               (not (and (> (string-length File) 1) (= (pos File 1) ":")))))
+               (not (and (> (shen-jit.bytes-length File) 1) (= (pos File 1) ":")))))
 
 (define backslash?
   "" -> false
   (@s C S) -> (or (= C (n->string 92)) (backslash? S)))
-
-(define string-length
-  "" -> 0
-  (@s _ S) -> (+ 1 (string-length S)))
 
 (define field
   Key Fields Path -> (let Field (assoc Key Fields)
@@ -289,15 +285,11 @@
   Path -> (let Slash (last-slash Path 0 -1)
             (cond ((< Slash 0) ".")
                   ((= Slash 0) "/")
-                  (true (prefix Path Slash)))))
+                  (true (shen-jit.bytes->string Path 0 Slash)))))
 
 (define last-slash
   "" _ Last -> Last
   (@s C S) I Last -> (last-slash S (+ I 1) (if (or (= C "/") (= C (n->string 92))) I Last)))
-
-(define prefix
-  _ 0 -> ""
-  (@s C S) N -> (@s C (prefix S (- N 1))))
 
 \\ The sources, in order, sealed if Typed or a Library, and under (optimise +) if Typed, then the
 \\ caller's typechecking, *hush*, optimise and sealing again, however it ends.
@@ -490,11 +482,10 @@
             (if (< Slash 0) Name (suffix Name (+ Slash 1)))))
 
 (define shenmod?
-  Path -> (and (> (string-length Path) 8) (= (suffix Path (- (string-length Path) 8)) ".shenmod")))
+  Path -> (and (> (shen-jit.bytes-length Path) 8) (= (suffix Path (- (shen-jit.bytes-length Path) 8)) ".shenmod")))
 
 (define suffix
-  S 0 -> S
-  (@s _ S) N -> (suffix S (- N 1)))
+  S N -> (shen-jit.bytes->string S N (- (shen-jit.bytes-length S) N)))
 
 )
 
