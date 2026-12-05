@@ -51,6 +51,11 @@
   true _ -> true
   false Message -> (git-error Message))
 
+\\ Written as a call, ensure is a test that makes its message only when it fails: most messages are
+\\ made by make-string, which a call made every time.
+(defmacro ensure-macro
+  [ensure Test Message] -> [if Test true [git-error Message]])
+
 (define unwrap
   (:result.ok X) -> X
   (:result.err E) -> (git-error (make-string "~A: ~A" (io.error-resource E) (io.error-message E))))

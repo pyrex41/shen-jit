@@ -9767,6 +9767,12 @@ relation of one tuple a key or rule that makes a string, as interned values must
   rounds alternated: `split` 13.7 to 13.8 → 3.5 to 3.6 ms, `partition-text` 3.0 → 1.3, `checked-work-path`
   46.1 to 46.4 → 23.6 to 23.8 (25.4 to 25.5 lowercasing every part), and `read-index` of an index of those
   paths 72.8 to 73.3 → 50.6 to 53.7.
+- **`ensure` makes its message only when it fails** (2026-12-05, Apple M3 Max, against main bc1b2834 with its
+  `lib/`). Its 136 calls made their message first, most by `make-string`, among them `checked-name` for each part
+  of each path and `unhex` for each object ID. A macro now writes a call as an `if`; the function stays for a
+  caller that passes it. Best of nine, three rounds alternated: 50,000 IDs through `unhex` 5.32 to 5.42 → 3.97 to
+  4.05 ms, `checked-work-path` over 50,000 paths 22.0 to 22.3 → 12.4 to 13.0, `read-index` of them 50.3 to 53.5 →
+  42.1 to 45.1, and `committed-index` of their tree 78.8 to 80.3 → 68.4 to 68.6.
 
 ## Benchmark results
 
