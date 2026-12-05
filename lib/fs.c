@@ -13,15 +13,15 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <wchar.h>
-#define EXPORT __declspec(dllexport)
 #else
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define EXPORT __attribute__((visibility("default")))
 #endif
 #include "adapter.h"
+
+SHEN_ADAPTER
 
 typedef struct {
     char *text;
@@ -84,12 +84,12 @@ static shen_value reply(shen_vm *vm, Error e, shen_value payload)
     return text == SHEN_ERROR ? SHEN_ERROR : out;
 }
 
-EXPORT int shen_fs_abi(void)
+SHEN_EXPORT int shen_fs_abi(void)
 {
     return 2;
 }
 
-EXPORT shen_value shen_fs_resolve(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_resolve(shen_vm *vm, shen_value *args)
 {
     Error e = {0};
     char *text = NULL;
@@ -177,7 +177,7 @@ static void file_time(FILETIME t, int64_t *seconds, int64_t *nanos)
 }
 #endif
 
-EXPORT shen_value shen_fs_stat(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_stat(shen_vm *vm, shen_value *args)
 {
     Path p = {0};
     Error e = {0};
@@ -332,7 +332,7 @@ static unsigned char listed_kind(const struct dirent *entry)
 }
 #endif
 
-EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
 {
     if (!shen_is_fixnum(args[1]) || !shen_is_fixnum(args[2]) || shen_fixnum(args[1]) < 0 ||
         shen_fixnum(args[1]) > 1000000 || shen_fixnum(args[2]) < 0 ||
@@ -459,7 +459,7 @@ EXPORT shen_value shen_fs_list(shen_vm *vm, shen_value *args)
     return out;
 }
 
-EXPORT shen_value shen_fs_rename(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_rename(shen_vm *vm, shen_value *args)
 {
     if (args[2] != SHEN_TRUE && args[2] != SHEN_FALSE)
         return shen_raise(vm, "fs: invalid replacement flag");
@@ -502,7 +502,7 @@ EXPORT shen_value shen_fs_rename(shen_vm *vm, shen_value *args)
 }
 
 /* The path with every link resolved, which names the same file. */
-EXPORT shen_value shen_fs_real_path(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_real_path(shen_vm *vm, shen_value *args)
 {
     Error e = {0};
     Path p = {0};
@@ -544,7 +544,7 @@ EXPORT shen_value shen_fs_real_path(shen_vm *vm, shen_value *args)
 }
 
 /* A link's target as its bytes; Windows reparse data is not read. */
-EXPORT shen_value shen_fs_read_link(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_fs_read_link(shen_vm *vm, shen_value *args)
 {
     Error e = {0};
     Path p = {0};

@@ -208,6 +208,18 @@ int32_t alias_bytes(unsigned char *a, unsigned char *b)
 /* ---------------------------------------------------------------------------
    C written for Shen (include/shen.h). */
 
+/* What SHEN_ADAPTER writes, written plainly, as this library marks nothing for export, and set by
+   set_api_version, which gives back the version this was built against: so tests/ffi_c.shen sees
+   the runtime refuse a library built against another table, then take it. */
+unsigned shen_api_version = SHEN_API_VERSION;
+
+shen_value set_api_version(shen_vm *vm, shen_value *args)
+{
+    if (shen_is_fixnum(args[0]))
+        shen_api_version = (unsigned)shen_fixnum(args[0]);
+    return shen_make_fixnum(SHEN_API_VERSION);
+}
+
 shen_value sum_list(shen_vm *vm, shen_value *args)
 {
     int64_t sum = 0;

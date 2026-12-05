@@ -13,11 +13,11 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
-#define EXPORT __declspec(dllexport)
 #else
 #include <time.h>
-#define EXPORT __attribute__((visibility("default")))
 #endif
+
+SHEN_ADAPTER
 
 #if TREE_SITTER_LANGUAGE_VERSION < 15
 #error "The adapter needs Tree-sitter 0.25 or later"
@@ -543,12 +543,12 @@ static shen_value export_snapshot(shen_vm *vm, Work *w)
     return out;
 }
 
-EXPORT uint32_t shen_treesitter_abi(void)
+SHEN_EXPORT uint32_t shen_treesitter_abi(void)
 {
     return 1;
 }
 
-EXPORT shen_value shen_treesitter_language(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_treesitter_language(shen_vm *vm, shen_value *args)
 {
     Work w = {.language = shen_pointer(vm, args[0], NULL)};
     if (!language_ok(&w))
@@ -556,7 +556,7 @@ EXPORT shen_value shen_treesitter_language(shen_vm *vm, shen_value *args)
     return shen_make_fixnum(ts_language_abi_version(w.language));
 }
 
-EXPORT shen_value shen_treesitter_parse(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_treesitter_parse(shen_vm *vm, shen_value *args)
 {
     Work w = {.language = shen_pointer(vm, args[0], NULL)};
     if (copy_input(vm, args[1], &w)) {

@@ -8188,6 +8188,16 @@ What the review of the libraries found done two ways where one would do, each ma
   and a 32-bit field 19.6 → 20.7. A field of one store, 8, 16 or 32 bits, keeps buffer's test and text: the
   layout's own test there cost 0.8 ns a store, 7%, to name the field. `buffer.u8->` keeps the primitive's "bytes:
   256 does not fit", which shows the value, as a test of its own would cost on the most frequent store.
+- **An adapter's C API is checked where it loads.** curl checked `SHEN_API_VERSION` when a client opened and git at
+  each of its six entries, while fs, process and tree-sitter did not check, and both said so through `shen_raise`,
+  a call through the very table whose layout they had found to differ. `SHEN_ADAPTER`, from `shen.h`, exports the
+  version an adapter was built against, and the runtime reads it where it first finds a function of that library,
+  so "foreign: NAME was built for Shen C API N, and this runtime's is M: build it again" comes before any call
+  through the table, for every adapter that writes it, and the five do. Their five `EXPORT` macros are
+  `shen.h`'s `SHEN_EXPORT`, which a library that writes `SHEN_ADAPTER` needs on Windows, where one marked symbol
+  stops MinGW exporting the rest: so the FFI's test library, which marks none, writes the version plainly, and
+  sets it to see the refusal, then the call taken. `check-roots` reads `SHEN_EXPORT` as spaces, as it does the
+  attributes a file defines, or it checked 32 functions fewer.
 
 ### What modules and typed programs cost outside typed code (2026-11-17, Apple M3 Max, against main)
 

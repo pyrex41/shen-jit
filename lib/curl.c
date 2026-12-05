@@ -17,11 +17,8 @@
 #if LIBCURL_VERSION_NUM < 0x074400
 #error "Shen curl requires libcurl 7.68.0 or newer"
 #endif
-#ifdef _WIN32
-#define EXPORT __declspec(dllexport)
-#else
-#define EXPORT __attribute__((visibility("default")))
-#endif
+
+SHEN_ADAPTER
 
 typedef struct { CURL *easy; bool busy; } Client;
 typedef struct { unsigned char *data; size_t used, capacity; } Buffer;
@@ -65,9 +62,9 @@ static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static CURLcode initialize(void) { pthread_once(&init_once, init_global); return init_result; }
 #endif
 
-EXPORT int shen_curl_abi(void) { return 2; }
+SHEN_EXPORT int shen_curl_abi(void) { return 2; }
 
-EXPORT shen_value shen_curl_version(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_curl_version(shen_vm *vm, shen_value *args)
 {
     (void)args;
     CURLcode rc = initialize();
@@ -76,10 +73,9 @@ EXPORT shen_value shen_curl_version(shen_vm *vm, shen_value *args)
     return shen_make_string(vm, s, strlen(s));
 }
 
-EXPORT shen_value shen_curl_open(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_curl_open(shen_vm *vm, shen_value *args)
 {
     (void)args;
-    if ((*vm)->version != SHEN_API_VERSION) return shen_raise(vm, "curl: incompatible Shen C API");
     CURLcode rc = initialize();
     if (rc) return shen_raise(vm, curl_easy_strerror(rc));
     const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
@@ -94,7 +90,7 @@ EXPORT shen_value shen_curl_open(shen_vm *vm, shen_value *args)
     return p;
 }
 
-EXPORT shen_value shen_curl_close(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_curl_close(shen_vm *vm, shen_value *args)
 {
     Client *c = shen_pointer(vm, args[0], "curl.client");
     if (!c) return shen_raise(vm, "curl: client is closed or stale");
@@ -390,12 +386,12 @@ static shen_value request(shen_vm *vm, shen_value *args, shen_value handler)
     return out;
 }
 
-EXPORT shen_value shen_curl_request(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_curl_request(shen_vm *vm, shen_value *args)
 {
     return request(vm, args, SHEN_NIL);
 }
 
-EXPORT shen_value shen_curl_stream(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_curl_stream(shen_vm *vm, shen_value *args)
 {
     if (shen_vector_length(vm, args[1]) != 5 || !shen_is_procedure(vm, args[2]))
         return shen_raise(vm, "curl: invalid streaming request");

@@ -14,8 +14,9 @@ shen-jit eval -m ffi -l program.shen
 
 `lib/sqlite.shen`, `lib/socket.shen` and `lib/bignum.shen` are written over it in Shen alone, and show what it covers. **None of this is stable until 1.0:**
 it may change before then. `SHEN_API_VERSION` numbers the layout of the table of functions that the C API calls
-through, which an adapter can check: a function renamed in its slot, as `shen_make_real` became
-`shen_make_float`, keeps the layout and its number, and adapters built before still work.
+through: a function renamed in its slot, as `shen_make_real` became `shen_make_float`, keeps the layout and its
+number, and adapters built before still work. An adapter that writes `SHEN_ADAPTER` is refused where it was built
+against another (see [C written for Shen](#c-written-for-shen)).
 
 ## Plain C
 
@@ -146,8 +147,10 @@ A procedure is declared with its arity alone, up to 8, and has one C shape, in w
 ```c
 #include "shen.h"
 
+SHEN_ADAPTER
+
 /* Calls args[1] on each element of args[0]; an error in the callback propagates. */
-shen_value on_each(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value on_each(shen_vm *vm, shen_value *args)
 {
     shen_value l = args[0];
     shen_root(vm, &l);                     /* args[] is rooted already; l is not */
@@ -166,6 +169,10 @@ cc -shared -fPIC -I include -o libmine.so mine.c
 ```
 
 It links against nothing: `shen_vm` is a pointer to a table of functions, which the wrappers in `shen.h` call through. `shen.h` opens with the rules and lists every function.
+`SHEN_ADAPTER`, written once outside any function, exports the `SHEN_API_VERSION` the library was built against: a
+runtime whose table has another raises `foreign: mine was built for Shen C API 1, and this runtime's is 2: build it
+again` at the first call into it, where calling through that table would jump anywhere. `SHEN_EXPORT` marks each
+function Shen calls, which Windows' toolchains then need, as they export only what is marked.
 
 - **A value is valid until the next call that may allocate,** unless it is in a root. Reads do not allocate, so a loop over a list needs no root.
 - **Never nest two allocating calls in one expression:** `shen_cons(vm, shen_cons(vm, a, b), c)` may read `c` before or after the inner call.
@@ -183,7 +190,7 @@ string's, or the memory of a pointer given a length, as a mapped file is.
 
 | Area | Functions in `include/shen.h` |
 | --- | --- |
-| Constants | `SHEN_NIL`, `SHEN_FALSE`, `SHEN_TRUE`, `SHEN_ERROR`, `SHEN_NONE`, `SHEN_API_VERSION` |
+| Constants | `SHEN_NIL`, `SHEN_FALSE`, `SHEN_TRUE`, `SHEN_ERROR`, `SHEN_NONE`, `SHEN_API_VERSION`, `SHEN_ADAPTER`, `SHEN_EXPORT` |
 | Predicates | `shen_is_fixnum`, `shen_is_string`, `shen_is_pair`, `shen_is_vector`, `shen_is_symbol`, `shen_is_float`, `shen_is_bytes`, `shen_is_procedure`, `shen_fits_fixnum` |
 | Reading | `shen_fixnum`, `shen_number`, `shen_head`, `shen_tail`, `shen_vector_length`, `shen_vector_ref`, `shen_symbol_name`, `shen_string_bytes`, `shen_string_copy`, `shen_bytes_data`, `shen_memory`, `shen_pointer`, `shen_global`, `shen_function` |
 | Making & writing | `shen_make_fixnum`, `shen_make_bool`, `shen_make_float`, `shen_make_string`, `shen_make_bytes`, `shen_cons`, `shen_make_vector`, `shen_intern`, `shen_make_pointer`, `shen_vector_set` |

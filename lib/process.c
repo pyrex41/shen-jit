@@ -14,7 +14,6 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <wchar.h>
-#define EXPORT __declspec(dllexport)
 typedef HANDLE Native;
 #define INVALID_NATIVE INVALID_HANDLE_VALUE
 #else
@@ -29,12 +28,13 @@ typedef HANDLE Native;
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#define EXPORT __attribute__((visibility("default")))
 typedef int Native;
 #define INVALID_NATIVE (-1)
 extern char **environ;
 #endif
 #include "adapter.h"
+
+SHEN_ADAPTER
 
 #define CHUNK 65536
 #define TEXT_LIMIT 1048576
@@ -221,12 +221,12 @@ static bool read_spawn(shen_vm *vm, shen_value v, Spawn *s, Error *e)
 #include "process-posix.h"
 #endif
 
-EXPORT int shen_process_abi(void)
+SHEN_EXPORT int shen_process_abi(void)
 {
     return 1;
 }
 
-EXPORT shen_value shen_process_environment(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_environment(shen_vm *vm, shen_value *args)
 {
     (void)args;
     Error e = {0};
@@ -246,7 +246,7 @@ EXPORT shen_value shen_process_environment(shen_vm *vm, shen_value *args)
     return result;
 }
 
-EXPORT shen_value shen_process_spawn(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_spawn(shen_vm *vm, shen_value *args)
 {
     if (!shen_is_procedure(vm, args[1]))
         return shen_raise(vm, "process: missing child constructor");
@@ -332,7 +332,7 @@ failed:
     return pending ? SHEN_ERROR : error_result(vm, e);
 }
 
-EXPORT shen_value shen_process_poll(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_poll(shen_vm *vm, shen_value *args)
 {
     Child *c = shen_pointer(vm, args[0], "process.child");
     if (!c || c->busy)
@@ -353,7 +353,7 @@ EXPORT shen_value shen_process_poll(shen_vm *vm, shen_value *args)
     return out;
 }
 
-EXPORT shen_value shen_process_signal(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_signal(shen_vm *vm, shen_value *args)
 {
     Child *c = shen_pointer(vm, args[0], "process.child");
     if (!c || c->busy || (args[1] != SHEN_TRUE && args[1] != SHEN_FALSE))
@@ -384,7 +384,7 @@ static bool invalidate(shen_vm *vm, shen_value *args, const char *kind)
     return true;
 }
 
-EXPORT shen_value shen_process_close(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_close(shen_vm *vm, shen_value *args)
 {
     Child *c = shen_pointer(vm, args[0], "process.child");
     if (!c || c->busy)
@@ -404,7 +404,7 @@ EXPORT shen_value shen_process_close(shen_vm *vm, shen_value *args)
     return e.domain ? error_result(vm, e) : SHEN_TRUE;
 }
 
-EXPORT shen_value shen_process_pipe_close(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_pipe_close(shen_vm *vm, shen_value *args)
 {
     Pipe *p = shen_pointer(vm, args[0], "process.pipe");
     if (!p || p->busy)
@@ -446,17 +446,17 @@ static shen_value transfer(shen_vm *vm, shen_value *args, bool writing)
     return e.domain ? error_result(vm, e) : shen_make_fixnum(moved);
 }
 
-EXPORT shen_value shen_process_read(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_read(shen_vm *vm, shen_value *args)
 {
     return transfer(vm, args, false);
 }
 
-EXPORT shen_value shen_process_write(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_write(shen_vm *vm, shen_value *args)
 {
     return transfer(vm, args, true);
 }
 
-EXPORT shen_value shen_process_pause(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_process_pause(shen_vm *vm, shen_value *args)
 {
     if (!shen_is_fixnum(args[1]) || shen_fixnum(args[1]) < 0 || shen_fixnum(args[1]) > 100)
         return shen_raise(vm, "process: invalid wait slice");

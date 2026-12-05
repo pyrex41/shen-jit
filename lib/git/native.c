@@ -13,13 +13,7 @@
 #include <time.h>
 #include <zlib.h>
 
-#define EXPORT __attribute__((visibility("default")))
-
-/* The C API this was built against, which each entry checks first: a runtime with an older table
-   has no shen_memory, and calling past its end would jump anywhere. */
-#define SAME_API(vm)                                  \
-    if ((*(vm))->version != SHEN_API_VERSION)          \
-    return shen_raise(vm, "git: incompatible Shen C API")
+SHEN_ADAPTER
 
 static const unsigned char *slice(shen_vm *vm, shen_value *args, size_t *length)
 {
@@ -115,9 +109,8 @@ static void digest(int width, const unsigned char *data, size_t n, unsigned char
     for (int i = 0; i < width / 4; i++) put32(out + 4 * i, h[i]);
 }
 
-EXPORT shen_value shen_git_digest(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_digest(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     unsigned char out[32];
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
@@ -127,9 +120,8 @@ EXPORT shen_value shen_git_digest(shen_vm *vm, shen_value *args)
     return shen_make_bytes(vm, out, (size_t)width);
 }
 
-EXPORT shen_value shen_git_deflate(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_deflate(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     if (!bytes || length > UINT_MAX) return shen_raise(vm, "git: invalid compression input");
@@ -142,9 +134,8 @@ EXPORT shen_value shen_git_deflate(shen_vm *vm, shen_value *args)
     free(out);
     return result;
 }
-EXPORT shen_value shen_git_inflate(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_inflate(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     int64_t limit = shen_is_fixnum(args[3]) ? shen_fixnum(args[3]) : -1;
@@ -190,9 +181,8 @@ EXPORT shen_value shen_git_inflate(shen_vm *vm, shen_value *args)
 
 /* lstat as Git's index records it: ctime, mtime, dev, ino, mode, uid, gid and size, each
    truncated to 32 bits, big-endian, with the mode as Git's. A missing path gives []. */
-EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     char path[4096];
     int64_t length = shen_string_copy(vm, args[0], path, sizeof path);
     if (length <= 0 || (uint64_t)length >= sizeof path || memchr(path, 0, (size_t)length))
@@ -220,18 +210,16 @@ EXPORT shen_value shen_git_stat(shen_vm *vm, shen_value *args)
 }
 
 /* The local time zone's offset from UTC at a time, in seconds east, which Git writes after the time. */
-EXPORT shen_value shen_git_utc_offset(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_utc_offset(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     struct tm local;
     time_t t = shen_is_fixnum(args[0]) ? (time_t)shen_fixnum(args[0]) : 0;
     if (!shen_is_fixnum(args[0]) || !localtime_r(&t, &local)) return shen_raise(vm, "git: invalid time");
     return shen_make_fixnum((int64_t)local.tm_gmtoff);
 }
 
-EXPORT shen_value shen_git_crc32(shen_vm *vm, shen_value *args)
+SHEN_EXPORT shen_value shen_git_crc32(shen_vm *vm, shen_value *args)
 {
-    SAME_API(vm);
     size_t length;
     const unsigned char *bytes = slice(vm, args, &length);
     if (!bytes || length > UINT_MAX) return shen_raise(vm, "git: invalid CRC32 input");

@@ -224,4 +224,15 @@
 \\ shen_release and shen_acquire around a wait, which change nothing now.
 (c-test.check "a release around a wait" "alone" (freeze (released-wait "alone" 1)))
 
+\\ ---------------------------------------------------------------------------
+\\ A library built against another SHEN_API_VERSION, refused before a call into it.
+(define-foreign-procedure set-api-version t "set_api_version" 1)
+(define-foreign-procedure forty-two-again t "forty_two" 0)
+(set c-test.api (set-api-version 1000))
+(c-test.check "a library built against another C API"
+  [error (make-string "foreign: t was built for Shen C API 1000, and this runtime's is ~A: build it again" (value c-test.api))]
+  (freeze (forty-two-again)))
+(set-api-version (value c-test.api))
+(c-test.check "and taken when it is built again" 42 (freeze (forty-two-again)))
+
 (output "~A passed, ~A failed~%" (value c-test.*passed*) (value c-test.*failed*))

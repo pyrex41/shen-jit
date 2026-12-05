@@ -77,6 +77,21 @@ typedef struct shen_root_box {
 
 #define SHEN_API_VERSION 2
 
+/* An adapter, a library written for Shen, writes SHEN_ADAPTER once, outside any function, in one of
+   its files. The runtime then refuses to call into it where it was built against another
+   SHEN_API_VERSION, as a call through a table laid out otherwise would jump anywhere. SHEN_EXPORT
+   marks what the library gives, which Windows then needs of each function Shen calls. */
+#ifdef _WIN32
+#define SHEN_EXPORT __declspec(dllexport)
+#else
+#define SHEN_EXPORT __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+#define SHEN_ADAPTER extern "C" SHEN_EXPORT const unsigned shen_api_version = SHEN_API_VERSION;
+#else
+#define SHEN_ADAPTER SHEN_EXPORT const unsigned shen_api_version = SHEN_API_VERSION;
+#endif
+
 #define SHEN_NIL ((shen_value)0x2)   /* [] */
 #define SHEN_FALSE ((shen_value)0xA)
 #define SHEN_TRUE ((shen_value)0x12)

@@ -32,10 +32,11 @@
 \\ - A flag: the value given to x last, read after a call that may collect while x was not rooted; or
 \\   read in one operand of a call or of an assignment while another operand may collect, as C leaves
 \\   their order open.
-\\ A macro defined as an attribute alone, such as EXPORT, and Windows' calling conventions, such as WINAPI,
-\\ are read as spaces. A function that still does not parse, as where an #ifdef arm splits an else-if
-\\ chain or an initializer, is read once for each choice of its #if, #ifdef and #elif conditions, true or
-\\ false, with the arms not taken and the directives read as spaces, so that lines keep their places.
+\\ A macro defined as an attribute alone, such as EXPORT or shen.h's SHEN_EXPORT, and Windows' calling
+\\ conventions, such as WINAPI, are read as spaces. A function that still does not parse, as where an
+\\ #ifdef arm splits an else-if chain or an initializer, is read once for each choice of its #if, #ifdef
+\\ and #elif conditions, true or false, with the arms not taken and the directives read as spaces, so
+\\ that lines keep their places.
 \\ Where one choice still does not parse, as where a macro makes the syntax, the function is skipped and
 \\ reported, with the reason.
 \\
@@ -780,9 +781,9 @@
   Path (:err E) -> (error "check-roots: ~A: ~A" Path (treesitter.error-message E)))
 
 \\ A macro defined as an attribute alone, as EXPORT is, as __attribute__((visibility("default"))) or as
-\\ __declspec(dllexport), does not parse before a function without the preprocessor, nor do Windows'
-\\ calling conventions, which its headers define: their uses are read as spaces, which keeps every
-\\ other byte and line where it was.
+\\ __declspec(dllexport), does not parse before a function without the preprocessor, nor does shen.h's
+\\ SHEN_EXPORT, nor do Windows' calling conventions, which its headers define: their uses are read as
+\\ spaces, which keeps every other byte and line where it was.
 (define without-attributes
   Language Path Input T -> (do (set *tree* T)
                                (let Uses (attribute-uses (append (attribute-macros) (calling-conventions)))
@@ -798,7 +799,7 @@
              (nodes-of-kind "preproc_def")))
 
 (define calling-conventions
-  -> ["WINAPI" "CALLBACK" "APIENTRY" "__stdcall" "__cdecl" "__fastcall"])
+  -> ["SHEN_EXPORT" "WINAPI" "CALLBACK" "APIENTRY" "__stdcall" "__cdecl" "__fastcall"])
 
 (define attribute-uses
   [] -> []

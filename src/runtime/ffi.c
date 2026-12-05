@@ -252,6 +252,14 @@ static void *resolve(VM *vm, uint64_t *f)
     snprintf(c_name, sizeof c_name, "%.*s", string_length(symbol) < 255 ? (int)string_length(symbol) : 255,
              string_bytes(symbol));
     void *library = open_library(desc[DESC_FILES], vm->self);
+    const unsigned *built = library ? library_find(library, "shen_api_version") : NULL;
+    if (built && *built != SHEN_API_VERSION) {
+        char text[400];
+        snprintf(text, sizeof text, "foreign: %.*s was built for Shen C API %u, and this runtime's is %u: build it again",
+                 string_length(name) < 64 ? (int)string_length(name) : 64, string_bytes(name), *built, SHEN_API_VERSION);
+        sj_raise_text(vm, text);
+        return NULL;
+    }
     void *address = library ? library_find(library, c_name) : NULL;
     if (!address) {
         char text[400];
