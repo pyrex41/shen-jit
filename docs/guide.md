@@ -759,6 +759,7 @@ message waits in the socket until it is read.
 | `(socket.send-to S Address Data)` | Sends a string or byte buffer as one datagram, which may be empty |
 | `(socket.recv-from S N)`, `(socket.recv-from-into S B)`, `(socket.recv-from-string S N)` | Waits for a datagram, and gives `(@p Data Peer)`, with Data as `socket.recv`, `socket.recv-into` and `socket.recv-string` give it. One longer than N or B is cut to fit, and the rest is lost |
 | `(socket.readable? S Ms)` | Whether there is something to read, waiting that long at most |
+| `(socket.poll-many [[S Events] ...] Ms)` | Waits on several sockets, and gives `[[S Events] ...]` for those ready, in the same order |
 | `(socket.shutdown S)`, `(socket.no-delay S)`, `(socket.reset S)`, `(socket.close S)` | Tells the other end nothing more will be sent, sends small writes at once, closes a connection at once with a reset, dropping what is unsent, and closes |
 
 A socket is an integer. Ctrl-C at the REPL ends a wait on one, and a kill reaches an isolate waiting on one. A send
@@ -768,6 +769,10 @@ whose buffers have no Shen type, and sends strings: over TCP, bytes go through a
 
 A datagram may be empty, and is still one. Its peer is an address as `socket.udp-resolve` gives, to answer with
 `socket.send-to`; IPv6 writes it as RFC 5952 does, with a zone as a number.
+
+Events for `socket.poll-many` are `(socket.readable-event)`, `(socket.writable-event)` or both, with
+`shen-jit.bit-or`, and it may give `(socket.error-event)` and `(socket.hangup-event)` too, and `(socket.invalid-event)`
+for a number that is no open socket, except on Windows, which raises when no socket in the list is open.
 
 [Socket I/O endpoints](https://github.com/tizoc/shen-jit/blob/main/docs/io-sockets.md), the module `io/socket`, put a
 connection behind the I/O library's readers and writers, with deadlines.

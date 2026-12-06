@@ -439,4 +439,81 @@
 
 (socket-test.check "typed udp" "typed" (freeze (socket-test.typed-udp)))
 
+\\ ---------------------------------------------------------------------------
+\\ Waits on several sockets.
+
+(let U1 (socket.udp-bind "127.0.0.1" 0)
+     U2 (socket.udp-bind "127.0.0.1" 0)
+     Sender (socket.udp-bind "127.0.0.1" 0)
+     A1 (socket.udp-resolve Sender "127.0.0.1" (socket.port U1))
+     A2 (socket.udp-resolve Sender "127.0.0.1" (socket.port U2))
+     R (socket.readable-event)
+     W (socket.writable-event)
+  (do
+    (socket-test.check "poll-many empty" [[] []]
+      (freeze [(socket.poll-many [] 0) (socket.poll-many [] 20)]))
+    (socket-test.check "poll-many idle timeout" []
+      (freeze (socket.poll-many [[U1 R] [U2 R]] 20)))
+    (socket-test.check "poll-many second readable" [U2 true]
+      (freeze (do (socket.send-to Sender A2 "two")
+                  (let Ready (socket.poll-many [[U1 R] [U2 R]] 2000)
+                       First (hd Ready)
+                    [(hd First) (> (shen-jit.bit-and (hd (tl First)) R) 0)]))))
+    (socket-test.check "poll-many both readable in order" [U1 U2]
+      (freeze (do (socket.send-to Sender A1 "one")
+                  (socket.readable? U1 2000)
+                  (let Ready (socket.poll-many [[U1 R] [U2 R]] 2000)
+                    (map (fn hd) Ready)))))
+    (socket-test.check "poll-many writable" true
+      (freeze (let Ready (socket.poll-many [[U1 W]] 2000)
+                (and (= (length Ready) 1)
+                     (= (hd (hd Ready)) U1)
+                     (> (shen-jit.bit-and (hd (tl (hd Ready))) W) 0)))))
+    (socket-test.raises "poll-many negative wait" "socket: a wait must be"
+      (freeze (socket.poll-many [[U1 R]] -1)))
+    (socket-test.raises "poll-many fractional wait" "socket: a wait must be"
+      (freeze (socket.poll-many [[U1 R]] 1.5)))
+    (socket-test.raises "poll-many malformed entry" "socket: poll entries must be"
+      (freeze (socket.poll-many [[U1]] 0)))
+    (socket-test.raises "poll-many events past 16 bits" "socket: poll entries must be"
+      (freeze (socket.poll-many [[U1 65536]] 0)))
+    (socket.close Sender)
+    (socket.close U2)
+    \\ No descriptor has U2's number now, as nothing has opened one since.
+    (if (socket.windows?)
+        (socket-test.raises "WSAPoll refuses a list with no open socket" "socket: poll"
+          (freeze (socket.poll-many [[U2 R]] 100)))
+        (socket-test.check "poll-many closed socket reports invalid-event" true
+          (freeze (let Ready (socket.poll-many [[U2 R]] 100)
+                    (and (= (length Ready) 1)
+                         (> (shen-jit.bit-and (hd (tl (hd Ready))) (socket.invalid-event)) 0))))))
+    (socket.close U1)))
+
+(define socket-test.poll-many-forever
+  [U Out] -> (do (channel.send Out ready) (socket.poll-many [[U (socket.readable-event)]] 5000)))
+
+(let U (socket.udp-bind "127.0.0.1" 0)
+     R (channel.new 1)
+     I (isolate.spawn socket-test.poll-many-forever [U (channel.sender R)])
+     M (isolate.monitor I)
+     _ (channel.receive R)
+     _ (isolate.kill I)
+     Ready (channel.wait-any [M] 5000)
+  (do (socket-test.check "a kill reaches an isolate waiting in poll-many" [down killed]
+        (freeze (if (= Ready [timeout]) Ready (let Down (channel.receive M) [(hd Down) (hd (tl (tl Down)))]))))
+      (socket.close U)))
+
+(tc +)
+
+(define socket-test.typed-poll
+  {--> number}
+  -> (let S (socket.udp-bind "127.0.0.1" 0)
+          Ready (socket.poll-many [[S (socket.writable-event)]] 2000)
+          _ (socket.close S)
+       (length Ready)))
+
+(tc -)
+
+(socket-test.check "typed poll-many" 1 (freeze (socket-test.typed-poll)))
+
 (output "~A passed, ~A failed~%" (value socket-test.*passed*) (value socket-test.*failed*))

@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file. The format is b
 - `word.of-halves`, the word whose high and low 32 bits are those of two fixnums, for 64-bit constants that every Shen reads; and `fs.absent?`, whether an `io.error` means a missing path, as `fs.exists?` tells it.
 - `socket.reset`, which closes a TCP connection at once with a reset, dropping what is unsent.
 - UDP in `socket`, over IPv4 and IPv6: `socket.udp-bind`, `socket.udp-connect`, `socket.send-to`, `socket.recv-from`, `socket.recv-from-into` and `socket.recv-from-string`, with peers as addresses that `socket.udp-resolve` also gives, of a socket's family, and `socket.address-host` and `socket.address-port` read.
+- `socket.poll-many`, a wait on several sockets at once, which gives those ready with their events, `socket.error-event`, `socket.hangup-event` and `socket.invalid-event` among them.
 
 ### Changed
 

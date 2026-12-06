@@ -31,6 +31,8 @@
 \\ socket.recv-from-into  (socket.recv-from-into S Buffer) gives (@p Count Peer)
 \\ socket.recv-from-string (socket.recv-from-string S N) gives (@p String Peer)
 \\ socket.readable?       (socket.readable? S Milliseconds), waiting that long at most
+\\ socket.poll-many       (socket.poll-many [[S Events] ...] Milliseconds) waits on several, and
+\\                        gives [[S Events] ...] for those ready, in the same order
 \\ socket.shutdown        tells the other end that nothing more will be sent
 \\ socket.no-delay        sends small writes at once
 \\ socket.reset           closes a connection at once with a reset, dropping what is unsent
@@ -53,10 +55,10 @@
     uint32 varargs void])
   (shadow close fail min port type)
   (export accept address address-host address-port address? by-os c-accept c-close c-poll c-recv
-    c-send c-shutdown c-strerror close closing-on-error connect lib listen no-delay pollfd port
-    readable-event readable? recv recv-from recv-from-into recv-from-string recv-into recv-string
-    reset send send-flags send-to set-up shutdown type udp-bind udp-connect udp-resolve windows?
-    writable-event)
+    c-send c-shutdown c-strerror close closing-on-error connect error-event hangup-event
+    invalid-event lib listen no-delay poll-many pollfd port readable-event readable? recv
+    recv-from recv-from-into recv-from-string recv-into recv-string reset send send-flags send-to
+    set-up shutdown type udp-bind udp-connect udp-resolve windows? writable-event)
 
 (shen-jit.library lib ["libc.so.6" "libSystem.dylib" "ws2_32.dll"])
 
@@ -156,14 +158,35 @@
 (define writable-event
   -> (by-os 4 4 16))
 
-\\ struct pollfd, or on Windows WSAPOLLFD, whose descriptor is 8 bytes.
+(define error-event
+  -> (by-os 8 8 1))
+
+(define hangup-event
+  -> (by-os 16 16 2))
+
+(define invalid-event
+  -> (by-os 32 32 4))
+
+\\ struct pollfd, of 8 bytes, or on Windows WSAPOLLFD, of 16, whose descriptor is 8 bytes.
+(define pollfd-stride
+  -> (if (windows?) 16 8))
+
+(define pollfd-put
+  B At S Event -> (if (windows?)
+                      (do (shen-jit.u32! B At (shen-jit.bit-and S 4294967295))
+                          (shen-jit.u32! B (+ At 4) (shen-jit.shift-right S 32))
+                          (shen-jit.u16! B (+ At 8) Event)
+                          (shen-jit.u16! B (+ At 10) 0))
+                      (do (shen-jit.u32! B At S)
+                          (shen-jit.u16! B (+ At 4) Event)
+                          (shen-jit.u16! B (+ At 6) 0))))
+
+(define pollfd-revents
+  B At -> (shen-jit.u16 B (+ At (if (windows?) 10 6))))
+
 (define pollfd
   S Event -> (let B (shen-jit.bytes 16)
-               (if (windows?)
-                   (do (shen-jit.u32! B 0 (shen-jit.bit-and S 4294967295))
-                       (shen-jit.u32! B 4 (shen-jit.shift-right S 32))
-                       (shen-jit.u16! B 8 Event))
-                   (shen-jit.u16! (shen-jit.u32! B 0 S) 4 Event))))
+               (do (pollfd-put B 0 S Event) B)))
 
 \\ Whether S is ready within Milliseconds. An error on it counts as ready, for the next call to
 \\ report. A signal ends the wait early, which is how a Ctrl-C gets through.
@@ -190,6 +213,47 @@
   S Milliseconds -> (if (whole? Milliseconds)
                         (wait-for S (readable-event) Milliseconds)
                         (error "socket: a wait must be a whole number of milliseconds, 0 or more")))
+
+\\ Each [S Events] in Entries polled together, at most Milliseconds, and [S Events] for those that
+\\ are ready, in the same order. A list with none gives [] at once, as WSAPoll refuses one. A
+\\ number that no descriptor has is ready with invalid-event, but WSAPoll refuses a list in which
+\\ no socket is open.
+(define poll-many
+  Entries Milliseconds ->
+    (cases (not (whole? Milliseconds))
+             (error "socket: a wait must be a whole number of milliseconds, 0 or more")
+           (empty? Entries) []
+           true (let N (length Entries)
+                     B (shen-jit.bytes (* N (pollfd-stride)))
+                     _ (pollfd-fill B 0 Entries)
+                  (poll-many-loop B N Entries Milliseconds))))
+
+\\ Events are a short in pollfd.
+(define pollfd-fill
+  _ _ [] -> true
+  B At [[S Events] | Rest] ->
+    (if (and (whole? S) (whole? Events) (< Events 65536))
+        (do (pollfd-put B At S Events)
+            (pollfd-fill B (+ At (pollfd-stride)) Rest))
+        (error "socket: poll entries must be [Socket Events] pairs"))
+  _ _ _ -> (error "socket: poll entries must be [Socket Events] pairs"))
+
+(define pollfd-ready
+  _ _ [] -> []
+  B At [[S _] | Rest] ->
+    (let Revents (pollfd-revents B At)
+         Tail (pollfd-ready B (+ At (pollfd-stride)) Rest)
+      (if (= Revents 0) Tail [[S Revents] | Tail])))
+
+(define poll-many-loop
+  B N Entries Left ->
+    (let Slice (min 100 Left)
+         _ (isolate.check-kill)
+         Ready (c-poll B N Slice)
+      (cases (> Ready 0) (pollfd-ready B 0 Entries)
+             (= Ready 0) (if (<= Left Slice) [] (poll-many-loop B N Entries (- Left Slice)))
+             (again?) (if (<= Left Slice) [] (poll-many-loop B N Entries (- Left Slice)))
+             true (fail "poll"))))
 
 \\ A whole number, 0 or more.
 (define whole?
@@ -636,6 +700,12 @@
 (declare shutdown [number --> boolean])
 (declare no-delay [number --> boolean])
 (declare readable? [number --> [number --> boolean]])
+(declare readable-event [--> number])
+(declare writable-event [--> number])
+(declare error-event [--> number])
+(declare hangup-event [--> number])
+(declare invalid-event [--> number])
+(declare poll-many [[list [list number]] --> [number --> [list [list number]]]])
 (declare recv-string [number --> [fixnum --> string]])
 (declare send [number --> [string --> fixnum]])
 (declare udp-bind [string --> [number --> number]])

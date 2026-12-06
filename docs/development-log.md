@@ -4751,7 +4751,7 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   read stopped by an exception remembered progress 0, and keeps what it had read. And a deadline that expired
   during a producer's callback took the place of the producer's error, which stays beside it now.
 
-### UDP in `socket` (2026-12-06, Apple M3 Max, macOS arm64)
+### UDP and waits on several sockets in `socket` (2026-12-06, Apple M3 Max, macOS arm64)
 
 - `lib/socket.shen` sends and receives datagrams over the FFI, as it does TCP, with no C of its own. A peer is
   `[socket.address Host Port Raw]`, Raw the sockaddr that `sendto` takes, so that an answer goes to the address the
@@ -4775,9 +4775,12 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
 - IPv6 addresses are written as RFC 5952 says, with an IPv4-mapped one's last 32 bits as IPv4 writes them, which a
   socket bound to `::` sees for IPv4 peers on Linux and macOS, and a zone as its interface's number, which
   `getaddrinfo` reads on all three systems.
-- The socket suite has 67 cases and passes on macOS arm64, with a collection every 1000 words too, and so do
-  `make test-io test-http`, which load `socket`. The Windows paths (`WSAEMSGSIZE`, and `WSAECONNRESET` with
-  `getpeername`) follow Microsoft's documentation and were not run here.
+- `socket.poll-many` polls a list at once, in slices of 100 ms as the other waits do. `WSAPoll` refuses with
+  `WSAEINVAL` a list in which no socket is valid, where POSIX marks a closed number `POLLNVAL`, and refuses events
+  other than reading and writing.
+- The socket suite has 79 cases and passes on macOS arm64, with a collection every 1000 words too, and so do
+  `make test-io test-http`, which load `socket`. The Windows paths (`WSAEMSGSIZE`, `WSAECONNRESET` and
+  `getpeername`, `WSAPoll`'s refusal) follow Microsoft's documentation and were not run here.
 
 ### Binary framing and socket endpoints (2026-11-07, M3 Max, macOS arm64)
 
