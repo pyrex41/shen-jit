@@ -718,7 +718,7 @@ command has exited with 0.
 
 #### Sockets
 
-`lib/socket.shen` is TCP, over IPv4 and IPv6, written over [the FFI](#calling-c) in Shen alone.
+`lib/socket.shen` is TCP and UDP, over IPv4 and IPv6, written over [the FFI](#calling-c) in Shen alone.
 
 ```shen
 (let S (socket.connect "example.com" 80)
@@ -752,15 +752,22 @@ message waits in the socket until it is read.
 | `(socket.listen Host Port)`, `(socket.port S)` | Port 0 means any free one, and `socket.port` says which |
 | `(socket.accept Listener)` | Waits for a client, and gives its socket |
 | `(socket.send S Data)` | Sends all of a string or byte buffer |
-| `(socket.recv S N)` | Waits for data, and gives a buffer of at most N bytes. An empty one means the other end has finished |
+| `(socket.recv S N)` | Waits for data, and gives a buffer of at most N bytes. Over TCP, an empty one means the other end has finished |
 | `(socket.recv-into S B)`, `(socket.recv-string S N)` | Fills what it can of a buffer and says how much, and the same as `socket.recv` as a string |
+| `(socket.udp-bind Host Port)`, `(socket.udp-connect Host Port)` | A UDP socket at that address, with port 0 for any free one, or one that sends to and receives only from that address |
+| `(socket.udp-resolve S Host Port)` | An address of S's family, IPv4 or IPv6, to send to, which `socket.address-host` and `socket.address-port` read |
+| `(socket.send-to S Address Data)` | Sends a string or byte buffer as one datagram, which may be empty |
+| `(socket.recv-from S N)`, `(socket.recv-from-into S B)`, `(socket.recv-from-string S N)` | Waits for a datagram, and gives `(@p Data Peer)`, with Data as `socket.recv`, `socket.recv-into` and `socket.recv-string` give it. One longer than N or B is cut to fit, and the rest is lost |
 | `(socket.readable? S Ms)` | Whether there is something to read, waiting that long at most |
 | `(socket.shutdown S)`, `(socket.no-delay S)`, `(socket.reset S)`, `(socket.close S)` | Tells the other end nothing more will be sent, sends small writes at once, closes a connection at once with a reset, dropping what is unsent, and closes |
 
 A socket is an integer. Ctrl-C at the REPL ends a wait on one, and a kill reaches an isolate waiting on one. A send
 to a closed connection raises instead of ending the process. The comments at the top of the file list every function.
-Typed code can call those above but `socket.recv` and `socket.recv-into`, whose buffers have no Shen type, and sends
-strings: bytes go through a socket endpoint.
+Typed code can call those above but `socket.recv`, `socket.recv-into`, `socket.recv-from` and `socket.recv-from-into`,
+whose buffers have no Shen type, and sends strings: over TCP, bytes go through a socket endpoint.
+
+A datagram may be empty, and is still one. Its peer is an address as `socket.udp-resolve` gives, to answer with
+`socket.send-to`; IPv6 writes it as RFC 5952 does, with a zone as a number.
 
 [Socket I/O endpoints](https://github.com/tizoc/shen-jit/blob/main/docs/io-sockets.md), the module `io/socket`, put a
 connection behind the I/O library's readers and writers, with deadlines.

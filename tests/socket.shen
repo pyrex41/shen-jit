@@ -253,4 +253,190 @@
 
 (socket-test.check "typed reset" true (freeze (socket-test.typed-reset)))
 
+\\ ---------------------------------------------------------------------------
+\\ UDP over IPv4: empty datagrams, long ones, connected sockets, and errors.
+
+(let S (socket.udp-bind "127.0.0.1" 0)
+     C (socket.udp-bind "127.0.0.1" 0)
+     SPort (socket.port S)
+     CPort (socket.port C)
+     SAddr (socket.udp-resolve C "127.0.0.1" SPort)
+  (do
+    (socket-test.check "udp ephemeral port" true (freeze (and (> SPort 0) (> CPort 0))))
+    (socket-test.check "resolved address predicate" [true false false]
+      (freeze [(socket.address? SAddr) (socket.address? 42) (socket.address? [1 2 3])]))
+    (socket-test.check "resolved host and port" ["127.0.0.1" SPort]
+      (freeze [(socket.address-host SAddr) (socket.address-port SAddr)]))
+    (socket-test.check "udp send-to string" 9 (freeze (socket.send-to C SAddr "hello udp")))
+    (socket-test.check "udp recv-from-string and echo back"
+      ["hello udp" "127.0.0.1" CPort "hello udp" "127.0.0.1" SPort]
+      (freeze (let Got (socket.recv-from-string S 1024)
+                   Msg (fst Got)
+                   Peer (snd Got)
+                   _ (socket.send-to S Peer Msg)
+                   Back (socket.recv-from C 1024)
+                   BackBytes (fst Back)
+                   BackPeer (snd Back)
+                [Msg (socket.address-host Peer) (socket.address-port Peer)
+                 (shen-jit.bytes->string BackBytes 0 (shen-jit.bytes-length BackBytes))
+                 (socket.address-host BackPeer) (socket.address-port BackPeer)])))
+    (socket-test.check "udp send-to bytes and recv-from-into" [4 "ping" "127.0.0.1" CPort]
+      (freeze (let Buf (shen-jit.bytes 16)
+                   _ (socket.send-to C SAddr (shen-jit.string->bytes "ping"))
+                   Got (socket.recv-from-into S Buf)
+                   N (fst Got)
+                   Peer (snd Got)
+                [N (shen-jit.bytes->string Buf 0 N)
+                 (socket.address-host Peer) (socket.address-port Peer)])))
+    (socket-test.check "udp zero-length datagram string" [0 true "" CPort]
+      (freeze (let Sent (socket.send-to C SAddr "")
+                   Ready (socket.readable? S 2000)
+                   Got (socket.recv-from-string S 64)
+                [Sent Ready (fst Got) (socket.address-port (snd Got))])))
+    (socket-test.check "udp zero-length datagram bytes" [0 0 CPort]
+      (freeze (let Sent (socket.send-to C SAddr (shen-jit.bytes 0))
+                   Got (socket.recv-from S 16)
+                [Sent (shen-jit.bytes-length (fst Got)) (socket.address-port (snd Got))])))
+    (socket-test.check "udp datagram longer than the buffer is cut, and the rest lost"
+      ["0123" "next"]
+      (freeze (do (socket.send-to C SAddr "0123456789")
+                  (let Cut (fst (socket.recv-from-string S 4))
+                       _ (socket.send-to C SAddr "next")
+                    [Cut (fst (socket.recv-from-string S 64))]))))
+    (socket-test.check "udp resolve gives an address of the socket's family" ["127.0.0.1" "local"]
+      (freeze (let Local (socket.udp-resolve C "localhost" SPort)
+                   _ (socket.send-to C Local "local")
+                [(socket.address-host Local) (fst (socket.recv-from-string S 64))])))
+    (socket-test.raises "recv-from zero size refused" "socket: size must be a whole number, 1 or more"
+      (freeze (socket.recv-from S 0)))
+    (socket-test.raises "recv-from-into empty buffer refused" "socket: receive buffer must not be empty"
+      (freeze (socket.recv-from-into S (shen-jit.bytes 0))))
+    (socket-test.check "udp reuse resolved address" ["a" "b" "c"]
+      (freeze (do (socket.send-to C SAddr "a")
+                  (socket.send-to C SAddr "b")
+                  (socket.send-to C SAddr "c")
+                  [(fst (socket.recv-from-string S 16))
+                   (fst (socket.recv-from-string S 16))
+                   (fst (socket.recv-from-string S 16))])))
+    (socket-test.check "udp connected socket" ["connected" "pong"]
+      (freeze (let U (socket.udp-connect "127.0.0.1" SPort)
+                   _ (socket.send U "connected")
+                   Got (socket.recv-from-string S 64)
+                   _ (socket.send-to S (snd Got) "pong")
+                   Reply (socket.recv-string U 64)
+                   _ (socket.close U)
+                [(fst Got) Reply])))
+    \\ The port unreachable that the send brings back is the next read's error.
+    (socket-test.check "connected udp raises for a peer that is gone" [true "socket: recvfrom"]
+      (freeze (let Gone (socket.udp-bind "127.0.0.1" 0)
+                   Port (socket.port Gone)
+                   _ (socket.close Gone)
+                   U (socket.udp-connect "127.0.0.1" Port)
+                   _ (socket.send U "anyone?")
+                   Ready (socket.readable? U 2000)
+                   Got (if Ready
+                           (socket-test.prefix 16
+                             (hd (tl (socket-test.result (freeze (socket.recv-from U 64))))))
+                           none)
+                   _ (socket.close U)
+                [Ready Got])))
+    (socket-test.raises "udp bind port in use" "socket: bind"
+      (freeze (socket.udp-bind "127.0.0.1" SPort)))
+    (socket-test.raises "udp resolve unknown host" "socket: cannot find"
+      (freeze (socket.udp-resolve C "no-such-host.invalid" 9000)))
+    (socket-test.raises "udp send-to bad address" "socket: expected an address"
+      (freeze (socket.send-to C "127.0.0.1" "x")))
+    (socket-test.raises "address-host on non-address" "socket: expected an address"
+      (freeze (socket.address-host 123)))
+    (socket-test.raises "address-port on non-address" "socket: expected an address"
+      (freeze (socket.address-port 123)))
+    (socket-test.raises "recv-from negative size" "socket: size must be a whole number"
+      (freeze (socket.recv-from S -1)))
+    (socket-test.raises "recv-from fractional size" "socket: size must be a whole number"
+      (freeze (socket.recv-from S 1.5)))
+    (socket.close C)
+    (socket.close S)
+    (socket-test.raises "send-to closed socket" "socket: sendto"
+      (freeze (socket.send-to C SAddr "x")))
+    (socket-test.raises "recv-from closed socket" "socket: recvfrom"
+      (freeze (socket.recv-from S 16)))))
+
+\\ A stream's peer has no address in recvfrom: what was read comes back, with host "".
+(let L (socket.listen "127.0.0.1" 0)
+     C (socket.connect "127.0.0.1" (socket.port L))
+     S (socket.accept L)
+  (do (socket-test.check "recv-from on a stream keeps what it read" ["tcp data" "" 0]
+        (freeze (do (socket.send C "tcp data")
+                    (let Got (socket.recv-from-string S 64)
+                      [(fst Got) (socket.address-host (snd Got)) (socket.address-port (snd Got))]))))
+      (socket.close S)
+      (socket.close C)
+      (socket.close L)))
+
+\\ ---------------------------------------------------------------------------
+\\ IPv6 addresses as RFC 5952 writes them, and UDP over IPv6 where loopback has it.
+
+(socket-test.check "ipv6 formatting"
+  ["::1" "::" "2001:db8::1" "fe80::" "2001:db8:0:1::2" "2001:db8::1:0:0:2" "2001:db8:0:1:2:3:4:5"
+   "::ffff:127.0.0.1"]
+  (freeze [(socket.ipv6-string [0 0 0 0 0 0 0 1])
+           (socket.ipv6-string [0 0 0 0 0 0 0 0])
+           (socket.ipv6-string [8193 3512 0 0 0 0 0 1])
+           (socket.ipv6-string [65152 0 0 0 0 0 0 0])
+           (socket.ipv6-string [8193 3512 0 1 0 0 0 2])
+           (socket.ipv6-string [8193 3512 0 0 1 0 0 2])
+           (socket.ipv6-string [8193 3512 0 1 2 3 4 5])
+           (socket.ipv6-string [0 0 0 0 0 65535 32512 1])]))
+
+(trap-error
+  (let S6 (socket.udp-bind "::1" 0)
+       C6 (socket.udp-bind "::1" 0)
+       P6 (socket.port S6)
+       A6 (socket.udp-resolve C6 "::1" P6)
+    (do
+      (socket-test.check "udp ipv6 round-trip" ["::1" P6 "v6" "::1" (socket.port C6)]
+        (freeze (do (socket.send-to C6 A6 "v6")
+                    (let Got (socket.recv-from-string S6 64)
+                      [(socket.address-host A6) (socket.address-port A6)
+                       (fst Got) (socket.address-host (snd Got)) (socket.address-port (snd Got))]))))
+      (socket-test.check "an ipv6 zone is kept" "fe80::1%1"
+        (freeze (socket.address-host (socket.udp-resolve C6 "fe80::1%1" 9))))
+      (socket.close C6)
+      (socket.close S6)))
+  (/. E (output "skipped UDP over IPv6: ~A~%" (error-to-string E))))
+
+(define socket-test.recv-from-forever
+  [U Out] -> (do (channel.send Out ready) (socket.recv-from U 64)))
+
+(let U (socket.udp-bind "127.0.0.1" 0)
+     R (channel.new 1)
+     I (isolate.spawn socket-test.recv-from-forever [U (channel.sender R)])
+     M (isolate.monitor I)
+     _ (channel.receive R)
+     _ (isolate.kill I)
+     Ready (channel.wait-any [M] 5000)
+  (do (socket-test.check "a kill reaches an isolate waiting in recv-from" [down killed]
+        (freeze (if (= Ready [timeout]) Ready (let Down (channel.receive M) [(hd Down) (hd (tl (tl Down)))]))))
+      (socket.close U)))
+
+(tc +)
+
+(define socket-test.typed-udp
+  {--> string}
+  -> (let S (socket.udp-bind "127.0.0.1" 0)
+          C (socket.udp-bind "127.0.0.1" 0)
+          Address (socket.udp-resolve C "127.0.0.1" (socket.port S))
+          _ (socket.send-to C Address "typed")
+          Got (socket.recv-from-string S 64)
+          Host (socket.address-host (snd Got))
+          _ (socket.close C)
+          _ (socket.close S)
+       (if (and (socket.address? (snd Got)) (= Host "127.0.0.1"))
+           (fst Got)
+           "bad")))
+
+(tc -)
+
+(socket-test.check "typed udp" "typed" (freeze (socket-test.typed-udp)))
+
 (output "~A passed, ~A failed~%" (value socket-test.*passed*) (value socket-test.*failed*))

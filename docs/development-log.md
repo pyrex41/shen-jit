@@ -4751,6 +4751,34 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   read stopped by an exception remembered progress 0, and keeps what it had read. And a deadline that expired
   during a producer's callback took the place of the producer's error, which stays beside it now.
 
+### UDP in `socket` (2026-12-06, Apple M3 Max, macOS arm64)
+
+- `lib/socket.shen` sends and receives datagrams over the FFI, as it does TCP, with no C of its own. A peer is
+  `[socket.address Host Port Raw]`, Raw the sockaddr that `sendto` takes, so that an answer goes to the address the
+  datagram came from, with its zone, without reading the text again.
+- `socket.udp-resolve` takes the socket, and asks `getaddrinfo` for its family alone. The first address of any family,
+  as it took at first, failed for the commonest name: on macOS `localhost` gives `::1` first, and `sendto` from a
+  socket bound to `0.0.0.0` said "Invalid argument". A socket bound to `::` cannot resolve a name that has only an
+  IPv4 address: `AI_V4MAPPED` would give a mapped one on Linux and macOS, but Windows' IPv6 sockets take only IPv6
+  unless told otherwise, so it was left out.
+- A buffer for a datagram has a byte at least: macOS's `recvfrom` with none gives 0 without taking the datagram, which
+  would read as an empty one for ever. A longer datagram is cut to fit everywhere: POSIX says nothing, and Windows
+  says `WSAEMSGSIZE`, taken as a full buffer, where it raised and lost the datagram at first. Saying that it was cut
+  would take `MSG_TRUNC` on Linux and `recvmsg`'s flags elsewhere, for what a protocol with a known largest datagram
+  never meets.
+- Windows says `WSAECONNRESET` at a socket's next read after an ICMP port unreachable. A socket with no peer passes
+  over it, as POSIX tells such a socket nothing, and one with a peer, which `getpeername` finds only then, raises, as
+  POSIX says `ECONNREFUSED` there. Passing over it on both, as at first, would wait for ever on a connected socket.
+  `SIO_UDP_CONNRESET` would turn it off when the socket is made, with `WSAIoctl` for one system.
+- A datagram is taken before its address is read, so a peer of no known family, as `recvfrom` gives for a stream, is
+  host `""` and port 0, where an error lost what was read.
+- IPv6 addresses are written as RFC 5952 says, with an IPv4-mapped one's last 32 bits as IPv4 writes them, which a
+  socket bound to `::` sees for IPv4 peers on Linux and macOS, and a zone as its interface's number, which
+  `getaddrinfo` reads on all three systems.
+- The socket suite has 67 cases and passes on macOS arm64, with a collection every 1000 words too, and so do
+  `make test-io test-http`, which load `socket`. The Windows paths (`WSAEMSGSIZE`, and `WSAECONNRESET` with
+  `getpeername`) follow Microsoft's documentation and were not run here.
+
 ### Binary framing and socket endpoints (2026-11-07, M3 Max, macOS arm64)
 
 - Added `lib/frame.shen`: a two-byte tag and four-byte payload length, both big-endian, over the

@@ -1,5 +1,5 @@
-\\ TCP sockets, over the FFI and with no C of their own. It stays out of the image until asked
-\\ for; load its module before the code using it:
+\\ TCP and UDP sockets, over the FFI and with no C of their own. It stays out of the image until
+\\ asked for; load its module before the code using it:
 \\
 \\   shen-jit eval -m socket -l program.shen
 \\
@@ -14,9 +14,22 @@
 \\ socket.accept          (socket.accept Listener) waits for a client, and gives its socket
 \\ socket.send            (socket.send S Data) sends all of a string or byte buffer
 \\ socket.recv            (socket.recv S N) waits for data, and gives a buffer of at most N bytes;
-\\                        an empty one means the other end has finished
+\\                        an empty one means the other end has finished (on TCP)
 \\ socket.recv-into       (socket.recv-into S Buffer) fills what it can, and gives how much
 \\ socket.recv-string     (socket.recv-string S N), as a string
+\\ socket.udp-bind        (socket.udp-bind Host Port), a UDP socket, with port 0 for any free one
+\\ socket.udp-connect     (socket.udp-connect Host Port), a UDP socket that sends to and receives
+\\                        only from that address
+\\ socket.udp-resolve     (socket.udp-resolve S Host Port), an address of S's family to send to
+\\ socket.address?        whether a value is such an address
+\\ socket.address-host    (socket.address-host Address), as text, empty for a peer with none
+\\ socket.address-port    (socket.address-port Address)
+\\ socket.send-to         (socket.send-to S Address Data) sends a string or byte buffer as one
+\\                        datagram, which may be empty
+\\ socket.recv-from       (socket.recv-from S N) waits for a datagram, and gives (@p Buffer Peer),
+\\                        the first N bytes of it, at least 1; the rest of a longer one is lost
+\\ socket.recv-from-into  (socket.recv-from-into S Buffer) gives (@p Count Peer)
+\\ socket.recv-from-string (socket.recv-from-string S N) gives (@p String Peer)
 \\ socket.readable?       (socket.readable? S Milliseconds), waiting that long at most
 \\ socket.shutdown        tells the other end that nothing more will be sent
 \\ socket.no-delay        sends small writes at once
@@ -39,9 +52,11 @@
   (externals [addrinfo blocking bool bytes define-foreign int32 int64 pointer skip sockaddr
     uint32 varargs void])
   (shadow close fail min port type)
-  (export accept by-os c-accept c-close c-poll c-recv c-send c-shutdown c-strerror close
-    closing-on-error connect lib listen no-delay pollfd port readable-event readable? recv
-    recv-into recv-string reset send send-flags set-up shutdown type windows? writable-event)
+  (export accept address address-host address-port address? by-os c-accept c-close c-poll c-recv
+    c-send c-shutdown c-strerror close closing-on-error connect lib listen no-delay pollfd port
+    readable-event readable? recv recv-from recv-from-into recv-from-string recv-into recv-string
+    reset send send-flags send-to set-up shutdown type udp-bind udp-connect udp-resolve windows?
+    writable-event)
 
 (shen-jit.library lib ["libc.so.6" "libSystem.dylib" "ws2_32.dll"])
 
@@ -73,8 +88,11 @@
 (define-foreign c-accept4 lib "accept4" (int32 pointer pointer int32) --> int32)
 (define-foreign c-send lib "send" ((type) bytes int64 int32) --> int32)
 (define-foreign c-recv lib "recv" ((type) bytes int64 int32) --> int32)
+(define-foreign c-sendto lib "sendto" ((type) bytes int64 int32 bytes int32) --> int32)
+(define-foreign c-recvfrom lib "recvfrom" ((type) bytes int64 int32 bytes bytes) --> int32)
 (define-foreign c-shutdown lib "shutdown" ((type) int32) --> int32)
 (define-foreign c-getsockname lib "getsockname" ((type) bytes bytes) --> int32)
+(define-foreign c-getpeername lib "getpeername" ((type) bytes bytes) --> int32)
 (define-foreign c-getsockopt lib "getsockopt" ((type) int32 int32 bytes bytes) --> int32)
 (define-foreign c-setsockopt lib "setsockopt" ((type) int32 int32 bytes int32) --> int32)
 (define-foreign c-fcntl lib "fcntl" (int32 int32 int32) --> int32 (varargs 2))
@@ -169,11 +187,12 @@
 
 \\ A wait that poll would take as forever, or one it cannot take, is refused before polling.
 (define readable?
-  S Milliseconds -> (if (milliseconds? Milliseconds)
+  S Milliseconds -> (if (whole? Milliseconds)
                         (wait-for S (readable-event) Milliseconds)
                         (error "socket: a wait must be a whole number of milliseconds, 0 or more")))
 
-(define milliseconds?
+\\ A whole number, 0 or more.
+(define whole?
   X -> (and (number? X) (>= X 0) (trap-error (= X (shen-jit.bit-or X 0)) (/. E false))))
 
 (define min
@@ -227,14 +246,19 @@
            (if (= Rc 0) true (raise "WSAStartup" Rc)))
          true))
 
-\\ Each address as [Family Type Protocol Address], the last a buffer holding its sockaddr. Flags
-\\ is 1 for an address to listen on. Hints and results are struct addrinfo, which Linux lays out
-\\ with the address before the name, and the others after it.
+\\ Each TCP address as [Family Type Protocol Address], the last a buffer holding its sockaddr.
+\\ Flags is 1 for an address to listen on.
 (define addresses
-  Host Port Flags
+  Host Port Flags -> (addresses-of Host Port Flags 0 1))
+
+\\ The same, of a family, or any for 0, and a type, 1 for TCP and 2 for UDP. Hints and results are
+\\ struct addrinfo, which Linux lays out with the address before the name, and the others after it.
+(define addresses-of
+  Host Port Flags Family Type
   -> (let Started (start)
           Out (shen-jit.bytes 8)
-          Hints (shen-jit.u32! (shen-jit.u32! (shen-jit.bytes 48) 0 Flags) 8 1)
+          Hints (shen-jit.u32! (shen-jit.u32! (shen-jit.u32! (shen-jit.bytes 48) 0 Flags) 4 Family)
+                               8 Type)
           Rc (c-getaddrinfo Host (str Port) Hints Out)
        (if (= Rc 0)
            (let List (shen-jit.bytes->pointer Out 0 addrinfo)
@@ -260,12 +284,28 @@
   _ _ "killed" -> (simple-error "killed")
   F Addresses Message -> (first-working F Addresses Message))
 
-(define port
+\\ The sockaddr S is bound to.
+(define local-address
   S -> (let Address (shen-jit.bytes 128)
             Length (shen-jit.u32! (shen-jit.bytes 4) 0 128)
          (if (< (c-getsockname S Address Length) 0)
              (fail "getsockname")
-             (+ (* 256 (shen-jit.u8 Address 2)) (shen-jit.u8 Address 3)))))
+             Address)))
+
+(define port
+  S -> (sockaddr-port (local-address S)))
+
+\\ A sockaddr's port, and its family, which macOS puts after a byte of length.
+(define sockaddr-port
+  B -> (+ (* 256 (shen-jit.u8 B 2)) (shen-jit.u8 B 3)))
+
+(define sockaddr-family
+  B -> (if (= (value *os*) "macOS")
+           (shen-jit.u8 B 1)
+           (shen-jit.u16 B 0)))
+
+(define af-inet6
+  -> (by-os 10 30 23))
 
 \\ ---------------------------------------------------------------------------
 \\ Clients.
@@ -373,6 +413,192 @@
            (shen-jit.bytes->string B 0 (shen-jit.bytes-length B))))
 
 \\ ---------------------------------------------------------------------------
+\\ UDP.
+
+(define udp-bind
+  Host Port -> (first-working (/. A (udp-bind-on A)) (addresses-of Host Port 1 0 2)
+                                     (make-string "socket: no address for ~A" Host)))
+
+(define udp-bind-on
+  [Family Type Protocol Address]
+  -> (let S (make Family Type Protocol)
+       (closing-on-error S (freeze (bind-only S Address)))))
+
+(define bind-only
+  S Address -> (if (< (c-bind S Address (shen-jit.bytes-length Address)) 0)
+                   (fail "bind")
+                   S))
+
+(define udp-connect
+  Host Port -> (first-working (/. A (connect-to A)) (addresses-of Host Port 0 0 2)
+                                     (make-string "socket: no address for ~A" Host)))
+
+\\ An address is [address Host Port Raw], Raw the sockaddr that sendto takes. One for S has S's
+\\ family, as a socket of one family cannot send to the other: a name with both, as localhost often
+\\ has, gives an IPv6 address first.
+(define udp-resolve
+  S Host Port -> (let Family (sockaddr-family (local-address S))
+                      List (addresses-of Host Port 0 Family 2)
+                   (decode-address (hd (tl (tl (tl (hd List))))))))
+
+(define address?
+  [address Host Port Raw] -> (and (string? Host) (number? Port) (shen-jit.bytes? Raw))
+  _ -> false)
+
+(define address-host
+  [address Host _ _] -> Host
+  _ -> (error "socket: expected an address"))
+
+(define address-port
+  [address _ Port _] -> Port
+  _ -> (error "socket: expected an address"))
+
+(define address-raw
+  [address _ _ Raw] -> Raw
+  _ -> (error "socket: expected an address"))
+
+\\ A peer of another family, or none, as recvfrom gives for a stream, has host "" and port 0, so
+\\ that what was read is not lost.
+(define decode-address
+  Raw -> (let Length (shen-jit.bytes-length Raw)
+              Family (if (>= Length 4) (sockaddr-family Raw) -1)
+           (cases (and (= Family 2) (>= Length 8))
+                    [address (ipv4-string Raw 4) (sockaddr-port Raw) Raw]
+                  (and (= Family (af-inet6)) (>= Length 24))
+                    [address (ipv6-host Raw Length) (sockaddr-port Raw) Raw]
+                  true [address "" 0 Raw])))
+
+(define ipv4-string
+  B At -> (make-string "~A.~A.~A.~A" (shen-jit.u8 B At) (shen-jit.u8 B (+ At 1))
+            (shen-jit.u8 B (+ At 2)) (shen-jit.u8 B (+ At 3))))
+
+\\ With its zone, the interface's number, which getaddrinfo reads back.
+(define ipv6-host
+  Raw Length -> (let Text (ipv6-string (ipv6-groups Raw 8 0))
+                     Zone (if (>= Length 28) (shen-jit.u32 Raw 24) 0)
+                  (if (= Zone 0) Text (make-string "~A%~A" Text Zone))))
+
+(define ipv6-groups
+  _ _ 8 -> []
+  B At I -> [(+ (* 256 (shen-jit.u8 B At)) (shen-jit.u8 B (+ At 1)))
+             | (ipv6-groups B (+ At 2) (+ I 1))])
+
+\\ RFC 5952's text: the first of the longest runs of two or more zero groups as ::, and an
+\\ IPv4-mapped address with its last 32 bits as IPv4 writes them.
+(define ipv6-string
+  [0 0 0 0 0 65535 High Low]
+  -> (make-string "::ffff:~A.~A.~A.~A" (shen-jit.shift-right High 8) (shen-jit.bit-and High 255)
+       (shen-jit.shift-right Low 8) (shen-jit.bit-and Low 255))
+  Groups -> (let Run (best-zero-run Groups 0 0 0 0 0)
+                 Start (hd Run)
+                 Length (hd (tl Run))
+              (cases (< Length 2) (join-colon Groups)
+                     (= Length 8) "::"
+                     (= Start 0) (cn "::" (join-colon (drop-n Length Groups)))
+                     (= (+ Start Length) 8) (cn (join-colon (take-n Start Groups)) "::")
+                     true (cn (join-colon (take-n Start Groups))
+                              (cn "::" (join-colon (drop-n (+ Start Length) Groups)))))))
+
+(define best-zero-run
+  [] _ _ _ BestStart BestLength -> [BestStart BestLength]
+  [0 | Rest] I RunStart RunLength BestStart BestLength
+  -> (let Start (if (= RunLength 0) I RunStart)
+          Length (+ RunLength 1)
+       (if (> Length BestLength)
+           (best-zero-run Rest (+ I 1) Start Length Start Length)
+           (best-zero-run Rest (+ I 1) Start Length BestStart BestLength)))
+  [_ | Rest] I _ _ BestStart BestLength -> (best-zero-run Rest (+ I 1) 0 0 BestStart BestLength))
+
+(define join-colon
+  [] -> ""
+  [X] -> (hex16 X)
+  [X | Rest] -> (cn (hex16 X) (cn ":" (join-colon Rest))))
+
+(define hex16
+  N -> (if (< N 16)
+           (hex-digit N)
+           (cn (hex16 (shen-jit.shift-right N 4)) (hex-digit (shen-jit.bit-and N 15)))))
+
+(define hex-digit
+  N -> (pos "0123456789abcdef" N))
+
+(define take-n
+  0 _ -> []
+  N [X | Rest] -> [X | (take-n (- N 1) Rest)])
+
+(define drop-n
+  0 Xs -> Xs
+  N [_ | Rest] -> (drop-n (- N 1) Rest))
+
+\\ One sendto, of an empty datagram too.
+(define send-to
+  S Address Data
+  -> (let Raw (address-raw Address)
+          B (if (string? Data) (shen-jit.string->bytes Data) Data)
+       (send-datagram S B (shen-jit.bytes-length B) Raw (shen-jit.bytes-length Raw))))
+
+(define send-datagram
+  S B Length Raw RawLength
+  -> (let Sent (c-sendto S B Length (send-flags) Raw RawLength)
+       (cases (>= Sent 0) Sent
+              (again?) (do (wait S (writable-event))
+                           (send-datagram S B Length Raw RawLength))
+              true (fail "sendto"))))
+
+\\ An empty datagram is one, and not an end. The buffer has a byte at least, since macOS gives 0
+\\ for none without taking a datagram. A datagram longer than it is cut to fit, and the rest is
+\\ lost: POSIX says nothing of it, and Windows says WSAEMSGSIZE, taken here as a full buffer.
+(define recv-from-into
+  S Buffer -> (let Max (min (shen-jit.bytes-length Buffer) 1073741824)
+                (if (= Max 0)
+                    (error "socket: receive buffer must not be empty")
+                    (recv-datagram S Buffer Max (shen-jit.bytes 128) (shen-jit.bytes 4)))))
+
+(define recv-datagram
+  S Buffer Max Address Length
+  -> (let _ (shen-jit.u32! Length 0 128)
+          Got (c-recvfrom S Buffer Max 0 Address Length)
+       (cases (>= Got 0) (received Got Address Length)
+              (again?) (do (wait S (readable-event))
+                           (recv-datagram S Buffer Max Address Length))
+              true (recv-failed S Buffer Max Address Length (shen-jit.errno)))))
+
+\\ Windows says WSAECONNRESET for an ICMP port unreachable that an earlier send brought back. A
+\\ socket with no peer passes over it, as POSIX tells such a socket nothing, and a connected one
+\\ raises, as POSIX does.
+(define recv-failed
+  S Buffer Max Address Length Code
+  -> (cases (not (windows?)) (raise "recvfrom" Code)
+            (= Code 10040) (received Max Address Length)
+            (and (= Code 10054) (not (connected? S)))
+              (do (isolate.check-kill)
+                  (recv-datagram S Buffer Max Address Length))
+            true (raise "recvfrom" Code)))
+
+(define received
+  Got Address Length -> (let N (min (shen-jit.u32 Length 0) 128)
+                          (@p Got (decode-address
+                                    (shen-jit.copy-bytes (shen-jit.bytes N) 0 Address 0 N)))))
+
+(define connected?
+  S -> (>= (c-getpeername S (shen-jit.bytes 128) (shen-jit.u32! (shen-jit.bytes 4) 0 128)) 0))
+
+(define recv-from
+  S N -> (if (and (whole? N) (> N 0))
+             (let Buffer (shen-jit.bytes N)
+                  Result (recv-from-into S Buffer)
+                  Got (fst Result)
+               (if (= Got N)
+                   (@p Buffer (snd Result))
+                   (@p (shen-jit.copy-bytes (shen-jit.bytes Got) 0 Buffer 0 Got) (snd Result))))
+             (error "socket: size must be a whole number, 1 or more")))
+
+(define recv-from-string
+  S N -> (let Result (recv-from S N)
+              B (fst Result)
+           (@p (shen-jit.bytes->string B 0 (shen-jit.bytes-length B)) (snd Result))))
+
+\\ ---------------------------------------------------------------------------
 
 \\ SHUT_WR, which Windows calls SD_SEND
 (define shutdown
@@ -400,7 +626,7 @@
   S -> (if (< (c-close S) 0) (fail "close") true))
 
 \\ Types for the calls whose arguments and results have plain ones. A byte buffer has none, so
-\\ typed code sends strings here, and bytes through io.socket.
+\\ typed code sends strings here, and bytes through io.socket over TCP.
 (declare connect [string --> [number --> number]])
 (declare listen [string --> [number --> number]])
 (declare accept [number --> number])
@@ -412,5 +638,13 @@
 (declare readable? [number --> [number --> boolean]])
 (declare recv-string [number --> [fixnum --> string]])
 (declare send [number --> [string --> fixnum]])
+(declare udp-bind [string --> [number --> number]])
+(declare udp-connect [string --> [number --> number]])
+(declare udp-resolve [number --> [string --> [number --> address]]])
+(declare address? [(protect A) --> boolean])
+(declare address-host [address --> string])
+(declare address-port [address --> number])
+(declare send-to [number --> [address --> [string --> fixnum]]])
+(declare recv-from-string [number --> [fixnum --> [string * address]]])
 
 )
