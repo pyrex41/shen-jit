@@ -11,13 +11,15 @@
   (use socket)
   (import result ok err)
   (externals [*argv* any both c2u client->upstream control define-foreign idle-ms
-    int32 listen log max-buffer max-connections max-queue max-sessions object
-    pointer quiet reorder-hold-ms rules seed shutdown-grace skip stdout u2c
-    upstream upstream->client write])
-  (shadow nth)
-  (export after all always chain close-after corrupt-byte delay drop duplicate
-    every jitter main max-bytes min-bytes nth nth-in on pass pred prefix prob
-    reorder reset-after tcp trickle truncate udp)
+    int32 listen log max-buffer max-connections max-head max-queue max-sessions
+    object pointer quiet reorder-hold-ms rules seed shutdown-grace skip stdout
+    u2c upstream upstream->client write])
+  (shadow delete get nth put)
+  (export after all always any-http chain close-after corrupt-byte delay delete
+    drop duplicate every get header http http-all jitter main max-bytes method
+    min-bytes nth nth-in on on-http pass path path-prefix post pred prefix prob
+    put remove-header remove-req-header reorder reset-after respond respond-with
+    set-header set-req-header set-status tcp trickle truncate udp)
 
 (define-foreign c-fflush io.file-lib "fflush" (pointer) --> int32)
 
@@ -240,6 +242,104 @@
            [reset-after N]
            (error "fault-proxy: reset-after requires byte count >= 0")))
 
+\\ HTTP route matchers and actions.
+(define any-http -> [http-any])
+
+(define upper-ascii
+  S -> (let B (shen-jit.string->bytes S)
+            Len (shen-jit.bytes-length B)
+            Out (shen-jit.bytes Len)
+         (do (upper-ascii-loop B Out 0 Len)
+             (shen-jit.bytes->string Out 0 Len))))
+
+(define upper-ascii-loop
+  _ _ At End -> true where (= At End)
+  B Out At End ->
+    (let C (shen-jit.u8 B At)
+         U (if (and (>= C 97) (<= C 122)) (- C 32) C)
+      (do (shen-jit.u8! Out At U)
+          (upper-ascii-loop B Out (+ At 1) End))))
+
+(define lower-ascii
+  S -> (bytes.lower S))
+
+(define method
+  M -> (if (string? M)
+           [http-method (upper-ascii M)]
+           (error "fault-proxy: method requires a string")))
+
+(define path
+  P -> (if (string? P)
+           [http-path P]
+           (error "fault-proxy: path requires a string")))
+
+(define path-prefix
+  P -> (if (string? P)
+           [http-path-prefix P]
+           (error "fault-proxy: path-prefix requires a string")))
+
+(define header
+  Name Val -> (if (and (string? Name) (string? Val))
+                  [http-header (lower-ascii Name) Val]
+                  (error "fault-proxy: header requires two strings")))
+
+(define http-all
+  Ms -> [http-all (map (fn norm-http-route) Ms)])
+
+(define get P -> (http-all [(method "GET") (path P)]))
+(define post P -> (http-all [(method "POST") (path P)]))
+(define put P -> (http-all [(method "PUT") (path P)]))
+(define delete P -> (http-all [(method "DELETE") (path P)]))
+
+(define respond
+  Status Body -> (respond-with Status [] Body))
+
+(define respond-with
+  Status Headers Body ->
+    (if (and (non-neg-int? Status) (>= Status 100) (<= Status 599) (string? Body))
+        [http-respond Status Headers Body]
+        (error "fault-proxy: respond requires status 100..599 and string body")))
+
+(define set-status
+  Status Reason ->
+    (if (and (non-neg-int? Status) (>= Status 100) (<= Status 599) (string? Reason))
+        [http-set-status Status Reason]
+        (error "fault-proxy: set-status requires status 100..599 and reason string")))
+
+(define set-header
+  Name Val -> (if (and (string? Name) (string? Val))
+                  [http-set-header Name Val]
+                  (error "fault-proxy: set-header requires two strings")))
+
+(define remove-header
+  Name -> (if (string? Name)
+              [http-remove-header (lower-ascii Name)]
+              (error "fault-proxy: remove-header requires a string")))
+
+(define set-req-header
+  Name Val -> (if (and (string? Name) (string? Val))
+                  [http-set-req-header Name Val]
+                  (error "fault-proxy: set-req-header requires two strings")))
+
+(define remove-req-header
+  Name -> (if (string? Name)
+              [http-remove-req-header (lower-ascii Name)]
+              (error "fault-proxy: remove-req-header requires a string")))
+
+(define norm-http-route
+  any -> [http-any]
+  [http-any] -> [http-any]
+  [http-method M] -> (method M)
+  [http-path P] -> (path P)
+  [http-path-prefix P] -> (path-prefix P)
+  [http-header N V] -> [http-header (lower-ascii N) V]
+  [http-all Ms] -> [http-all (map (fn norm-http-route) Ms)]
+  Other -> (error "fault-proxy: unknown HTTP route matcher ~S" Other))
+
+(define on-http
+  Route Cond Action ->
+    [http-rule (norm-http-route Route) (norm-matcher Cond) (norm-action Action)])
+
 (define chain
   Actions -> [chain Actions])
 
@@ -278,6 +378,12 @@
   [trickle B Ms] -> (trickle B Ms)
   [close-after N] -> (close-after N)
   [reset-after N] -> (reset-after N)
+  [http-respond S H B] -> (respond-with S H B)
+  [http-set-status S R] -> (set-status S R)
+  [http-set-header N V] -> (set-header N V)
+  [http-remove-header N] -> (remove-header N)
+  [http-set-req-header N V] -> (set-req-header N V)
+  [http-remove-req-header N] -> (remove-req-header N)
   [chain As] -> [chain (map (fn norm-action) As)]
   Other -> (error "fault-proxy: unknown action ~S" Other))
 

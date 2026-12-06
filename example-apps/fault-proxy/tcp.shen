@@ -23,7 +23,7 @@
 
 (define safe-send-chan
   Sender Msg ->
-    (trap-error (channel.send Sender Msg) (/. E false)))
+    (trap-error (do (channel.send Sender Msg) true) (/. E false)))
 
 \\ ---------------------------------------------------------------------------
 \\ Dedicated acceptor isolates (front listener and optional control listener).

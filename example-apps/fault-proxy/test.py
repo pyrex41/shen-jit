@@ -475,6 +475,11 @@ def main():
         ("tcp: stateful multi-connection Shen scenario", test_tcp_scenario_file),
         ("tcp: concurrency, max-connections cap, active-stop & bounded memory", test_tcp_concurrency_cap_and_memory),
         ("tcp: IPv6 loopback TCP proxy", test_tcp_ipv6_loopback),
+        ("http: pass-through, keep-alive & verbatim chunked wire preservation", test_http_passthrough_keepalive_chunked),
+        ("http: RFC 9112 HEAD/204/304, 100 Continue & close-delimited body", test_http_rfc9112_framing),
+        ("http: CLI route matching, synthetic respond, status/header edits & trickle", test_http_cli_faults),
+        ("http: stateful per-route Shen scenario (example-http.shen)", test_http_scenario_file),
+        ("http: malformed non-HTTP raw-TCP fallback", test_http_raw_fallback),
     ]
     passed = 0
     for name, fn in tests:
@@ -961,6 +966,416 @@ def test_tcp_ipv6_loopback(binary):
         stop_flag = True
         s6.close()
         t.join(timeout=2.0)
+
+
+# ---------------------------------------------------------------------------
+# HTTP/1.1 upstream fixture & tests (Slice 3).
+
+def read_http_message(sock, req_method="GET"):
+    """Read one raw HTTP/1.1 response (head + body) from sock, returning (head_bytes, body_bytes)."""
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise EOFError(f"EOF while reading head: {buf!r}")
+        buf += chunk
+    idx = buf.index(b"\r\n\r\n") + 4
+    head, rest = buf[:idx], buf[idx:]
+    lines = head.decode("latin1").split("\r\n")
+    status = int(lines[0].split(" ", 2)[1])
+    headers = {}
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+    if 100 <= status < 200 or req_method == "HEAD" or status in (204, 304):
+        return head, b"", rest
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        # Read raw chunked framing until terminating 0\r\n[trailers]\r\n
+        body = rest
+        while True:
+            pos = 0
+            done = False
+            while True:
+                eol = body.find(b"\r\n", pos)
+                if eol < 0:
+                    break
+                size_str = body[pos:eol].split(b";", 1)[0].strip()
+                sz = int(size_str, 16)
+                pos = eol + 2
+                if sz == 0:
+                    # Trailers end with \r\n (or empty line immediately)
+                    if body[pos:pos + 2] == b"\r\n":
+                        pos += 2
+                        done = True
+                    else:
+                        end_tr = body.find(b"\r\n\r\n", pos)
+                        if end_tr >= 0:
+                            pos = end_tr + 4
+                            done = True
+                    break
+                if len(body) < pos + sz + 2:
+                    break
+                pos += sz + 2
+            if done:
+                return head, body[:pos], body[pos:]
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise EOFError(f"EOF inside chunked body: {body!r}")
+            body += chunk
+    if "content-length" in headers:
+        cl = int(headers["content-length"])
+        body = rest
+        while len(body) < cl:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise EOFError(f"EOF inside fixed body: got {len(body)}/{cl}")
+            body += chunk
+        return head, body[:cl], body[cl:]
+    # Close-delimited
+    body = rest + tcp_read_all(sock)
+    return head, body, b""
+
+
+class RawHttpUpstream:
+    """Minimal raw HTTP/1.1 server supporting keep-alive, chunked, 100 Continue, HEAD/204/304."""
+
+    def __init__(self, router):
+        self.router = router
+        self.seen = []
+        self.lock = threading.Lock()
+        self.server = TcpEchoServer(handler=self._handle)
+
+    @property
+    def addr_str(self):
+        return self.server.addr_str
+
+    def _handle(self, conn):
+        buf = b""
+        try:
+            while True:
+                while b"\r\n\r\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    buf += chunk
+                idx = buf.index(b"\r\n\r\n") + 4
+                raw_head, buf = buf[:idx], buf[idx:]
+                lines = raw_head.decode("latin1").split("\r\n")
+                method, target, ver = lines[0].split(" ", 2)
+                headers = {}
+                for line in lines[1:]:
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        headers[k.strip().lower()] = v.strip()
+                body = b""
+                if "chunked" in headers.get("transfer-encoding", "").lower():
+                    while True:
+                        pos = 0
+                        done = False
+                        while True:
+                            eol = buf.find(b"\r\n", pos)
+                            if eol < 0:
+                                break
+                            sz = int(buf[pos:eol].split(b";", 1)[0].strip(), 16)
+                            pos = eol + 2
+                            if sz == 0:
+                                if buf[pos:pos + 2] == b"\r\n":
+                                    pos += 2
+                                    done = True
+                                else:
+                                    end_tr = buf.find(b"\r\n\r\n", pos)
+                                    if end_tr >= 0:
+                                        pos = end_tr + 4
+                                        done = True
+                                break
+                            if len(buf) < pos + sz + 2:
+                                break
+                            pos += sz + 2
+                        if done:
+                            body, buf = buf[:pos], buf[pos:]
+                            break
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        buf += chunk
+                elif "content-length" in headers:
+                    cl = int(headers["content-length"])
+                    while len(buf) < cl:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        buf += chunk
+                    body, buf = buf[:cl], buf[cl:]
+                with self.lock:
+                    self.seen.append((method, target, headers, body))
+                resp_bytes, close_after = self.router(method, target, headers, body)
+                conn.sendall(resp_bytes)
+                if close_after or headers.get("connection", "").lower() == "close":
+                    return
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self):
+        self.server.close()
+
+
+def test_http_passthrough_keepalive_chunked(binary):
+    odd_chunked = b"3;ext=1\r\nabc\r\n2\r\nde\r\n0\r\nX-Trailer: ok\r\n\r\n"
+
+    def router(method, target, headers, body):
+        if target == "/fixed":
+            return b"HTTP/1.1 200 OK\r\nX-Custom: KeepCase\r\nContent-Length: 5\r\n\r\nhello", False
+        if target == "/chunked":
+            return b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + odd_chunked, False
+        if target == "/after":
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone", False
+        return b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", False
+
+    up = RawHttpUpstream(router)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        req_chunked = b"4\r\nbody\r\n0\r\nX-Req-Trailer: yes\r\n\r\n"
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            # 1. Fixed Content-Length
+            c.sendall(b"GET /fixed HTTP/1.1\r\nHost: test\r\n\r\n")
+            h1, b1, r1 = read_http_message(c)
+            assert b"X-Custom: KeepCase\r\n" in h1 and b1 == b"hello" and r1 == b""
+
+            # 2. Chunked request & odd chunked response (verbatim wire preservation)
+            c.sendall(b"POST /chunked HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n" + req_chunked)
+            h2, b2, r2 = read_http_message(c)
+            assert b2 == odd_chunked, f"chunked wire bytes altered: {b2!r}"
+            assert r2 == b""
+
+            # 3. Third request on SAME keep-alive connection after chunked exchange
+            c.sendall(b"GET /after HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            h3, b3, _ = read_http_message(c)
+            assert b3 == b"done", b3
+
+        # Verify upstream received verbatim chunked request body including trailer
+        assert up.seen[1][3] == req_chunked, up.seen[1][3]
+        st = p.control("status")
+        assert st["protocol"] == "http" and st["requests"] == 3 and st["fallbacks"] == 0
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_http_rfc9112_framing(binary):
+    def router(method, target, headers, body):
+        if method == "HEAD":
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\n", False
+        if target == "/204":
+            return b"HTTP/1.1 204 No Content\r\n\r\n", False
+        if target == "/304":
+            return b"HTTP/1.1 304 Not Modified\r\nETag: \"abc\"\r\n\r\n", False
+        if target == "/continue":
+            return b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", False
+        if target == "/close-body":
+            return b"HTTP/1.1 200 OK\r\n\r\nuntil-eof", True
+        return b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", False
+
+    up = RawHttpUpstream(router)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"HEAD /info HTTP/1.1\r\nHost: test\r\n\r\n")
+            h, b, _ = read_http_message(c, req_method="HEAD")
+            assert b"200 OK" in h and b == b""
+
+            c.sendall(b"GET /204 HTTP/1.1\r\nHost: test\r\n\r\n")
+            h, b, _ = read_http_message(c)
+            assert b"204 No Content" in h and b == b""
+
+            c.sendall(b"GET /304 HTTP/1.1\r\nHost: test\r\n\r\n")
+            h, b, _ = read_http_message(c)
+            assert b"304 Not Modified" in h and b == b""
+
+            c.sendall(b"POST /continue HTTP/1.1\r\nHost: test\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nhi")
+            # Read 100 interim + 200 final
+            buf = b""
+            while buf.count(b"\r\n\r\n") < 2 or not buf.endswith(b"ok"):
+                chunk = c.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            assert buf.startswith(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n") and buf.endswith(b"ok"), buf
+
+        # Close-delimited body (no Content-Length, no Transfer-Encoding)
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /close-body HTTP/1.1\r\nHost: test\r\n\r\n")
+            h, b, _ = read_http_message(c)
+            assert b == b"until-eof", b
+
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_http_cli_faults(binary):
+    def router(method, target, headers, body):
+        return b"HTTP/1.1 200 OK\r\nX-Secret: hide\r\nContent-Length: 2\r\n\r\nok", False
+
+    up = RawHttpUpstream(router)
+    # 1. Path-prefix + status rewrite + header add/remove + delay
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str,
+                      "--method", "GET", "--path-prefix", "/api/",
+                      "--set-status", "503", "--set-header", "X-Injected:yes",
+                      "--remove-header", "X-Secret", "--delay", "60",
+                      "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            # Non-matching route passes untouched & fast
+            c.sendall(b"GET /other HTTP/1.1\r\nHost: test\r\n\r\n")
+            h1, b1, _ = read_http_message(c)
+            assert h1.startswith(b"HTTP/1.1 200 OK\r\n") and b"X-Secret: hide" in h1 and b1 == b"ok"
+
+            # Matching route gets 503, X-Injected, X-Secret removed, delayed >= 45 ms
+            t0 = time.monotonic()
+            c.sendall(b"GET /api/items?x=1 HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            h2, b2, _ = read_http_message(c)
+            dt = (time.monotonic() - t0) * 1000.0
+            assert h2.startswith(b"HTTP/1.1 503 Service Unavailable\r\n"), h2
+            assert b"X-Injected: yes\r\n" in h2, h2
+            assert b"X-Secret" not in h2, h2
+            assert b2 == b"ok" and dt >= 45.0, (b2, dt)
+        p.stop()
+    finally:
+        pass
+
+    # 2. Synthetic --respond + --trickle (must NOT hit upstream!)
+    seen_before = len(up.seen)
+    p2 = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str,
+                       "--path", "/health", "--respond", "503:busy",
+                       "--trickle", "16:10",
+                       "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p2.ready_info["listen"])
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /health HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            h, b, _ = read_http_message(c)
+        dt = (time.monotonic() - t0) * 1000.0
+        assert h.startswith(b"HTTP/1.1 503 Service Unavailable\r\n") and b == b"busy", (h, b)
+        assert dt >= 20.0, dt
+        assert len(up.seen) == seen_before, "synthetic respond should not contact upstream"
+        p2.stop()
+    finally:
+        up.close()
+
+
+def test_http_scenario_file(binary):
+    def router(method, target, headers, body):
+        if target == "/pay":
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n0123456789abcdefghij", False
+        if target == "/flaky":
+            return b"HTTP/1.1 200 OK\r\nX-Upstream: 1\r\nContent-Length: 4\r\n\r\ngood", False
+        return b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nother", False
+
+    up = RawHttpUpstream(router)
+    scenario = os.path.join(os.path.dirname(__file__), "example-http.shen")
+    p = ProxyProcess([binary, "run", scenario,
+                      "--listen", "127.0.0.1:0",
+                      "--upstream", up.addr_str,
+                      "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+
+        # Unrelated GET /other must not perturb POST /pay count
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /other HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            _, b, _ = read_http_message(c)
+            assert b == b"other"
+
+        # 1st & 2nd POST /pay: reset after 24 bytes
+        for attempt in (1, 2):
+            got = b""
+            saw_rst = False
+            with socket.create_connection((host, port), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"POST /pay HTTP/1.1\r\nHost: test\r\nContent-Length: 3\r\n\r\n100")
+                try:
+                    while True:
+                        d = c.recv(1024)
+                        if not d:
+                            break
+                        got += d
+                except ConnectionResetError:
+                    saw_rst = True
+            assert len(got) == 24 and saw_rst, (attempt, len(got), saw_rst)
+
+        # 3rd POST /pay: delayed >= 45 ms + X-Fault: delayed
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"POST /pay HTTP/1.1\r\nHost: test\r\nContent-Length: 3\r\nConnection: close\r\n\r\n100")
+            h3, b3, _ = read_http_message(c)
+        dt3 = (time.monotonic() - t0) * 1000.0
+        assert b"X-Fault: delayed\r\n" in h3 and b3 == b"0123456789abcdefghij" and dt3 >= 45.0, (h3, b3, dt3)
+
+        # 4th POST /pay: passes cleanly without X-Fault
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"POST /pay HTTP/1.1\r\nHost: test\r\nContent-Length: 3\r\nConnection: close\r\n\r\n100")
+            h4, b4, _ = read_http_message(c)
+        assert b"X-Fault" not in h4 and b4 == b"0123456789abcdefghij"
+
+        # 1st GET /flaky: synthetic 503 "overloaded"; 2nd GET /flaky: 202 Accepted without X-Upstream
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /flaky HTTP/1.1\r\nHost: test\r\n\r\n")
+            hf1, bf1, _ = read_http_message(c)
+            assert hf1.startswith(b"HTTP/1.1 503 Service Unavailable\r\n") and bf1 == b"overloaded"
+
+            c.sendall(b"GET /flaky HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            hf2, bf2, _ = read_http_message(c)
+            assert hf2.startswith(b"HTTP/1.1 202 Accepted\r\n") and b"X-Upstream" not in hf2 and bf2 == b"good"
+
+        st = p.control("status")
+        assert st["resets"] == 2 and st["requests"] == 7, st
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_http_raw_fallback(binary):
+    # Raw TCP echo upstream (not HTTP at all)
+    up = TcpEchoServer()
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            # Bare LF triggers malformed HTTP head -> seamless fallback to raw TCP
+            c.sendall(b"PING raw-protocol\n")
+            c.shutdown(socket.SHUT_WR)
+            got = tcp_read_all(c)
+        assert got == b"PING raw-protocol\n", got
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            st = p.control("status")
+            if st["fallbacks"] >= 1:
+                break
+            time.sleep(0.02)
+        assert st["fallbacks"] == 1, st
+        p.stop()
+    finally:
+        up.close()
 
 
 if __name__ == "__main__":
