@@ -526,7 +526,9 @@
                      (let CP (parse-host-port CtrlSpec)
                        (format-host-port (hd CP) (socket.port CtrlSock))))
          Logger (socket.closing-on-error FrontSock
-                  (freeze (logger-open LogTarget)))
+                  (freeze (if (empty? CtrlSock)
+                              (logger-open LogTarget)
+                              (socket.closing-on-error CtrlSock (freeze (logger-open LogTarget))))))
          St (:udp-state
               listen-str <- ListenStr
               upstream-str <- UpStr

@@ -457,16 +457,24 @@ def main():
         sys.exit(2)
     binary = sys.argv[1]
     tests = [
-        ("passthrough, zero-byte datagram, NDJSON & control", test_passthrough_zero_byte_and_control),
-        ("delay fault", test_delay),
-        ("seeded drop determinism", test_seeded_drop_determinism),
-        ("duplicate fault", test_duplicate),
-        ("reorder fault & hold timeout", test_reorder),
-        ("corrupt-byte & truncate faults", test_corrupt_and_truncate),
-        ("multi-client routing, session cap & idle eviction", test_multi_client_eviction_and_idle),
-        ("Shen scenario file & NDJSON log file", test_scenario_file_and_log),
-        ("IPv6 loopback UDP proxy", test_ipv6_loopback),
-        ("bounded memory & CLI validation", test_bounded_memory_and_cli_errors),
+        ("udp: passthrough, zero-byte datagram, NDJSON & control", test_passthrough_zero_byte_and_control),
+        ("udp: delay fault", test_delay),
+        ("udp: seeded drop determinism", test_seeded_drop_determinism),
+        ("udp: duplicate fault", test_duplicate),
+        ("udp: reorder fault & hold timeout", test_reorder),
+        ("udp: corrupt-byte & truncate faults", test_corrupt_and_truncate),
+        ("udp: multi-client routing, session cap & idle eviction", test_multi_client_eviction_and_idle),
+        ("udp: Shen scenario file & NDJSON log file", test_scenario_file_and_log),
+        ("udp: IPv6 loopback UDP proxy", test_ipv6_loopback),
+        ("udp: bounded memory & CLI validation", test_bounded_memory_and_cli_errors),
+        ("tcp: passthrough, half-close, 512 KiB backpressure & control", test_tcp_passthrough_half_close_and_large),
+        ("tcp: delay & trickle faults", test_tcp_delay_and_trickle),
+        ("tcp: close-after (FIN) fault", test_tcp_close_after),
+        ("tcp: reset-after N & immediate reset-after 0 (RST)", test_tcp_reset_after),
+        ("tcp: stream-offset corrupt-byte across segments", test_tcp_stream_corrupt),
+        ("tcp: stateful multi-connection Shen scenario", test_tcp_scenario_file),
+        ("tcp: concurrency, max-connections cap, active-stop & bounded memory", test_tcp_concurrency_cap_and_memory),
+        ("tcp: IPv6 loopback TCP proxy", test_tcp_ipv6_loopback),
     ]
     passed = 0
     for name, fn in tests:
@@ -474,6 +482,485 @@ def main():
         passed += 1
         print(f"PASS {name}")
     print(f"{passed} passed, 0 failed")
+
+
+# ---------------------------------------------------------------------------
+# TCP upstream fixture & tests (Slice 2).
+
+class TcpEchoServer:
+    def __init__(self, handler=None, host="127.0.0.1"):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind((host, 0))
+        self.sock.listen(64)
+        self.sock.settimeout(0.1)
+        self.host, self.port = self.sock.getsockname()
+        self.handler = handler or self._default_echo
+        self.stop_flag = False
+        self.threads = []
+        self.accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self.accept_thread.start()
+
+    @property
+    def addr_str(self):
+        return f"{self.host}:{self.port}"
+
+    def _default_echo(self, conn):
+        try:
+            while True:
+                data = conn.recv(16384)
+                if not data:
+                    break
+                conn.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _accept_loop(self):
+        while not self.stop_flag:
+            try:
+                conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            conn.settimeout(5.0)
+            t = threading.Thread(target=self.handler, args=(conn,), daemon=True)
+            t.start()
+            self.threads.append(t)
+
+    def close(self):
+        self.stop_flag = True
+        self.sock.close()
+        self.accept_thread.join(timeout=2.0)
+        for t in self.threads:
+            t.join(timeout=1.0)
+
+
+def tcp_read_all(sock):
+    chunks = []
+    while True:
+        data = sock.recv(16384)
+        if not data:
+            break
+        chunks.append(data)
+    return b"".join(chunks)
+
+
+def test_tcp_passthrough_half_close_and_large(binary):
+    # Upstream reads until client EOF (half-close), then replies with the reversed/echoed payload.
+    def read_then_reply(conn):
+        try:
+            got = tcp_read_all(conn)
+            conn.sendall(got)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=read_then_reply)
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--max-buffer", "32768", "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        # Half-close test
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"half-close-payload")
+            c.shutdown(socket.SHUT_WR)
+            got = tcp_read_all(c)
+            assert got == b"half-close-payload", got
+
+        # Large 512 KiB transfer (> 32 KiB max-buffer, exercises backpressure)
+        big = bytes((i % 251) for i in range(512 * 1024))
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(10.0)
+            c.sendall(big)
+            c.shutdown(socket.SHUT_WR)
+            got_big = tcp_read_all(c)
+            assert got_big == big, f"size mismatch: {len(got_big)} vs {len(big)}"
+
+        # Wait briefly for last connection to be reaped
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            st = p.control("status")
+            if st["completed"] >= 2 and st["active"] == 0:
+                break
+            time.sleep(0.02)
+        assert st["protocol"] == "tcp"
+        assert st["accepted"] == 2 and st["completed"] == 2 and st["active"] == 0
+        assert st["bytes_c2u"] == len(b"half-close-payload") + len(big)
+        assert st["bytes_u2c"] == len(b"half-close-payload") + len(big)
+
+        p.stop(http=True)
+        events = [json.loads(l) for l in p.lines]
+        closed = [e for e in events if e.get("event") == "connection_closed"]
+        assert len(closed) == 2
+    finally:
+        up.close()
+
+
+def test_tcp_delay_and_trickle(binary):
+    def send_ten(conn):
+        try:
+            conn.recv(64)
+            conn.sendall(b"0123456789")
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=send_ten)
+    # Delay test
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--dir", "u2c", "--delay", "70", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"go")
+            got = tcp_read_all(c)
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        assert got == b"0123456789", got
+        assert dt_ms >= 55.0, f"expected >= 55 ms delay, got {dt_ms:.1f} ms"
+        p.stop()
+    finally:
+        pass
+
+    # Trickle test: 2 bytes every 15 ms -> 5 chunks -> >= 4 gaps -> >= 50 ms
+    p2 = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                       "--dir", "u2c", "--trickle", "2:15", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p2.ready_info["listen"])
+        t0 = time.monotonic()
+        reads = []
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"go")
+            while True:
+                chunk = c.recv(64)
+                if not chunk:
+                    break
+                reads.append(chunk)
+        dt_ms = (time.monotonic() - t0) * 1000.0
+        assert b"".join(reads) == b"0123456789", reads
+        assert len(reads) >= 3, f"expected trickled chunks, got {reads}"
+        assert dt_ms >= 45.0, f"expected trickle span >= 45 ms, got {dt_ms:.1f} ms"
+        p2.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_close_after(binary):
+    def send_ten(conn):
+        try:
+            conn.recv(64)
+            conn.sendall(b"0123456789")
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=send_ten)
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--dir", "u2c", "--close-after", "5", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"go")
+            c.shutdown(socket.SHUT_WR)
+            got = tcp_read_all(c)
+        assert got == b"01234", f"expected clean FIN after 5 bytes, got {got!r}"
+        st = p.control("status")
+        assert st["resets"] == 0
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_reset_after(binary):
+    def send_twenty(conn):
+        try:
+            conn.recv(64)
+            conn.sendall(b"0123456789abcdefghij")
+            time.sleep(0.2)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=send_twenty)
+    # Mid-stream reset-after 5
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--dir", "u2c", "--reset-after", "5", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        got = b""
+        saw_reset = False
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"go")
+            try:
+                while True:
+                    chunk = c.recv(64)
+                    if not chunk:
+                        break
+                    got += chunk
+            except ConnectionResetError:
+                saw_reset = True
+        assert got == b"01234", f"expected 5 bytes before RST, got {got!r}"
+        assert saw_reset, "expected ConnectionResetError on client"
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            st = p.control("status")
+            if st["resets"] >= 1:
+                break
+            time.sleep(0.02)
+        assert st["resets"] == 1, st
+        p.stop()
+    finally:
+        pass
+
+    # Immediate reset-after 0 (no data needed)
+    p0 = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                       "--dir", "u2c", "--reset-after", "0", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p0.ready_info["listen"])
+        saw_reset = False
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            try:
+                data = c.recv(64)
+                assert data == b"", f"expected no data before immediate RST, got {data!r}"
+            except ConnectionResetError:
+                saw_reset = True
+        assert saw_reset, "expected ConnectionResetError on reset-after 0"
+        p0.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_stream_corrupt(binary):
+    up = TcpEchoServer()
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--dir", "c2u", "--corrupt", "5:88", "--corrupt", "12:89",
+                      "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            c.sendall(b"01234")
+            time.sleep(0.02)
+            c.sendall(b"56789abcdef")
+            c.shutdown(socket.SHUT_WR)
+            got = tcp_read_all(c)
+        assert got == b"01234X6789abYdef", got
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_scenario_file(binary):
+    def send_payload(conn):
+        try:
+            conn.recv(64)
+            conn.sendall(b"abcdefgh")
+            time.sleep(0.1)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=send_payload)
+    scenario = os.path.join(os.path.dirname(__file__), "example-tcp.shen")
+    p = ProxyProcess([binary, "run", scenario,
+                      "--listen", "127.0.0.1:0",
+                      "--upstream", up.addr_str,
+                      "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+
+        # Conn 1: reset-after 4
+        got1 = b""
+        saw_rst = False
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"1")
+            try:
+                while True:
+                    d = c.recv(64)
+                    if not d:
+                        break
+                    got1 += d
+            except ConnectionResetError:
+                saw_rst = True
+        assert got1 == b"abcd" and saw_rst, (got1, saw_rst)
+
+        # Conn 2: delay 50 ms + corrupt byte 2 to '!' (33)
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"2")
+            c.shutdown(socket.SHUT_WR)
+            got2 = tcp_read_all(c)
+        dt2 = (time.monotonic() - t0) * 1000.0
+        assert got2 == b"ab!defgh", got2
+        assert dt2 >= 35.0, dt2
+
+        # Conn 3: trickle 2 bytes every 10 ms (4 chunks -> >= 25 ms)
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"3")
+            c.shutdown(socket.SHUT_WR)
+            got3 = tcp_read_all(c)
+        dt3 = (time.monotonic() - t0) * 1000.0
+        assert got3 == b"abcdefgh", got3
+        assert dt3 >= 25.0, dt3
+
+        # Conn 4: pass
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"4")
+            c.shutdown(socket.SHUT_WR)
+            got4 = tcp_read_all(c)
+        assert got4 == b"abcdefgh", got4
+
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_concurrency_cap_and_memory(binary):
+    hold_ev = threading.Event()
+
+    def hold_or_echo(conn):
+        try:
+            first = conn.recv(16)
+            if first == b"HOLD":
+                hold_ev.wait(timeout=3.0)
+                conn.sendall(b"HELD")
+            elif first:
+                conn.sendall(first)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=hold_or_echo)
+    p = ProxyProcess(
+        [binary, "tcp", "127.0.0.1:0", up.addr_str,
+         "--max-connections", "2", "--control", "127.0.0.1:0", "--quiet"],
+        env={"SHEN_JIT_MAX_HEAP": "32M"},
+    )
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        # Open 2 held connections (fills cap = 2)
+        c1 = socket.create_connection((host, port), timeout=5.0)
+        c2 = socket.create_connection((host, port), timeout=5.0)
+        c1.sendall(b"HOLD")
+        c2.sendall(b"HOLD")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            st = p.control("status")
+            if st["active"] == 2:
+                break
+            time.sleep(0.02)
+        assert st["active"] == 2, st
+
+        # 3rd connection must be rejected immediately
+        with socket.create_connection((host, port), timeout=5.0) as c3:
+            c3.settimeout(2.0)
+            try:
+                data = c3.recv(16)
+                assert data == b"", data
+            except ConnectionResetError:
+                pass
+        st = p.control("status")
+        assert st["rejected"] >= 1, st
+
+        # Release the 2 held connections
+        hold_ev.set()
+        assert tcp_read_all(c1) == b"HELD"
+        assert tcp_read_all(c2) == b"HELD"
+        c1.close()
+        c2.close()
+
+        # Wait for active to return to 0
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            st = p.control("status")
+            if st["active"] == 0:
+                break
+            time.sleep(0.02)
+        assert st["active"] == 0, st
+
+        # 40 sequential short connections under 32M heap cap
+        for i in range(40):
+            msg = f"seq-{i:03d}".encode()
+            with socket.create_connection((host, port), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(msg)
+                c.shutdown(socket.SHUT_WR)
+                assert tcp_read_all(c) == msg
+
+        # Stop cleanly while an active idle connection is still open
+        idle_c = socket.create_connection((host, port), timeout=5.0)
+        try:
+            p.stop()
+        finally:
+            idle_c.close()
+    finally:
+        hold_ev.set()
+        up.close()
+
+
+def test_tcp_ipv6_loopback(binary):
+    try:
+        s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        s6.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s6.bind(("::1", 0))
+        s6.listen(8)
+        s6.settimeout(0.1)
+    except OSError:
+        print("SKIP tcp ipv6 loopback (unavailable on this host)")
+        return
+    port6 = s6.getsockname()[1]
+    stop_flag = False
+
+    def serve6():
+        while not stop_flag:
+            try:
+                conn, _ = s6.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                data = tcp_read_all(conn)
+                conn.sendall(data)
+            finally:
+                conn.close()
+
+    t = threading.Thread(target=serve6, daemon=True)
+    t.start()
+    p = ProxyProcess([binary, "tcp", "[::1]:0", f"[::1]:{port6}",
+                      "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"tcp-v6")
+            c.shutdown(socket.SHUT_WR)
+            assert tcp_read_all(c) == b"tcp-v6"
+        p.stop()
+    finally:
+        stop_flag = True
+        s6.close()
+        t.join(timeout=2.0)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,13 @@
 (shen.x.namespace proxy
   (use bytes)
   (use shen-jit)
-  (externals [*argv* any both c2u client->upstream control idle-ms listen log max-queue
-    max-sessions quiet reorder-hold-ms rules seed u2c upstream upstream->client])
+  (externals [*argv* any both c2u client->upstream control idle-ms listen log
+    max-buffer max-connections max-queue max-sessions quiet reorder-hold-ms rules
+    seed shutdown-grace u2c upstream upstream->client])
 
 (define usage-text
   -> (make-string
-       "usage:~%  fault-proxy udp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy run SCENARIO.shen [OPTIONS]~%~%options (udp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --drop P                 drop probability in 0..1~%  --delay MS               fixed delay in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --duplicate N            send N copies of each packet~%  --duplicate-gap MS       gap between duplicate copies (default: 0)~%  --reorder                swap adjacent packets in a direction~%  --reorder-hold MS        max hold time for reorder (default: 200)~%  --corrupt AT:BYTE        overwrite byte at offset AT with BYTE (0..255)~%  --truncate N             truncate payloads to at most N bytes~%  --seed N                 PRNG seed (default: 1)~%  --max-sessions N         max active client sessions (default: 256)~%  --idle-ms N              evict idle client sessions after N ms (default: 30000)~%  --max-queue N            max pending delayed packets (default: 4096)~%  --control HOST:PORT      TCP control port for status/stop (port 0 for ephemeral)~%  --log FILE               write NDJSON events to FILE~%  --quiet                  suppress per-packet NDJSON events~%"))
+       "usage:~%  fault-proxy udp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy tcp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy run SCENARIO.shen [OPTIONS]~%~%options (udp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --drop P                 drop probability in 0..1~%  --delay MS               fixed delay in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --duplicate N            send N copies of each packet~%  --duplicate-gap MS       gap between duplicate copies (default: 0)~%  --reorder                swap adjacent packets in a direction~%  --reorder-hold MS        max hold time for reorder (default: 200)~%  --corrupt AT:BYTE        overwrite byte at offset AT with BYTE (0..255)~%  --truncate N             truncate payloads to at most N bytes~%  --seed N                 PRNG seed (default: 1)~%  --max-sessions N         max active client sessions (default: 256)~%  --idle-ms N              evict idle client sessions after N ms (default: 30000)~%  --max-queue N            max pending delayed packets (default: 4096)~%~%options (tcp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --delay MS               initial delay before forwarding in milliseconds~%  --jitter MIN-MAX         uniform random initial delay in MIN..MAX ms~%  --trickle BYTES:MS       send at most BYTES every MS milliseconds~%  --close-after N          half-close (FIN) after forwarding N bytes~%  --reset-after N          abort with TCP RST after forwarding N bytes~%  --corrupt AT:BYTE        overwrite stream byte at offset AT with BYTE (0..255)~%  --seed N                 PRNG seed (default: 1)~%  --max-connections N      max concurrent connections (default: 64)~%  --max-buffer N           max buffered bytes per direction (default: 262144)~%  --shutdown-grace MS      graceful drain wait on stop (default: 1000)~%~%common options:~%  --control HOST:PORT      TCP control port for status/stop (port 0 for ephemeral)~%  --log FILE               write NDJSON events to FILE~%  --quiet                  suppress per-event NDJSON output~%"))
 
 (define main
   -> (trap-error (dispatch-cli (tl (value *argv*)))
@@ -22,6 +23,7 @@
   ["--help"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
   ["-h"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
   ["udp" Listen Upstream | Rest] -> (run-udp-cli Listen Upstream Rest)
+  ["tcp" Listen Upstream | Rest] -> (run-tcp-cli Listen Upstream Rest)
   ["run" File | Rest] -> (run-scenario-cli File Rest)
   [Cmd | _] -> (error "unknown subcommand ~S; run 'fault-proxy --help'" Cmd))
 
@@ -140,6 +142,82 @@
          A6 (if Reorder? (append A5 [(reorder)]) A5)
          DeliveryRules (if (empty? A6) [] [(on Dir (always) (chain A6))])
       (append DropRules DeliveryRules)))
+
+\\ ---------------------------------------------------------------------------
+\\ Parse CLI flags for 'fault-proxy tcp'.
+
+(define parse-trickle-flag
+  Text ->
+    (let Parts (split-once Text 58 "--trickle BYTES:MS")
+         Bytes (parse-uint (hd Parts) 1048576 "trickle bytes")
+         Ms (parse-uint (hd (tl Parts)) 600000 "trickle interval")
+      (if (< Bytes 1)
+          (error "--trickle bytes must be >= 1")
+          [Bytes Ms])))
+
+\\ State tuple for TCP CLI flags:
+\\   [Dir DelayMs JitterPair TricklePair CloseN ResetN Corrupts Opts]
+(define run-tcp-cli
+  Listen Upstream Args ->
+    (let Parsed (parse-tcp-flags Args [any 0 [] [] [] [] [] []])
+         Dir (hd Parsed)
+         DelayMs (hd (tl Parsed))
+         Jitter (hd (tl (tl Parsed)))
+         Trickle (hd (tl (tl (tl Parsed))))
+         CloseN (hd (tl (tl (tl (tl Parsed)))))
+         ResetN (hd (tl (tl (tl (tl (tl Parsed))))))
+         Corrupts (reverse (hd (tl (tl (tl (tl (tl (tl Parsed))))))))
+         Opts (reverse (hd (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
+         Rules (build-tcp-cli-rules Dir DelayMs Jitter Trickle CloseN ResetN Corrupts)
+      (do (set *cli-overrides* [])
+          (tcp Listen Upstream [[rules Rules] | Opts])
+          ok)))
+
+(define parse-tcp-flags
+  [] Acc -> Acc
+  ["--dir" V | Rest] [_ Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [(parse-dir-flag V) Dl J T Cl Rs C O])
+  ["--delay" V | Rest] [Dir _ J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir (parse-uint V 600000 "--delay") J T Cl Rs C O])
+  ["--jitter" V | Rest] [Dir Dl _ T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl (parse-jitter-flag V) T Cl Rs C O])
+  ["--trickle" V | Rest] [Dir Dl J _ Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J (parse-trickle-flag V) Cl Rs C O])
+  ["--close-after" V | Rest] [Dir Dl J T _ Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T (parse-uint V 1000000000 "--close-after") Rs C O])
+  ["--reset-after" V | Rest] [Dir Dl J T Cl _ C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl (parse-uint V 1000000000 "--reset-after") C O])
+  ["--corrupt" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs [(parse-corrupt-flag V) | C] O])
+  ["--seed" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[seed (parse-uint V 4294967295 "--seed")] | O]])
+  ["--max-connections" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (let N (parse-uint V 1024 "--max-connections")
+         _ (if (< N 1) (error "--max-connections must be >= 1") true)
+      (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[max-connections N] | O]]))
+  ["--max-buffer" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (let N (parse-uint V 67108864 "--max-buffer")
+         _ (if (< N 1024) (error "--max-buffer must be >= 1024") true)
+      (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[max-buffer N] | O]]))
+  ["--shutdown-grace" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[shutdown-grace (parse-uint V 600000 "--shutdown-grace")] | O]])
+  ["--control" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[control V] | O]])
+  ["--log" V | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[log V] | O]])
+  ["--quiet" | Rest] [Dir Dl J T Cl Rs C O] ->
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[quiet true] | O]])
+  [Flag | _] _ -> (error "unknown or incomplete option ~S" Flag))
+
+(define build-tcp-cli-rules
+  Dir DelayMs Jitter Trickle CloseN ResetN Corrupts ->
+    (let A1 (map (/. Pair (corrupt-byte (hd Pair) (hd (tl Pair)))) Corrupts)
+         A2 (if (> DelayMs 0) (append A1 [(delay DelayMs)]) A1)
+         A3 (if (empty? Jitter) A2 (append A2 [(jitter (hd Jitter) (hd (tl Jitter)))]))
+         A4 (if (empty? Trickle) A3 (append A3 [(trickle (hd Trickle) (hd (tl Trickle)))]))
+         A5 (if (empty? CloseN) A4 (append A4 [(close-after CloseN)]))
+         A6 (if (empty? ResetN) A5 (append A5 [(reset-after ResetN)]))
+      (if (empty? A6) [] [(on Dir (always) (chain A6))])))
 
 \\ ---------------------------------------------------------------------------
 \\ Parse CLI flags for 'fault-proxy run SCENARIO.shen'.

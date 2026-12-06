@@ -11,12 +11,13 @@
   (use socket)
   (import result ok err)
   (externals [*argv* any both c2u client->upstream control define-foreign idle-ms
-    int32 listen log max-queue max-sessions object pointer quiet reorder-hold-ms
-    rules seed skip stdout u2c upstream upstream->client write])
+    int32 listen log max-buffer max-connections max-queue max-sessions object
+    pointer quiet reorder-hold-ms rules seed shutdown-grace skip stdout u2c
+    upstream upstream->client write])
   (shadow nth)
-  (export after all always chain corrupt-byte delay drop duplicate every jitter
-    main max-bytes min-bytes nth nth-in on pass pred prefix prob reorder truncate
-    udp)
+  (export after all always chain close-after corrupt-byte delay drop duplicate
+    every jitter main max-bytes min-bytes nth nth-in on pass pred prefix prob
+    reorder reset-after tcp trickle truncate udp)
 
 (define-foreign c-fflush io.file-lib "fflush" (pointer) --> int32)
 
@@ -223,6 +224,22 @@
            [truncate N]
            (error "fault-proxy: truncate requires length >= 0")))
 
+(define trickle
+  ChunkBytes IntervalMs ->
+    (if (and (non-neg-int? ChunkBytes) (> ChunkBytes 0) (non-neg-int? IntervalMs))
+        [trickle ChunkBytes IntervalMs]
+        (error "fault-proxy: trickle requires chunk bytes >= 1 and interval >= 0")))
+
+(define close-after
+  N -> (if (non-neg-int? N)
+           [close-after N]
+           (error "fault-proxy: close-after requires byte count >= 0")))
+
+(define reset-after
+  N -> (if (non-neg-int? N)
+           [reset-after N]
+           (error "fault-proxy: reset-after requires byte count >= 0")))
+
 (define chain
   Actions -> [chain Actions])
 
@@ -258,6 +275,9 @@
   [reorder] -> [reorder]
   [corrupt-byte At Val] -> (corrupt-byte At Val)
   [truncate N] -> (truncate N)
+  [trickle B Ms] -> (trickle B Ms)
+  [close-after N] -> (close-after N)
+  [reset-after N] -> (reset-after N)
   [chain As] -> [chain (map (fn norm-action) As)]
   Other -> (error "fault-proxy: unknown action ~S" Other))
 
@@ -373,6 +393,46 @@
     (plan-steps Rest (mutate-corrupt Payload At Val) Drop? DelayMs Copies GapMs Reorder? ["corrupt" | Names] Now Rng)
   [[truncate N] | Rest] Payload Drop? DelayMs Copies GapMs Reorder? Names Now Rng ->
     (plan-steps Rest (mutate-truncate Payload N) Drop? DelayMs Copies GapMs Reorder? ["truncate" | Names] Now Rng))
+
+\\ Plan an action for one direction of a TCP connection (pure data, crosses isolates):
+\\   [DelayMs TrickleBytes TrickleMs CloseAfter ResetAfter Corrupts Label ExtraJsonFields]
+(define plan-tcp-action
+  Action Rng ->
+    (plan-tcp-steps (flatten-actions Action) 0 0 0 [] [] [] [] Rng))
+
+(define plan-tcp-steps
+  [] DelayMs TBytes TMs CloseN ResetN Corrupts Names _ ->
+    (let Label (join-names (reverse Names) "pass")
+         Extra (plan-tcp-extra DelayMs TBytes TMs CloseN ResetN)
+      [DelayMs TBytes TMs CloseN ResetN (reverse Corrupts) Label Extra])
+  [[pass] | Rest] DelayMs TBytes TMs CloseN ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs CloseN ResetN Corrupts Names Rng)
+  [[drop] | Rest] DelayMs TBytes TMs CloseN _ Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs CloseN 0 Corrupts ["drop" | Names] Rng)
+  [[delay Ms] | Rest] DelayMs TBytes TMs CloseN ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest (+ DelayMs Ms) TBytes TMs CloseN ResetN Corrupts ["delay" | Names] Rng)
+  [[jitter Min Max] | Rest] DelayMs TBytes TMs CloseN ResetN Corrupts Names Rng ->
+    (let Add (rng-range Rng Min Max)
+      (plan-tcp-steps Rest (+ DelayMs Add) TBytes TMs CloseN ResetN Corrupts ["jitter" | Names] Rng))
+  [[trickle B Ms] | Rest] DelayMs _ _ CloseN ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs B Ms CloseN ResetN Corrupts ["trickle" | Names] Rng)
+  [[close-after N] | Rest] DelayMs TBytes TMs _ ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs N ResetN Corrupts ["close-after" | Names] Rng)
+  [[reset-after N] | Rest] DelayMs TBytes TMs CloseN _ Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs CloseN N Corrupts ["reset-after" | Names] Rng)
+  [[corrupt-byte At Val] | Rest] DelayMs TBytes TMs CloseN ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs CloseN ResetN [[At Val] | Corrupts] ["corrupt" | Names] Rng)
+  [[truncate N] | Rest] DelayMs TBytes TMs _ ResetN Corrupts Names Rng ->
+    (plan-tcp-steps Rest DelayMs TBytes TMs N ResetN Corrupts ["truncate" | Names] Rng)
+  [Other | _] _ _ _ _ _ _ _ _ ->
+    (error "fault-proxy: action ~S is not supported on TCP streams" Other))
+
+(define plan-tcp-extra
+  DelayMs TBytes TMs CloseN ResetN ->
+    (let E1 (if (empty? ResetN) [] [["reset_after" ResetN]])
+         E2 (if (empty? CloseN) E1 [["close_after" CloseN] | E1])
+         E3 (if (> TBytes 0) [["trickle_bytes" TBytes] ["trickle_ms" TMs] | E2] E2)
+      (if (> DelayMs 0) [["delay_ms" DelayMs] | E3] E3)))
 
 (define build-copies
   _ _ 0 _ -> []

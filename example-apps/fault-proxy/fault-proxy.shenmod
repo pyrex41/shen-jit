@@ -1,6 +1,6 @@
 (shen.module
   (version 1)
   (name fault-proxy)
-  (requires socket clock bytes buffer json io/file)
+  (requires socket clock bytes buffer grammar json io/file)
   (main proxy.main)
-  (sources tc- "core.shen" "udp.shen" "main.shen"))
+  (sources tc- "core.shen" "udp.shen" "tcp.shen" "main.shen"))
