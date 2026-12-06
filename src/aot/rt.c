@@ -54,6 +54,13 @@ enum { AOT_ENGINE_BYTES_PER_WORD = 64, AOT_ENGINE_RESERVE = 64 * 1024 };
 static size_t aot_unwind_words(void)
 {
     size_t engine = SJ_AOT_STACK_BYTES;
+#ifdef SJ_AOT_DEEP_CALLS
+    /* A chain's arrays are on the C stack in linear memory, of
+       SJ_AOT_SHADOW_STACK_BYTES: the default engine's budget keeps them well
+       within it, and a larger one gains nothing, as chains unwind. */
+    if (engine > 512 * 1024)
+        engine = 512 * 1024;
+#endif
     return engine > 2 * AOT_ENGINE_RESERVE ? (engine - AOT_ENGINE_RESERVE) / AOT_ENGINE_BYTES_PER_WORD
                                            : AOT_ENGINE_RESERVE / AOT_ENGINE_BYTES_PER_WORD;
 }
@@ -331,17 +338,6 @@ AOT_NOINLINE V aot_not_proc(VM *vm, V *fp, size_t frame, V v)
     vm->fp = fp;
     vm->top = fp + frame;
     return sj_raise_value(vm, "~S is not a function", v);
-}
-
-AOT_NOINLINE V aot_resolve_sealed(VM *vm, V *fp, size_t frame, size_t slot)
-{
-    vm->fp = fp;
-    vm->top = fp + frame;
-    V *s = ra_at(&vm->program->consts, slot);
-    V target = is_symbol(*s) ? *cell_function(vm, symbol_cell(*s)) : *s;
-    if (!is_proc(target))
-        return sj_raise_value(vm, "undefined function ~S", *s);
-    return *s = target;
 }
 
 AOT_NOINLINE V aot_push_handler_slow(VM *vm, V *fp, size_t frame, size_t quiet)

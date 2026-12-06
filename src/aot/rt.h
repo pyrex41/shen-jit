@@ -53,7 +53,12 @@
 #endif
 #define AOT_RESUME SIZE_MAX
 
-#if !defined(__wasm__) && defined(__clang__) && __has_attribute(preserve_none)
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+/* Not under ASan, whose stack for locals that escape loses registers across
+   these calls (clang 21). */
+#if !defined(__wasm__) && defined(__clang__) && __has_attribute(preserve_none) && !__has_feature(address_sanitizer)
 #define AOT_CC __attribute__((preserve_none))
 #else
 #define AOT_CC
@@ -95,8 +100,8 @@ extern uintptr_t aot_unwind_c;
 
 static inline uint64_t *aot_raw_push(VM *vm, size_t words)
 {
-    if (AOT_UNLIKELY(aot_raw_used + words > aot_raw_cap) && !aot_raw_grow(vm, words))
-        return NULL;
+    if (AOT_UNLIKELY(aot_raw_used + words > aot_raw_cap))
+        aot_raw_grow(vm, words); /* or aborts */
     uint64_t *p = aot_raw + aot_raw_used;
     aot_raw_used += words;
     return p;
@@ -116,6 +121,13 @@ static inline bool aot_c_stack_low(VM *vm)
     return (uintptr_t)__builtin_frame_address(0) < vm->c_stack_limit;
 #endif
 }
+
+/* The C stack in linear memory, on Wasm, where a function's arrays live. */
+#ifdef __wasm__
+#define AOT_SHADOW_LOW(vm) aot_c_stack_low(vm)
+#else
+#define AOT_SHADOW_LOW(vm) false
+#endif
 
 /* Sets vm->c_stack_limit for the C stack that the caller runs on: call it near
    that stack's base, as main does. Its size is SJ_AOT_STACK_BYTES where that is
@@ -153,7 +165,6 @@ AOT_NOINLINE V aot_arity_error(VM *vm, V *fp, size_t count);
 AOT_NOINLINE V aot_not_bool(VM *vm, V *fp, size_t frame, V v);
 AOT_NOINLINE V aot_undef_cell(VM *vm, V *fp, size_t frame, size_t cell);
 AOT_NOINLINE V aot_not_proc(VM *vm, V *fp, size_t frame, V v);
-AOT_NOINLINE V aot_resolve_sealed(VM *vm, V *fp, size_t frame, size_t slot);
 AOT_NOINLINE V aot_push_handler_slow(VM *vm, V *fp, size_t frame, size_t quiet);
 AOT_NOINLINE V aot_prim0(VM *vm, V *fp, size_t frame, unsigned prim);
 AOT_NOINLINE V aot_prim1(VM *vm, V *fp, size_t frame, unsigned prim, V a);

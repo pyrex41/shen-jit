@@ -218,6 +218,28 @@ bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep"
 OUTW="$("$WORK/app-wdeep" deep)"
 [ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep --deep-calls: got '$OUTW'" >&2; exit 1; }
 
+# 8b. Handlers nested past 64 in one function; a stack too small to check is refused,
+# and the smallest allowed still raises "stack overflow".
+mkdir -p "$WORK/slice-nest"
+cp "$WORK/slice-deep/yggdrasil.manifest.txt" "$WORK/slice-deep/kernel.kl" "$WORK/slice-nest/"
+{
+    grep -v '^(write-str\|^(defun wide' "$WORK/slice-deep/deep.kl"
+    NEST="X"
+    for i in $(seq 1 80); do NEST="(trap-error (+ $i $NEST) (lambda E 0))"; done
+    echo "(defun nest (X) $NEST)"
+    echo '(write-str (str (nest 0)))'
+    echo '(write-str (cn " " (trap-error (str (deep 10000000)) (lambda E (error-to-string E)))))'
+} > "$WORK/slice-nest/deep.kl"
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice-nest" "$WORK/app-nest"
+OUTN="$("$WORK/app-nest")"
+[ "$OUTN" = "3240 10000000" ] || { echo "FAIL slice-nest: got '$OUTN'" >&2; exit 1; }
+if bash "$ROOT/tools/aot-build.sh" "$WORK/slice-nest" "$WORK/app-nest-256k" --c-calls --stack-size 256K 2>/dev/null; then
+    echo "FAIL --stack-size 256K was accepted" >&2; exit 1
+fi
+bash "$ROOT/tools/aot-build.sh" "$WORK/slice-nest" "$WORK/app-nest-512k" --c-calls --stack-size 512K
+OUTN="$("$WORK/app-nest-512k")"
+[ "$OUTN" = "3240 stack overflow" ] || { echo "FAIL slice-nest --stack-size 512K: got '$OUTN'" >&2; exit 1; }
+
 # 9. On Wasm, deep calls nest as deep on the engine's default stack. Built with --c-calls, calls nest on the engine's stack, and the
 # guest stack's cap stops them before it runs out.
 if [ -n "${WASM_TESTED:-}" ]; then
@@ -231,6 +253,13 @@ if [ -n "${WASM_TESTED:-}" ]; then
     bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep-nt.wasm" --target wasm32-wasi --no-tail-calls
     OUTW="$(wasm_run 0 "$WORK/app-wdeep-nt.wasm" deep)"
     [ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep wasm --no-tail-calls: got '$OUTW'" >&2; exit 1; }
+    # A larger engine stack with deep calls, and handlers nested past 64.
+    bash "$ROOT/tools/aot-build.sh" "$WORK/slice-wdeep" "$WORK/app-wdeep-big.wasm" --target wasm32-wasi --stack-size 64M
+    OUTW="$(wasm_run 67108864 "$WORK/app-wdeep-big.wasm" deep)"
+    [ "$OUTW" = "2000000 1000000 bottom stack overflow stack overflow 10" ] || { echo "FAIL slice-wdeep wasm --stack-size 64M: got '$OUTW'" >&2; exit 1; }
+    bash "$ROOT/tools/aot-build.sh" "$WORK/slice-nest" "$WORK/app-nest.wasm" --target wasm32-wasi
+    OUTN="$(wasm_run 0 "$WORK/app-nest.wasm")"
+    [ "$OUTN" = "3240 10000000" ] || { echo "FAIL slice-nest wasm: got '$OUTN'" >&2; exit 1; }
 fi
 
 echo "AOT slice pipeline tests passed"

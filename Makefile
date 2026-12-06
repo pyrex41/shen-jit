@@ -923,7 +923,7 @@ load-kernel: $(BUILD)/load_kernel $(BUILD)/shen-jit.img
 # Ahead-of-time (AOT) bytecode-to-C compiler and tests (for Yggdrasil slices and Wasm).
 # Clang's machine outliner, on for AArch64, turns the sequences every AOT function
 # repeats into calls (tools/aot-build.sh).
-AOT_CFLAGS := $(CFLAGS) $(shell echo 'int x;' | $(CC) -Werror -mno-outline -x c -c - -o /dev/null >/dev/null 2>&1 && echo -mno-outline)
+AOT_CFLAGS = $(CFLAGS) $(shell echo 'int x;' | $(CC) -Werror -mno-outline -x c -c - -o /dev/null >/dev/null 2>&1 && echo -mno-outline)
 AOT_RT_SRC := src/aot/rt.c src/runtime/heap.c src/runtime/objects.c src/runtime/program.c \
               src/runtime/dict.c src/runtime/prims.c
 AOT_RT_HDR := src/aot/rt.h src/runtime/value.h src/runtime/vm.h src/runtime/ops.h src/runtime/jit.h \
@@ -937,17 +937,17 @@ $(BUILD)/aot-emit: src/aot/emit.c $(AOT_RT_SRC) src/runtime/reader.c src/runtime
 	  src/aot/emit.c $(AOT_RT_SRC) src/runtime/reader.c src/runtime/loader.c $(LDLIBS)
 
 $(BUILD)/aot_ops.c: $(BUILD)/aot-emit $(BUILD)/kl/ops.sbc
-	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc --no-main -o $@
+	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc -o $@
 
 $(BUILD)/aot_programs.c: $(BUILD)/aot-emit $(BUILD)/bench/programs.sbc
-	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --no-main -o $@
+	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc -o $@
 
 # The same programs with --deep-calls, whose calls return to a loop instead of nesting in C.
 $(BUILD)/aot_ops_deep.c: $(BUILD)/aot-emit $(BUILD)/kl/ops.sbc
-	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc --no-main --deep-calls -o $@
+	$(BUILD)/aot-emit --sealed $(BUILD)/kl/ops.sbc --deep-calls -o $@
 
 $(BUILD)/aot_programs_deep.c: $(BUILD)/aot-emit $(BUILD)/bench/programs.sbc
-	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --no-main --deep-calls -o $@
+	$(BUILD)/aot-emit --sealed $(BUILD)/bench/programs.sbc --deep-calls -o $@
 
 $(BUILD)/test_aot_ops_deep: tests/test_aot_ops.c $(BUILD)/aot_ops_deep.c $(AOT_RT_SRC) $(AOT_RT_HDR)
 	$(CC) $(AOT_CFLAGS) -DSJ_AOT -DSJ_NO_THREADS -DSJ_AOT_DEEP_CALLS -Isrc -o $@ tests/test_aot_ops.c $(BUILD)/aot_ops_deep.c $(AOT_RT_SRC) -lm

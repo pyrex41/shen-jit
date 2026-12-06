@@ -1,7 +1,7 @@
 /* Shen/JIT bytecode (.sbc) to ISO C11 ahead-of-time compiler.
    Links against the existing reader, loader, and runtime (no SLJIT).
    Usage:
-     aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--no-main] [--deep-calls] -o OUT.c
+     aot-emit [--sealed FILE.sbc]... [--open FILE.sbc]... [--entry NAME] [--deep-calls] -o OUT.c
 */
 #include "../runtime/ops.h"
 #include "../runtime/reader.h"
@@ -234,14 +234,12 @@ static int visit_code(Emit *e, V code, bool needs_proc)
         return id;
     }
     if (e->ncodes == e->codes_cap) {
-        size_t old_cap = e->codes_cap;
         e->codes = grow_array(e->codes, &e->codes_cap, e->ncodes, sizeof(V), 256);
         e->code_needs_proc = realloc(e->code_needs_proc, e->codes_cap * sizeof(bool));
         if (!e->codes || !e->code_needs_proc) {
             fprintf(stderr, "aot-emit: out of memory\n");
             exit(1);
         }
-        (void)old_cap;
     }
     id = (int)e->ncodes++;
     e->codes[id] = code;
@@ -604,7 +602,7 @@ static void emit_code_function(Emit *e, int code_id)
     if (max_vr >= 0)
         fprintf(out, "    uint8_t vr[%d][16];\n", max_vr + 1);
     if (has_handlers)
-        fputs("    int h_sp = 0, h_lbl[64];\n", out);
+        fprintf(out, "    int h_sp = 0, h_lbl[%d];\n", n_push > 0 ? n_push : 1);
     Spill spill = {max_fr + 1, max_wr + 1, max_vr + 1, has_handlers ? 1 + n_push : 0, 0};
     if (deep_calls && n_calls > 0) {
         /* Again after a call: aot_raw says where. */
@@ -615,8 +613,12 @@ static void emit_code_function(Emit *e, int code_id)
         fputs("        default: return V_CLEARED;\n        }\n    }\n", out);
     }
     /* With deep calls, call sites keep the C stack's use bounded (AOT_CAN_NEST),
-       and jit_call checks it for calls from C. */
-    if (deep_calls)
+       and jit_call checks it for calls from C. On Wasm the arrays of a function
+       live on the C stack in linear memory, apart from the engine's, which the
+       budget measures: a function with any checks that too. */
+    if (deep_calls && (max_fr >= 0 || max_wr >= 0 || max_vr >= 0 || has_handlers))
+        fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit || AOT_SHADOW_LOW(vm))) {\n", frame);
+    else if (deep_calls)
         fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit)) {\n", frame);
     else
         fprintf(out, "    if (AOT_UNLIKELY(fp + %zu > vm->stack_limit || aot_c_stack_low(vm))) {\n", frame);
@@ -1600,17 +1602,21 @@ int main(int argc, char **argv)
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--sealed") == 0 && i + 1 < argc) {
-            if (ninputs < 256)
-                inputs[ninputs++] = (InputFile){argv[++i], true};
+            if (ninputs == 256) {
+                fprintf(stderr, "aot-emit: at most 256 inputs\n");
+                return 2;
+            }
+            inputs[ninputs++] = (InputFile){argv[++i], true};
         } else if (strcmp(argv[i], "--open") == 0 && i + 1 < argc) {
-            if (ninputs < 256)
-                inputs[ninputs++] = (InputFile){argv[++i], false};
+            if (ninputs == 256) {
+                fprintf(stderr, "aot-emit: at most 256 inputs\n");
+                return 2;
+            }
+            inputs[ninputs++] = (InputFile){argv[++i], false};
         } else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) {
             entry_name = argv[++i];
         } else if (strcmp(argv[i], "--deep-calls") == 0) {
             deep_calls = true;
-        } else if (strcmp(argv[i], "--no-main") == 0) {
-            /* Kept for CLI clarity; main.c is linked separately when desired. */
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
             out_path = argv[++i];
         } else {

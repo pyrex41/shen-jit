@@ -227,7 +227,7 @@ if [ -n "$STACK_SIZE" ]; then
         *) STACK_BYTES=$STACK_SIZE ;;
     esac
     STACK_BYTES=$(( (STACK_BYTES + 65535) / 65536 * 65536 ))
-    [ "$STACK_BYTES" -ge 262144 ] || { echo "aot: --stack-size must be at least 256K" >&2; exit 2; }
+    [ "$STACK_BYTES" -ge 524288 ] || { echo "aot: --stack-size must be at least 512K" >&2; exit 2; }
 fi
 STACK_LINK=""
 if [ "$TARGET" = "wasm32-wasi" ]; then

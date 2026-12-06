@@ -23,7 +23,7 @@ in `KERNEL_DIR`, as `make` does, or in `.deps/kernel`; `--kernel-dir` names it i
 | `--opt -O2` or `-Os` | The C compiler's optimisation, `-O2` by default |
 | `--portable-mem` | A heap that `malloc` gives, as on Wasm, instead of reserved address space |
 | `--deep-calls`, `--c-calls` | How deep calls may nest: see [How deep calls nest](#how-deep-calls-nest). Deep by default |
-| `--stack-size SIZE` | With `--c-calls`, the stack calls nest on, such as `64M` |
+| `--stack-size SIZE` | With `--c-calls`, the stack calls nest on, such as `64M`, and at least `512K` |
 | `--no-stack-check` | Natively with `--c-calls`, no check that calls stay within the C stack |
 | `--no-tail-calls` | On Wasm, tail calls through a loop, for engines without the tail call proposal |
 | `--emit-c FILE`, `--c-only` | Keep the C, or stop there |
@@ -38,8 +38,11 @@ says so. The settings `SHEN_JIT_MAX_HEAP`, `SHEN_JIT_SEMISPACE` and `SHEN_JIT_GC
 
 On the benchmark programs (`make bench-aot`, macOS arm64, Apple clang 21), its calls take 1.0 to 1.5 times as long
 as the JIT's, tail calls 1.1 to 1.3 times, and code that allocates as it goes, such as `nrev`, or that sets up `trap-error`,
-2.1 to 2.7 times. The JIT keeps the heap pointer and other state in registers across all its code, which C code
-called through the platform's calling convention cannot. What it gives is a small executable that runs where native
+2.1 to 2.7 times. Each Shen call is a C call with a C frame of its own,
+values live in stack slots the collector can see, and the heap pointer is read from memory and written back at each
+allocation, where the JIT keeps it in a register: passing it in one natively, measured by hand on `nrev`, took a sixth
+off, and is not done, as on Wasm a pair of results is returned through memory. `trap-error` pushes and pops a
+handler record in memory. What it gives is a small executable that runs where native
 code cannot be generated: a program of 170 functions, the kernel's parts it
 uses among them, builds to about 270 KB natively and 360 KB as Wasm.
 

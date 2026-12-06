@@ -1,6 +1,7 @@
 /* Standalone entry point for Shen/JIT AOT executables. */
 #include "rt.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,10 @@ static size_t parse_size(const char *s)
         n <<= 20;
     else if (*end == 'g' || *end == 'G')
         n <<= 30;
+#if SIZE_MAX < ULLONG_MAX
+    if (n > SIZE_MAX)
+        return SIZE_MAX;
+#endif
     return (size_t)n;
 }
 
