@@ -1,0 +1,165 @@
+\\ CLI entry point for fault-proxy: quick UDP flags or plain Shen scenario files.
+
+(shen.x.namespace proxy
+  (use bytes)
+  (use shen-jit)
+  (externals [*argv* any both c2u client->upstream control idle-ms listen log max-queue
+    max-sessions quiet reorder-hold-ms rules seed u2c upstream upstream->client])
+
+(define usage-text
+  -> (make-string
+       "usage:~%  fault-proxy udp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy run SCENARIO.shen [OPTIONS]~%~%options (udp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --drop P                 drop probability in 0..1~%  --delay MS               fixed delay in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --duplicate N            send N copies of each packet~%  --duplicate-gap MS       gap between duplicate copies (default: 0)~%  --reorder                swap adjacent packets in a direction~%  --reorder-hold MS        max hold time for reorder (default: 200)~%  --corrupt AT:BYTE        overwrite byte at offset AT with BYTE (0..255)~%  --truncate N             truncate payloads to at most N bytes~%  --seed N                 PRNG seed (default: 1)~%  --max-sessions N         max active client sessions (default: 256)~%  --idle-ms N              evict idle client sessions after N ms (default: 30000)~%  --max-queue N            max pending delayed packets (default: 4096)~%  --control HOST:PORT      TCP control port for status/stop (port 0 for ephemeral)~%  --log FILE               write NDJSON events to FILE~%  --quiet                  suppress per-packet NDJSON events~%"))
+
+(define main
+  -> (trap-error (dispatch-cli (tl (value *argv*)))
+                 (/. E (do (output "fault-proxy: ~A~%" (error-to-string E))
+                           (c-fflush [])
+                           (shen-jit.exit 2)))))
+
+(define dispatch-cli
+  [] -> (do (output "~A" (usage-text)) (c-fflush []) (shen-jit.exit 2))
+  ["help"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
+  ["--help"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
+  ["-h"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
+  ["udp" Listen Upstream | Rest] -> (run-udp-cli Listen Upstream Rest)
+  ["run" File | Rest] -> (run-scenario-cli File Rest)
+  [Cmd | _] -> (error "unknown subcommand ~S; run 'fault-proxy --help'" Cmd))
+
+\\ ---------------------------------------------------------------------------
+\\ Parse CLI flags for 'fault-proxy udp'.
+
+(define parse-dir-flag
+  "c2u" -> client->upstream
+  "client->upstream" -> client->upstream
+  "u2c" -> upstream->client
+  "upstream->client" -> upstream->client
+  "both" -> any
+  "any" -> any
+  Other -> (error "unknown --dir ~S (expected c2u, u2c, or both)" Other))
+
+(define split-once
+  Text Byte What ->
+    (let B (shen-jit.string->bytes Text)
+         Len (shen-jit.bytes-length B)
+         At (bytes.find B 0 Len Byte)
+      (if (or (<= At 0) (>= (+ At 1) Len))
+          (error "invalid ~A: ~S" What Text)
+          [(shen-jit.bytes->string B 0 At)
+           (shen-jit.bytes->string B (+ At 1) (- Len (+ At 1)))])))
+
+(define parse-jitter-flag
+  Text ->
+    (let Parts (split-once Text 45 "--jitter MIN-MAX")
+         Lo (parse-uint (hd Parts) 600000 "jitter min")
+         Hi (parse-uint (hd (tl Parts)) 600000 "jitter max")
+      (if (> Lo Hi)
+          (error "--jitter min (~A) must be <= max (~A)" Lo Hi)
+          [Lo Hi])))
+
+(define parse-corrupt-flag
+  Text ->
+    (let Parts (split-once Text 58 "--corrupt AT:BYTE")
+         At (parse-uint (hd Parts) 65535 "corrupt offset")
+         Val (parse-uint (hd (tl Parts)) 255 "corrupt byte")
+      [At Val]))
+
+\\ State tuple for CLI flag parsing:
+\\   [Dir DropP DelayMs JitterPair DupCount DupGap Reorder? Corrupts TruncateN Opts]
+(define run-udp-cli
+  Listen Upstream Args ->
+    (let Parsed (parse-udp-flags Args [any [] 0 [] 1 0 false [] [] []])
+         Dir (hd Parsed)
+         DropP (hd (tl Parsed))
+         DelayMs (hd (tl (tl Parsed)))
+         Jitter (hd (tl (tl (tl Parsed))))
+         DupCount (hd (tl (tl (tl (tl Parsed)))))
+         DupGap (hd (tl (tl (tl (tl (tl Parsed))))))
+         Reorder? (hd (tl (tl (tl (tl (tl (tl Parsed)))))))
+         Corrupts (reverse (hd (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
+         TruncateN (hd (tl (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
+         Opts (reverse (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))))
+         Rules (build-cli-rules Dir DropP DelayMs Jitter DupCount DupGap Reorder? Corrupts TruncateN)
+      (do (set *cli-overrides* [])
+          (udp Listen Upstream [[rules Rules] | Opts])
+          ok)))
+
+(define parse-udp-flags
+  [] Acc -> Acc
+  ["--dir" V | Rest] [_ D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [(parse-dir-flag V) D Dl J Dc Dg R C T O])
+  ["--drop" V | Rest] [Dir _ Dl J Dc Dg R C T O] ->
+    (let P (parse-float V "--drop")
+         _ (prob P)
+      (parse-udp-flags Rest [Dir P Dl J Dc Dg R C T O]))
+  ["--delay" V | Rest] [Dir D _ J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D (parse-uint V 600000 "--delay") J Dc Dg R C T O])
+  ["--jitter" V | Rest] [Dir D Dl _ Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl (parse-jitter-flag V) Dc Dg R C T O])
+  ["--duplicate" V | Rest] [Dir D Dl J _ Dg R C T O] ->
+    (let N (parse-uint V 100 "--duplicate")
+         _ (if (< N 1) (error "--duplicate must be >= 1") true)
+      (parse-udp-flags Rest [Dir D Dl J N Dg R C T O]))
+  ["--duplicate-gap" V | Rest] [Dir D Dl J Dc _ R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc (parse-uint V 600000 "--duplicate-gap") R C T O])
+  ["--reorder" | Rest] [Dir D Dl J Dc Dg _ C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg true C T O])
+  ["--reorder-hold" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[reorder-hold-ms (parse-uint V 600000 "--reorder-hold")] | O]])
+  ["--corrupt" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R [(parse-corrupt-flag V) | C] T O])
+  ["--truncate" V | Rest] [Dir D Dl J Dc Dg R C _ O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C (parse-uint V 65535 "--truncate") O])
+  ["--seed" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[seed (parse-uint V 4294967295 "--seed")] | O]])
+  ["--max-sessions" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (let N (parse-uint V 100000 "--max-sessions")
+         _ (if (< N 1) (error "--max-sessions must be >= 1") true)
+      (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[max-sessions N] | O]]))
+  ["--idle-ms" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[idle-ms (parse-uint V 86400000 "--idle-ms")] | O]])
+  ["--max-queue" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (let N (parse-uint V 1000000 "--max-queue")
+         _ (if (< N 1) (error "--max-queue must be >= 1") true)
+      (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[max-queue N] | O]]))
+  ["--control" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[control V] | O]])
+  ["--log" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[log V] | O]])
+  ["--quiet" | Rest] [Dir D Dl J Dc Dg R C T O] ->
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[quiet true] | O]])
+  [Flag | _] _ -> (error "unknown or incomplete option ~S" Flag))
+
+(define build-cli-rules
+  Dir DropP DelayMs Jitter DupCount DupGap Reorder? Corrupts TruncateN ->
+    (let DropRules (if (empty? DropP) [] [(on Dir (prob DropP) (drop))])
+         A1 (map (/. Pair (corrupt-byte (hd Pair) (hd (tl Pair)))) Corrupts)
+         A2 (if (empty? TruncateN) A1 (append A1 [(truncate TruncateN)]))
+         A3 (if (> DelayMs 0) (append A2 [(delay DelayMs)]) A2)
+         A4 (if (empty? Jitter) A3 (append A3 [(jitter (hd Jitter) (hd (tl Jitter)))]))
+         A5 (if (> DupCount 1) (append A4 [(duplicate DupCount DupGap)]) A4)
+         A6 (if Reorder? (append A5 [(reorder)]) A5)
+         DeliveryRules (if (empty? A6) [] [(on Dir (always) (chain A6))])
+      (append DropRules DeliveryRules)))
+
+\\ ---------------------------------------------------------------------------
+\\ Parse CLI flags for 'fault-proxy run SCENARIO.shen'.
+
+(define run-scenario-cli
+  File Args ->
+    (let Overrides (parse-run-flags Args [])
+      (do (set *cli-overrides* Overrides)
+          (load File)
+          (set *cli-overrides* [])
+          ok)))
+
+(define parse-run-flags
+  [] Acc -> (reverse Acc)
+  ["--listen" V | Rest] Acc -> (parse-run-flags Rest [[listen V] | Acc])
+  ["--upstream" V | Rest] Acc -> (parse-run-flags Rest [[upstream V] | Acc])
+  ["--control" V | Rest] Acc -> (parse-run-flags Rest [[control V] | Acc])
+  ["--log" V | Rest] Acc -> (parse-run-flags Rest [[log V] | Acc])
+  ["--quiet" | Rest] Acc -> (parse-run-flags Rest [[quiet true] | Acc])
+  ["--seed" V | Rest] Acc -> (parse-run-flags Rest [[seed (parse-uint V 4294967295 "--seed")] | Acc])
+  [Flag | _] _ -> (error "unknown or incomplete option for run: ~S" Flag))
+
+)

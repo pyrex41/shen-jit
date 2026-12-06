@@ -103,6 +103,18 @@ $(BUILD)/shen-git: $(BUILD)/shen-jit $(FS_ADAPTER) $(SHEN_GIT_NATIVE) \
 test-shen-git: $(BUILD)/shen-jit
 	CC="$(CC)" sh $(SHEN_GIT_APP)/test.sh $(SHEN_JIT)
 
+.PHONY: fault-proxy test-fault-proxy
+FAULT_PROXY_APP := example-apps/fault-proxy
+fault-proxy: $(BUILD)/fault-proxy$(EXE)
+
+$(BUILD)/fault-proxy$(EXE): $(BUILD)/shen-jit \
+                            $(FAULT_PROXY_APP)/fault-proxy.shenmod $(wildcard $(FAULT_PROXY_APP)/*.shen) \
+                            $(wildcard lib/*.shen lib/*.shenmod lib/io/*.shen)
+	$(BUILD)/shen-jit build $(FAULT_PROXY_APP)/fault-proxy.shenmod -o $@
+
+test-fault-proxy: $(BUILD)/shen-jit
+	sh $(FAULT_PROXY_APP)/test.sh $(SHEN_JIT)
+
 .PHONY: process test-process
 process: $(PROCESS_ADAPTER)
 
@@ -542,7 +554,7 @@ test-isolates-stress: $(BUILD)/shen-jit
 
 # Every library's suite, without the collections test-lib-stress adds (about 30 s).
 test-libs: test-buffer test-bytes test-layout test-hyperloglog test-json test-io test-net-udp test-net-tcp test-net-interface test-net-clients test-net-ipv6 test-net-multicast test-fs test-process test-tree-sitter test-http test-datalog test-curl test-namespaces \
-  test-parallel test-shen-git test-bignum test-smt test-prop test-egraph test-regex test-codec
+  test-parallel test-shen-git test-fault-proxy test-bignum test-smt test-prop test-egraph test-regex test-codec
 
 .PHONY: test-isolates test-isolates-stress test-parallel
 

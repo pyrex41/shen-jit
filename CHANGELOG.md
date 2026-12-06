@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format is b
 - `socket.reset`, which closes a TCP connection at once with a reset, dropping what is unsent.
 - UDP in `socket`, over IPv4 and IPv6: `socket.udp-bind`, `socket.udp-connect`, `socket.send-to`, `socket.recv-from`, `socket.recv-from-into` and `socket.recv-from-string`, with peers as addresses that `socket.udp-resolve` also gives, of a socket's family, and `socket.address-host` and `socket.address-port` read.
 - `socket.poll-many`, a wait on several sockets at once, which gives those ready with their events, `socket.error-event`, `socket.hangup-event` and `socket.invalid-event` among them.
+- `example-apps/fault-proxy`, a single-binary programmable fault-injection proxy (`make fault-proxy`, `make test-fault-proxy`), starting with UDP: seeded drops, delays/jitter, duplicates, pairwise reordering, byte corruption and truncation over quick CLI flags or plain Shen scenario files, with NDJSON transcripts and a localhost control port.
 
 ### Changed
 
