@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 - `smt.prove`, the result of a goal's negation beside the assumptions: unsat with a proof where the goal holds, sat with a counterexample where it fails.
 - `net/interface` reports an IPv4 datagram whose fragments did not all arrive within 30 seconds to its source with an ICMP time exceeded, where its first fragment came and it was sent to the host, as RFC 1122 requires and IPv6 already did, and `net-interface.next-deadline` includes the reassembly slots' deadlines.
 - `word.of-halves`, the word whose high and low 32 bits are those of two fixnums, for 64-bit constants that every Shen reads; and `fs.absent?`, whether an `io.error` means a missing path, as `fs.exists?` tells it.
+- `socket.reset`, which closes a TCP connection at once with a reset, dropping what is unsent.
 
 ### Changed
 

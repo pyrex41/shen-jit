@@ -755,7 +755,7 @@ message waits in the socket until it is read.
 | `(socket.recv S N)` | Waits for data, and gives a buffer of at most N bytes. An empty one means the other end has finished |
 | `(socket.recv-into S B)`, `(socket.recv-string S N)` | Fills what it can of a buffer and says how much, and the same as `socket.recv` as a string |
 | `(socket.readable? S Ms)` | Whether there is something to read, waiting that long at most |
-| `(socket.shutdown S)`, `(socket.no-delay S)`, `(socket.close S)` | Tells the other end nothing more will be sent, sends small writes at once, and closes |
+| `(socket.shutdown S)`, `(socket.no-delay S)`, `(socket.reset S)`, `(socket.close S)` | Tells the other end nothing more will be sent, sends small writes at once, closes a connection at once with a reset, dropping what is unsent, and closes |
 
 A socket is an integer. Ctrl-C at the REPL ends a wait on one, and a kill reaches an isolate waiting on one. A send
 to a closed connection raises instead of ending the process. The comments at the top of the file list every function.

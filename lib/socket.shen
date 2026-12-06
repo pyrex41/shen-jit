@@ -20,6 +20,7 @@
 \\ socket.readable?       (socket.readable? S Milliseconds), waiting that long at most
 \\ socket.shutdown        tells the other end that nothing more will be sent
 \\ socket.no-delay        sends small writes at once
+\\ socket.reset           closes a connection at once with a reset, dropping what is unsent
 \\ socket.close           (socket.close S)
 \\
 \\ A socket is an integer. Errors raise, with the system's message or, on Windows, its number.
@@ -40,7 +41,7 @@
   (shadow close fail min port type)
   (export accept by-os c-accept c-close c-poll c-recv c-send c-shutdown c-strerror close
     closing-on-error connect lib listen no-delay pollfd port readable-event readable? recv
-    recv-into recv-string send send-flags set-up shutdown type windows? writable-event)
+    recv-into recv-string reset send send-flags set-up shutdown type windows? writable-event)
 
 (shen-jit.library lib ["libc.so.6" "libSystem.dylib" "ws2_32.dll"])
 
@@ -381,6 +382,20 @@
 (define no-delay
   S -> (do (set-option S 6 1 1) true))
 
+\\ SOL_SOCKET and SO_LINGER, on and with a time of 0, so that closing resets the connection and
+\\ drops what is unsent. struct linger is two ints, and on Windows two u_shorts. A socket is
+\\ closed even when that fails.
+(define reset
+  S -> (let Linger (if (windows?)
+                       (shen-jit.u16! (shen-jit.bytes 4) 0 1)
+                       (shen-jit.u32! (shen-jit.bytes 8) 0 1))
+            Rc (c-setsockopt S (by-os 1 65535 65535) (by-os 13 128 128)
+                             Linger (shen-jit.bytes-length Linger))
+         (if (< Rc 0)
+             (let Code (shen-jit.errno)
+               (do (c-close S) (raise "setsockopt" Code)))
+             (close S))))
+
 (define close
   S -> (if (< (c-close S) 0) (fail "close") true))
 
@@ -391,6 +406,7 @@
 (declare accept [number --> number])
 (declare port [number --> number])
 (declare close [number --> boolean])
+(declare reset [number --> boolean])
 (declare shutdown [number --> boolean])
 (declare no-delay [number --> boolean])
 (declare readable? [number --> [number --> boolean]])

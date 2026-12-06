@@ -223,4 +223,34 @@
   (socket-test.check "a kill is not taken for an address that failed" ["killed" [a]]
     (freeze [Got (<-address Tried 0)])))
 
+\\ ---------------------------------------------------------------------------
+\\ A reset, after which the peer's read fails.
+
+(let L (socket.listen "127.0.0.1" 0)
+     C (socket.connect "127.0.0.1" (socket.port L))
+     S (socket.accept L)
+  (do (socket-test.check "reset returns true" true (freeze (socket.reset S)))
+      (socket-test.check "peer sees reset as readable" true (freeze (socket.readable? C 5000)))
+      (socket-test.raises "peer recv fails after reset" "socket: recv" (freeze (socket.recv C 100)))
+      (socket-test.raises "reset on closed socket raises" "socket: setsockopt"
+        (freeze (socket.reset S)))
+      (socket.close C)
+      (socket.close L)))
+
+(tc +)
+
+(define socket-test.typed-reset
+  {--> boolean}
+  -> (let L (socket.listen "127.0.0.1" 0)
+          C (socket.connect "127.0.0.1" (socket.port L))
+          S (socket.accept L)
+          Ok (socket.reset S)
+          _ (socket.close C)
+          _ (socket.close L)
+       Ok))
+
+(tc -)
+
+(socket-test.check "typed reset" true (freeze (socket-test.typed-reset)))
+
 (output "~A passed, ~A failed~%" (value socket-test.*passed*) (value socket-test.*failed*))
