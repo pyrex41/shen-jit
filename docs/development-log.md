@@ -4835,6 +4835,187 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
 - 2000 requests on one kept connection took 0.2 s, with 16 MB resident. The suite has 30 cases, 23 before, and
   passes three times in a row.
 
+### What a second review of `fault-proxy` found, and what followed (2026-12-06 to 2026-12-07, Apple M3 Max, macOS arm64, against 778e605b)
+
+- Each of these was reproduced against 778e605b, and each now has a case in `test.py` that fails there:
+  - an accept that failed ended the acceptor for good, for the front and the control port alike: on macOS a peer
+    that resets before its socket is set up fails `SO_NOSIGPIPE` with `EINVAL`, and so does running out of
+    descriptors;
+  - an HTTP request's body went to the upstream whole before its response was read, so an upstream that answered at
+    once and closed, as with a `413`, reached the client as a reset, and one that answered as the body came
+    deadlocked;
+  - an upstream's reset reached a TCP or HTTP client as a clean close, and `--reset-after` in both directions, or
+    `drop`, reset the upstream alone;
+  - stop cut every connection at once, where `--shutdown-grace` was said to drain them;
+  - `--max-head` was ignored, and a head that never ended, or a kept connection never used again, held a
+    `--max-connections` slot for good;
+  - a `Content-Length` such as `5, 5` or `+5` framed no body, which was then read as the next request, and a line
+    such as `PING` waited for a head that never came before falling back;
+  - a UDP `--reorder` dropped the delay and the copies of the actions with it, an evicted session dropped its delayed
+    datagrams uncounted, a session whose datagrams were only queued went idle, and `--max-queue` counted datagrams,
+    so that 4096 large ones outgrew a 32 MB heap;
+  - a delay before a cap of zero bytes was skipped, a synthetic response to `HEAD` had a body, and one with
+    `set-status` or `set-header` lost them;
+  - errors went to stdout, a repeated option kept its first value, an HTTP route counted only the requests that
+    reached its rule, a client that left mid-body was logged as an upstream error, and a control request over 256
+    bytes was answered and then reset.
+- An HTTP request's body goes out from the wait for its response: each time the upstream's buffer would wait, it
+  first moves the body on, with sends that do not wait and what the upstream does not take kept for the next. Expect
+  then needs nothing of its own, as the upstream's `100` reaches the client as any `1xx` does. A response that ends
+  before the body ends the connection, closed after reading what the client still sends for up to a second: a close
+  with bytes unread resets, and the client may lose the response with it.
+  - Rejected: a second isolate to send the body, which needs both sockets in two isolates and a way to stop it.
+- The acceptor waits 100 ms after `accept` itself fails, and goes on at once after a socket that could not be set up,
+  or a peer that `socket.peer-gone?` says went away, as Windows' `WSAECONNRESET` does: with the wait after each, 300
+  peers that reset kept a new connection waiting 30 s. On Windows 10, 300 clients that reset before their accept gave
+  no accept error with the errno test or without it, and the next connection was served at once, so there the test
+  is a precaution; macOS gives such a peer to accept and fails its set-up.
+- On stop, each HTTP connection ends at its next request, the supervisor waits up to the grace for connections to
+  end, then stops what is left, and kills, after a second, what still runs.
+- A TCP connection whose side breaks resets both sides, with no FIN first: a client read the FIN before the reset
+  and saw a clean close.
+- `--idle-ms`, 60 s by default, ends an HTTP connection that sends no complete head in time; `--max-queue-bytes`,
+  8 MB by default, bounds UDP's queue; `--stdin-stop` stops a proxy whose stdin ends, so that one a test started ends
+  with it, which it did not when the test was killed.
+- Two choices the review had left open:
+  - a proxy whose stdout was closed, as by `| head -1`, went on, and logged to a pipe that failed. `pr` buffers,
+    and only `fflush` fails, returning `EOF`, which the log had ignored; now the log notes it, and the proxy stops
+    as on `stop`, at the next event it logs;
+  - a first request whose head was over `--max-head` fell back to raw TCP, and a later one ended the connection.
+    One that starts as a request does, with a request line, or a method and a space before its first line ends,
+    gets a `431`; other bytes still fall back.
+- The trickle. `--trickle BYTES:MS` let one chunk go in each interval, at most `BYTES` of it, over TCP, and over HTTP
+  waited only between the pieces of one chunk. With an upstream writing 3 bytes at a time under `4:50`, TCP took
+  5.57 s for 340 bytes, where 4.2 s was due; with 60-byte writes every 10 ms under `100:50`, HTTP passed 3113 bytes
+  in 0.62 s and TCP in 2.65 s, where 1.51 s was due. Both now let `BYTES` go in each interval, across chunks: 1.72 s
+  and 1.60 s for the second. An interval of a stream that the trickle holds back begins where the last one ended,
+  so that a wake-up that came late is made up in the next, and one after a pause still begins at its first write:
+  the 340 bytes at `4:50` take 4.20 to 4.21 s over either, and 1000 bytes in one upstream write at `10:20` 1.01 and
+  1.00 times the time due; no 40 ms carries more than the limit.
+  - Rejected: an interval that begins at the first write after the last one ended, as a late wake-up then delays
+    all that follows: those 340 bytes took 4.48 to 4.52 s over HTTP and 4.28 to 4.31 over TCP, and at `10:20` 1.18
+    and 1.06 times the time due, and 1.55 to 1.56 on Windows 10, where each 20 ms wait came near 31 ms. A case asks
+    for the best of three tries within 1.1 times the time due at `10:20`, which that version fails at 1.16 to 1.19
+    here and 1.56 to 1.58 on Windows.
+  - On Windows the case asks for 1.35, as a wait of 20 ms ends at a tick of 15.6 ms, 23.7 to 33.0 ms with the
+    performance counter's clock. `--trickle 10:20` took 1.00 to 1.02 times the time due there, 12 tries each over
+    TCP and HTTP, and tries in a busy hour reached 1.26. Asking for 1 ms ticks with `timeBeginPeriod` was tried and
+    rejected: `WSAPoll` and channel waits then returned early, at 0 ms for 4 and 16 for 20, so the proxy would spin
+    until its time came.
+- A TCP direction under `--trickle` or `--delay` whose client had stopped reading polled with no wait once its
+  write time had passed, as the timer still counted it: 0.8 s of CPU in 3 s. A direction waiting for its socket now
+  has no timer: 0.01 s.
+- UDP at the same rate from 1 and 200 sessions: 200 cost 47 to 78 µs of CPU a datagram, one 9 to 24, and from 30k
+  datagrams a second 200 lost a quarter and more, 37% through at 60k/s, where one lost none. `sample` put 1827 of
+  about 2100 samples in the kernel's `poll` over 202 descriptors, called once a datagram. A socket found ready now
+  gives up to 64 datagrams in a round, each after a poll of it alone: 200 sessions pass 60k/s with none lost, at 9
+  to 38 µs a datagram, and the burst that passed 11061 of 20000 passes them all. A datagram read in the drain can
+  evict a session whose upstream's reply waits unread, which a round had read first: a session that is closed now
+  passes on what its upstream had sent.
+- The receive buffers. A datagram that arrives while the buffer is full is dropped before the proxy's rules see it:
+  on Windows 10, 200 datagrams of 1000 bytes sent at once lost 25 to 47% in the kernel. `socket.receive-buffer` sets
+  `SO_RCVBUF` and gives what the system reports, and each of the proxy's UDP sockets asks for 4 MB, halving to
+  256 KB while refused. Bursts of datagrams of 1000 bytes, sent at once, against the build before, alternating:
+  - on the M3 Max, the client's bursts of 200, 1000 and 4000 all arrived before and after, and an upstream's
+    burst of 4000 lost 291 and 468 before, none after;
+  - on Windows 10, whose default holds about 64 KB, the client's bursts lost 70 and 132 of 200, 422 of 1000 and
+    1694 to 1758 of 4000, and the upstream's 108 and 137 of 1000 and 680 to 688 of 4000; none after.
+  Linux takes at most `net.core.rmem_max`, 208 KB by default, so there it gains nothing unless that is raised, which
+  the README says; macOS refuses more than `kern.ipc.maxsockbuf`, 8 MB by default. A case holds the loop for 500 ms
+  with a rule while 1000 such datagrams arrive each way: the build before read 763 of 1001 from the client here and
+  67 on Windows, and the new build all, on both. It does not run on Linux. The case of the queue's bound in bytes
+  sends its 200 datagrams in tens, 10 ms apart, under a 5 s delay, so that the kernel's buffer plays no part.
+- `--stdin-stop` on Windows, which it refused, as `WSAPoll` takes no stdin. The watcher peeks at a pipe there with
+  `PeekNamedPipe`, in the same 100 ms slices, which fails once the writer has closed it, and reads anything else, a
+  file, `NUL` or a console, as macOS reads a terminal. Its case runs on Windows too, where a closed pipe, a line
+  `stop` and stdin from `NUL` each stop the proxy.
+- CI. `test-fault-proxy` was in `test-libs` but in neither CI's list of suites nor `tests/linux.sh`'s, so the suite
+  had never run on Linux, and on Windows only by hand; it now runs in both. In Debian bullseye containers, as CI's
+  Linux jobs use, with Python 3.9, arm64 passed every case, and x86-64, which Docker runs here through Rosetta,
+  failed the case that runs out of descriptors under `ulimit -n 64`, two ways. Once a connection's socket to the
+  upstream ran out before an accept did, as the threads went, and the proxy logged that and no accept error: the
+  case takes either, as either is the limit met. And Rosetta killed the proxy, as it opens `/proc/cpuinfo` for each
+  thread that starts: the case skips that part under Rosetta, which it finds in `/proc/self/maps`, so that
+  `make test-linux` passes. Native x86-64, as in CI, has no such step.
+- The delay queue. A delayed datagram went into one list, sorted, walked from its start, so that under a fixed delay
+  each went past all those queued, to the end. It is now two lists: a front, from which datagrams leave, and a back,
+  in reverse, that takes those due no sooner than the front's last, at its head when they come in order. CPU a
+  datagram at 10k a second, against the build before in alternation, two runs each, on the M3 Max: with
+  `--delay 300`, about 3000 queued, 38.5 and 39.5 us, now 22.0 and 23.5, where no delay takes 18.5 to 21.5; with
+  `--delay 1000`, the queue at its bound of 4096, 64.7 and 69.6, now 42.7 and 48.8; with `--jitter 0-300`, 33.0 and
+  33.5, now 25.0 and 28.5. A case sends datagrams delayed by their first bytes, some due before those queued and some
+  between, and ten due together at each end, and checks that they leave in the order due, those due together in the
+  order they came. Both builds pass it, and it fails with either list's comparison reversed.
+- Faults on the request. An HTTP rule's action went to the response alone. `(proxy.request Action)` gives the
+  request's bytes, head and body, a delay, a jitter, a trickle, a cap or corrupted bytes on their way to the
+  upstream, and `--dir c2u` or `both` puts the CLI's six such flags there. The head leaves through the pump that
+  sends the body, under a writer of its own, while the response is read, so that an upstream that answers early, as
+  with a `413`, is heard while a trickle holds the rest. On kept connections, 2000 requests a run, against the build
+  before in alternation, three runs each, on the M3 Max, a GET took 69 to 73 us and a POST of 4 KB 70 to 72, with
+  either build. A trickle on a request of 551 bytes put 250 and 1101 ms between the first byte and the last at the
+  upstream, for 100 bytes every 50 ms and 10 every 20, where 5 and 55 intervals are due. A case checks a delay, a
+  trickle, a corrupted byte in the body and both caps on the request, a delay each way, an early `413` under a
+  trickle that would take 11 s, and that `proxy.request` refuses response edits and itself.
+- A simpler command line. Each of `udp`, `tcp` and `http` had its own parser of flags, the first two carrying 10 and
+  8 values by position, and each repeated the flags they share. One table now says what each flag is, what value it
+  takes and which commands take it, the flags become a list of keys and values, the last given first, and each
+  command's rules are built from that in a fixed order. `main.shen` went from 328 lines of code to 209, with the
+  same messages for each error tried. It fixed what the README said and `http` did not: the last of a flag given
+  twice wins. Over HTTP `--delay 100 --delay 200` waited 300 ms, `--jitter` given twice added up too, and two
+  `--path` flags made a route that nothing matched. A case checks the last `--path` and `--delay`.
+- One planner of faults on bytes. The HTTP planner repeated the TCP planner's clauses for delays, trickles, caps and
+  corrupted bytes, threading 15 values through each. It now plans only the response's edits, and the TCP planner the
+  faults on the response's bytes, as it does the request's, so an HTTP plan holds two stream plans, 9 elements where
+  it had 14, and one function makes the writer of either. That saved 11 lines of code, not the 35 guessed: the edits
+  keep their clauses, and splitting the steps takes three small definitions. An HTTP request's logged action names
+  the edits, then the faults on the response, then those on the request.
+- One state for a stream's faults. TCP's direction, HTTP's response writer and HTTP's request pump each kept the
+  delay, the trickle's interval, the caps and the corrupted bytes in fields of their own, with the cap, the
+  trickle's allowance and what a cap lets through written twice or three times. A struct in `core.shen` now holds
+  them, with the functions that read them, and each of the three holds one; the writers' ends at a cap are one
+  function. That saved 54 lines of code, and the app is 3139 where it was 3323 before the command line's table, 5.5%
+  fewer. Against the build before the three in alternation, three runs each, on the M3 Max: 64 MB each way through
+  TCP and two responses of 32 MB over HTTP, with no faults and with a trickle of 1 MB that never holds bytes back,
+  ran at 1864 to 2701 MB/s, and the old build at 1928 to 2688, alike within runs; a kept connection took 68 to 77 us
+  a request with both; a trickle on a request was as late as before to the millisecond.
+- A delay on each byte over TCP. A TCP direction's delay held only its first bytes: with `--dir u2c --delay 100`,
+  three round trips on one connection took 101, 0 and 0 ms. Each chunk read now waits in the buffer until the delay
+  after it came, and the end of the stream until the delay after it, as a link's latency would: 103, 101 and 101 ms.
+  A direction holds at most `--max-buffer` bytes, so under a delay it carries at most that many each delay: 64 MB
+  through `--delay 10` came at 21.9 MB/s with 256 KB, where 25 is allowed, and 308.6 with 4 MB, of 400; the build
+  before sent it at 814 and 939. Without a delay, 64 MB each way through TCP came at 1600 to 2781 MB/s, and before
+  at 1773 to 2730. A case checks round trips on a kept connection, that a pause of 150 ms in the stream stays, and
+  that the end follows the bytes; the build before fails it.
+  - Rejected: the end timed at the stream's end. One whose sender had ended while bytes waited for a receiver that
+    did not read then asked poll to wait for a time already past, and spun, with no faults at all, as another
+    agent's review found: with 6 MB from a client that then half-closed and an upstream that read nothing, it used
+    0.14 s of CPU in 0.5 s here and all of it on Linux arm64. The end is a time only once no bytes are left to send,
+    and a case checks that such a direction, or one waiting to write, does not spin; at 1.5 MB, as the review had
+    it, the sockets to the upstream took all the bytes on Linux, and the spinning version passed there.
+- A shorter suite. Four cases took 14.5 of the suite's 38.5 to 38.8 s here, most of it waiting. The two trickle
+  cases run their TCP and HTTP halves at once, one paces 1536 bytes at 100 every 50 ms where it paced 3072 at 200
+  every 100, the request faults are delayed 150 ms where they were 300, and the case that a direction waiting to
+  write, or to end, does not spin runs its three proxies at once and measures each over 0.5 s where it measured 1 s,
+  with the bound on CPU halved too. A build without the guards that case checks uses 0.14 s of CPU in that time, and
+  the fixed one none. The four take 6.6 s, the suite 30 to 31.
+- A reset that waits for its bytes. A reset after bytes, by `--reset-after` over TCP or on an HTTP response or
+  request, came 15 ms after the last of them went into the socket, and dropped what the socket had yet to send, so a
+  reader that had not read for a while lost them. With a reset after 384 KB and a reader that waits 0.3 s, the
+  reader got its buffer and the reset: 4 to 6 KB on Linux arm64, and about 310 KB on macOS, which gives a reader
+  320 KB whatever it asks for. `socket.unacknowledged` says how many bytes the other end has not acknowledged, from
+  `SIOCOUTQ` on Linux and `SO_NWRITE` on macOS, and a reset now waits until none are, asking every 2 ms, for a second
+  at most. Windows does not say, and waits 15 ms as before. The reader now gets all 384 KB, each way, and one that
+  reads at once sees the reset 2.3 to 2.6 ms after the last byte, where it came 16 to 18 ms after (macOS, M3 Max,
+  against the build before, two runs of 20 each). A case checks the three, and the build before fails each, in four
+  runs of four on Linux arm64 and six of six here. It uses 384 KB because 64 KB fits in macOS's reader, and past
+  1 MB the proxy cannot put it all in its socket while the reader waits, so both builds passed; at 512 KB the build
+  before passed one run in four here.
+- Cases also run the matchers, actions and flags no case used, `--help`, pipelined requests and HTTP over IPv6; all
+  of it worked, and builds with planted bugs fail them. The suite kills the proxies a failed case leaves, as one held
+  the executable open on Windows, so that the next build could not write it. It has 52 cases, takes about 31 s here,
+  and passes here and on Windows 10, where the reset's case skips; those up to the reset's passed in Debian bullseye
+  containers on Linux arm64 and x86-64 too.
+
 ### The HTTP listener's failed accepts (2026-12-06, Apple M3 Max, macOS arm64, against 778e605b)
 
 - `http/listener` had the weakness that a second review of `fault-proxy` found in its acceptor. Both were reproduced

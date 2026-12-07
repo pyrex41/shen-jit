@@ -761,12 +761,15 @@ message waits in the socket until it is read.
 | `(socket.recv-from S N)`, `(socket.recv-from-into S B)`, `(socket.recv-from-string S N)` | Waits for a datagram, and gives `(@p Data Peer)`, with Data as `socket.recv`, `socket.recv-into` and `socket.recv-string` give it. One longer than N or B is cut to fit, and the rest is lost |
 | `(socket.readable? S Ms)` | Whether there is something to read, waiting that long at most |
 | `(socket.poll-many [[S Events] ...] Ms)` | Waits on several sockets, and gives `[[S Events] ...]` for those ready, in the same order |
+| `(socket.receive-buffer S Bytes)` | Lets the system hold that many bytes for S unread, past which UDP drops datagrams, and gives the size it then reports: Linux takes at most `net.core.rmem_max` and reports twice what it takes, and macOS refuses more than `kern.ipc.maxsockbuf` |
+| `(socket.unacknowledged S)` | How many bytes sent on S the other end has not acknowledged, those the system has yet to send among them, as before a reset, which drops them: `SIOCOUTQ` on Linux and `SO_NWRITE` on macOS. Windows does not say, and gives `[]` |
 | `(socket.shutdown S)`, `(socket.no-delay S)`, `(socket.reset S)`, `(socket.close S)` | Tells the other end nothing more will be sent, sends small writes at once, closes a connection at once with a reset, dropping what is unsent, and closes |
 
 A socket is an integer. Ctrl-C at the REPL ends a wait on one, and a kill reaches an isolate waiting on one. A send
 to a closed connection raises instead of ending the process. The comments at the top of the file list every function.
 Typed code can call those above but `socket.recv`, `socket.recv-into`, `socket.recv-from` and `socket.recv-from-into`,
-whose buffers have no Shen type, and sends strings: over TCP, bytes go through a socket endpoint.
+whose buffers have no Shen type, and `socket.unacknowledged`, which gives a number or `[]`, and sends strings: over
+TCP, bytes go through a socket endpoint.
 
 A datagram may be empty, and is still one. Its peer is an address as `socket.udp-resolve` gives, to answer with
 `socket.send-to`; IPv6 writes it as RFC 5952 does, with a zone as a number.
@@ -879,6 +882,9 @@ Each is in `example-apps/`, with a README and a test of its own, and in the rele
   into Datalog, matches calls with definitions, and answers which functions one reaches and which depend on it.
 - [`shen-git`](https://github.com/tizoc/shen-jit/blob/main/example-apps/shen-git/README.md) is a
   local command-line client using the Git library.
+- [`fault-proxy`](https://github.com/tizoc/shen-jit/blob/main/example-apps/fault-proxy/README.md): a local proxy that
+  injects faults into UDP datagrams, TCP streams and HTTP/1.1 requests and responses, from command-line flags or
+  the rules of a Shen scenario, logs what it does as JSON lines, and answers status and stop on a control port.
 
 Smaller examples are in `tools/`, each on the page of the libraries it uses.
 
@@ -1340,7 +1346,7 @@ Run `make deps-tree-sitter` once for the optional binding's pinned native test d
 | Target | What it does |
 | --- | --- |
 | `make test-core` | `test`, `test-jit`, `test-ops`, `test-kl`, `check-lowerer`, `check-generated`, `test-kernel`, `test-stlib`, `test-thorn`, `test-native`, `test-ffi`, `test-overrides`, `test-structs`, `test-isolates`, `test-modules`, `test-closed` and `test-typed` |
-| `make test-libs` | `test-buffer`, `test-bytes`, `test-layout`, `test-hyperloglog`, `test-json`, `test-io`, `test-net-udp`, `test-net-tcp`, `test-net-interface`, `test-net-clients`, `test-net-ipv6`, `test-net-multicast`, `test-fs`, `test-process`, `test-tree-sitter`, `test-http`, `test-datalog`, `test-curl`, `test-namespaces`, `test-parallel`, `test-shen-git`, `test-bignum`, `test-smt`, `test-prop`, `test-egraph`, `test-regex` and `test-codec` |
+| `make test-libs` | `test-buffer`, `test-bytes`, `test-layout`, `test-hyperloglog`, `test-json`, `test-io`, `test-net-udp`, `test-net-tcp`, `test-net-interface`, `test-net-clients`, `test-net-ipv6`, `test-net-multicast`, `test-fs`, `test-process`, `test-tree-sitter`, `test-http`, `test-datalog`, `test-curl`, `test-namespaces`, `test-parallel`, `test-shen-git`, `test-fault-proxy`, `test-bignum`, `test-smt`, `test-prop`, `test-egraph`, `test-regex` and `test-codec` |
 | `make test` | The runtime's unit tests |
 | `make test-jit`, `make test-ops` | The JIT and the instructions, on small programs |
 | `make test-kl` | The `eval-kl` cases, and the lowerer running inside Shen/JIT against its stage 0 output |
@@ -1381,6 +1387,7 @@ Run `make deps-tree-sitter` once for the optional binding's pinned native test d
 | `make test-curl` | Optional libcurl adapter, independent loopback HTTP/TLS fixtures, downloader, typing and images/GC; needs libcurl development headers, Python 3 and `openssl` |
 | `make test-fs` | Filesystem metadata, paths, bounded traversal, replacement, cleanup, typing, images/GC and the copy application; needs a C compiler and Python 3 |
 | `make test-shen-git` | The Git library through a typed client, and the `shen-git` client's repositories, patches, packs, modes and outcomes against Git; needs a C compiler, zlib's headers, Git 2.29 or newer and Python 3.8 or newer |
+| `make test-fault-proxy` | The `fault-proxy` example's faults, scenarios, logs, control port and stopping, against independent Python clients and upstreams; needs Python 3, and skips on a static build |
 | `make test-process` | Child lifecycle, argv/environment/cwd, bounded communication, pipelines, inheritance, typing, images/GC and streaming memory; needs a C compiler and Python 3 |
 | `make test-tree-sitter` | Tree/query snapshots, independent C/coordinate oracles, types, images/GC and bounded source facts; needs a C compiler, Python 3 and `make deps-tree-sitter` on shared-capable builds |
 | `make test-overrides` | Each kernel function that Shen/JIT replaces beside the kernel's own definition, over generated values, as compiled and through C |

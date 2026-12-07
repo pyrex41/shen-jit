@@ -37,6 +37,10 @@
 \\                        gives [[S Events] ...] for those ready, in the same order
 \\ socket.shutdown        tells the other end that nothing more will be sent
 \\ socket.no-delay        sends small writes at once
+\\ socket.receive-buffer  (socket.receive-buffer S Bytes) lets the system hold that many bytes for S
+\\                        unread, and gives the size it then reports
+\\ socket.unacknowledged  (socket.unacknowledged S), how many bytes sent on S the other end has not
+\\                        acknowledged, or [] where the system does not say, as on Windows
 \\ socket.reset           closes a connection at once with a reset, dropping what is unsent
 \\ socket.close           (socket.close S)
 \\
@@ -58,9 +62,10 @@
   (shadow close fail min port type)
   (export accept address address-host address-port address? by-os c-accept c-close c-poll c-recv
     c-send c-shutdown c-strerror close closing-on-error connect error-event hangup-event
-    invalid-event lib listen no-delay peer-gone? poll-many pollfd port readable-event readable? recv
+    invalid-event lib listen no-delay peer-gone? poll-many pollfd port readable-event readable?
+    receive-buffer recv
     recv-from recv-from-into recv-from-string recv-into recv-string reset send send-flags send-to
-    set-up shutdown type udp-bind udp-connect udp-resolve windows? writable-event)
+    set-up shutdown type udp-bind udp-connect udp-resolve unacknowledged windows? writable-event)
 
 (shen-jit.library lib ["libc.so.6" "libSystem.dylib" "ws2_32.dll"])
 
@@ -101,6 +106,7 @@
 (define-foreign c-setsockopt lib "setsockopt" ((type) int32 int32 bytes int32) --> int32)
 (define-foreign c-fcntl lib "fcntl" (int32 int32 int32) --> int32 (varargs 2))
 (define-foreign c-ioctlsocket lib "ioctlsocket" (int64 int32 bytes) --> int32)
+(define-foreign c-ioctl lib "ioctl" (int32 int64 bytes) --> int32 (varargs 2))
 (define-foreign c-poll lib (if (windows?) "WSAPoll" "poll") (bytes int64 int32) --> int32 blocking)
 (define-foreign c-strerror lib "strerror" (int32) --> string)
 
@@ -402,11 +408,14 @@
 
 \\ SOL_SOCKET and SO_ERROR
 (define pending-error
-  S -> (let Value (shen-jit.bytes 4)
-            Length (shen-jit.u32! (shen-jit.bytes 4) 0 4)
-         (if (< (c-getsockopt S (by-os 1 65535 65535) (by-os 4 4103 4103) Value Length) 0)
-             (fail "getsockopt")
-             (shen-jit.u32 Value 0))))
+  S -> (get-option S (by-os 1 65535 65535) (by-os 4 4103 4103)))
+
+(define get-option
+  S Level Name -> (let Value (shen-jit.bytes 4)
+                       Length (shen-jit.u32! (shen-jit.bytes 4) 0 4)
+                    (if (< (c-getsockopt S Level Name Value Length) 0)
+                        (fail "getsockopt")
+                        (shen-jit.u32 Value 0))))
 
 \\ ---------------------------------------------------------------------------
 \\ Servers.
@@ -679,6 +688,29 @@
 (define no-delay
   S -> (do (set-option S 6 1 1) true))
 
+\\ SOL_SOCKET and SO_RCVBUF: how many bytes the system may hold for S unread, past which UDP drops
+\\ what comes and TCP holds the sender back. It gives the size the system then reports: Linux caps
+\\ what it takes at net.core.rmem_max and reports twice that, for its own bookkeeping, and macOS
+\\ refuses more than kern.ipc.maxsockbuf allows.
+(define receive-buffer
+  S Bytes -> (if (and (whole? Bytes) (< Bytes 2147483648))
+                 (do (set-option S (by-os 1 65535 65535) (by-os 8 4098 4098) Bytes)
+                     (get-option S (by-os 1 65535 65535) (by-os 8 4098 4098)))
+                 (error "socket: a buffer size must be a whole number below 2^31")))
+
+\\ How many bytes written to S the other end has not acknowledged, those the system has yet to send
+\\ among them: from the ioctl SIOCOUTQ on Linux, write_seq less snd_una, and on macOS what the send
+\\ buffer holds, SOL_SOCKET and SO_NWRITE, from which bytes go as they are acknowledged. Windows
+\\ does not say.
+(define unacknowledged
+  S -> (let Os (value *os*)
+         (cases (= Os "Linux") (let Count (shen-jit.bytes 4)
+                                 (if (< (c-ioctl S 21521 Count) 0)
+                                     (fail "ioctl")
+                                     (shen-jit.u32 Count 0)))
+                (= Os "macOS") (get-option S 65535 4132)
+                true [])))
+
 \\ SOL_SOCKET and SO_LINGER, on and with a time of 0, so that closing resets the connection and
 \\ drops what is unsent. struct linger is two ints, and on Windows two u_shorts. A socket is
 \\ closed even when that fails.
@@ -706,6 +738,7 @@
 (declare reset [number --> boolean])
 (declare shutdown [number --> boolean])
 (declare no-delay [number --> boolean])
+(declare receive-buffer [number --> [number --> number]])
 (declare readable? [number --> [number --> boolean]])
 (declare peer-gone? [number --> boolean])
 (declare readable-event [--> number])

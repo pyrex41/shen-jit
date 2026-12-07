@@ -11,8 +11,8 @@
   (use socket)
   (import struct defstruct)
   (externals [any c2u client->upstream control down ended idle-ms killed listen log
-    max-buffer max-connections normal object quiet ready rules seed shutdown-grace
-    skip stdout timeout u2c upstream upstream->client])
+    max-buffer max-connections max-head normal object quiet ready rules seed shutdown-grace
+    skip stdin-stop stdout timeout u2c upstream upstream->client])
 
 (define chan-ready?
   R -> (not (= (channel.wait-any [R] 0) [timeout])))
@@ -25,150 +25,143 @@
 \\ Dedicated acceptor isolates (front listener and optional control listener).
 
 (define accept-worker
-  [Listener Tag Out] ->
-    (trap-error (accept-loop Listener Tag Out)
-      (/. E (if (= (error-to-string E) "killed")
-                true
-                (safe-send-chan Out [accept-error Tag (error-to-string E)])))))
+  [Listener Tag Out] -> (accept-loop Listener Tag Out (channel.new 1) ""))
 
 \\ What a control connection asks is read here, so that one that sends nothing holds up neither
-\\ the supervisor nor the traffic.
+\\ the supervisor nor the traffic. An error ends no acceptor: a peer that reset before it was
+\\ accepted or set up, or no descriptor left. It is reported once until an accept succeeds. A peer
+\\ that went away is passed over at once; when accept fails otherwise, as out of descriptors or
+\\ memory, which takes a while to change, the next try waits 100 ms.
 (define accept-loop
-  Listener Tag Out ->
-    (let Peer (socket.accept Listener)
-         Msg (if (= Tag ctrl) [ctrl Peer (control-request Peer)] [front Peer])
-      (do (socket.closing-on-error Peer (freeze (channel.send Out Msg)))
-          (accept-loop Listener Tag Out))))
+  Listener Tag Out Pause Last ->
+    (let Got (trap-error (accept-next Listener) (/. E [failed -2 (error-to-string E)]))
+      (cases (= (hd Got) accepted)
+               (let Peer (hd (tl Got))
+                    Msg (if (= Tag ctrl) [ctrl Peer (control-request Peer)] [front Peer])
+                 (do (socket.closing-on-error Peer (freeze (channel.send Out Msg)))
+                     (accept-loop Listener Tag Out Pause "")))
+             true
+               (let Code (hd (tl Got))
+                    Text (hd (tl (tl Got)))
+                 (if (= Text "killed")
+                     true
+                     (do (if (= Text Last) true (channel.send Out [accept-error Tag Text]))
+                         (if (or (= Code -1) (socket.peer-gone? Code)) true (channel.wait-any [Pause] 100))
+                         (accept-loop Listener Tag Out Pause Text)))))))
+
+\\ [accepted S], or [failed Code Text] with accept's errno, -1 for a socket that it gave but that
+\\ could not be set up, as macOS gives one whose peer has reset, and which the next accept does not
+\\ see either.
+(define accept-next
+  Listener -> (let S (socket.c-accept Listener [] [])
+                (cases (>= S 0) (trap-error [accepted (socket.set-up S)] (/. E [failed -1 (error-to-string E)]))
+                       (again?) (do (socket.readable? Listener 100) (accept-next Listener))
+                       true (let Code (shen-jit.errno)
+                              [failed Code (socket-error-text "accept" Code)]))))
 
 \\ ---------------------------------------------------------------------------
-\\ Per-direction stream state inside a connection isolate.
+\\ Per-direction stream state inside a connection isolate. Buf holds [Due Chunk] for each chunk read
+\\ and not yet sent, Due when the delay lets it go: the delay holds each byte for as long, so that it
+\\ is the link's latency, and the end of the stream after them.
 
 (defstruct tcp-dir
   src
   dst
-  delay-ms
-  trickle-bytes
-  trickle-ms
-  close-after
-  reset-after
-  corrupts
+  faults
   max-buffer
   (mutable eof-read)
   (mutable eof-sent)
   (mutable cap-reset)
   (mutable reset-pending)
   (mutable reset-due-ms)
+  (mutable end-due-ms)
+  (mutable error)
   (mutable bytes-in)
   (mutable bytes-out)
   (mutable buf)
   (mutable buf-bytes)
   (mutable want-write)
-  (mutable next-write-ms)
-  (mutable delay-armed))
+  (mutable next-write-ms))
 
 (define make-tcp-dir
-  Src Dst [DelayMs TBytes TMs CloseN ResetN Corrupts _ _] MaxBuf ->
+  Src Dst Plan MaxBuf ->
     (:tcp-dir
       src <- Src
       dst <- Dst
-      delay-ms <- DelayMs
-      trickle-bytes <- TBytes
-      trickle-ms <- TMs
-      close-after <- CloseN
-      reset-after <- ResetN
-      corrupts <- Corrupts
+      faults <- (make-faults Plan)
       max-buffer <- MaxBuf
       eof-read <- false
       eof-sent <- false
       cap-reset <- false
       reset-pending <- false
       reset-due-ms <- 0
+      end-due-ms <- 0
+      error <- []
       bytes-in <- 0
       bytes-out <- 0
       buf <- []
       buf-bytes <- 0
       want-write <- false
-      next-write-ms <- 0
-      delay-armed <- false))
-
-\\ Apply stream-offset byte corruptions to a newly read chunk covering [StartOff, StartOff + Len).
-(define apply-stream-corrupts
-  Chunk _ _ [] -> Chunk
-  Chunk StartOff Len [[At Val] | Rest] ->
-    (do (if (and (>= At StartOff) (< At (+ StartOff Len)))
-            (shen-jit.u8! Chunk (- At StartOff) Val)
-            Chunk)
-        (apply-stream-corrupts Chunk StartOff Len Rest)))
+      next-write-ms <- 0))
 
 (define append-chunk
   [] Chunk -> [Chunk]
   [H | Rest] Chunk -> [H | (append-chunk Rest Chunk)])
 
-\\ Compute effective byte cap for this direction: [Kind Limit] where Kind is reset, close, or none.
-(define dir-byte-cap
-  D -> (let RN (tcp-dir.reset-after D)
-            CN (tcp-dir.close-after D)
-         (cond ((and (not (empty? RN)) (not (empty? CN)))
-                 (if (<= RN CN) [reset RN] [close CN]))
-               ((not (empty? RN)) [reset RN])
-               ((not (empty? CN)) [close CN])
-               (true [none 0]))))
-
 \\ Read non-blocking from D.src into Scratch, apply corruptions and close/reset caps.
-\\ Returns true on normal progress/EOF/EAGAIN, false on hard peer error.
+\\ Returns true on normal progress/EOF/EAGAIN, false on hard peer error, which D keeps as
+\\ [src Code].
 (define dir-read-once
   D Scratch Now ->
     (if (or (tcp-dir.eof-read D) (>= (tcp-dir.buf-bytes D) (tcp-dir.max-buffer D)))
         true
         (let Got (socket.c-recv (tcp-dir.src D) Scratch 16384 0)
           (cond ((> Got 0) (dir-ingest D Scratch Got Now))
-                ((= Got 0) (do (tcp-dir.eof-read-> D true) true))
+                ((= Got 0) (do (tcp-dir.eof-read-> D true)
+                               (tcp-dir.end-due-ms-> D (+ Now (faults.delay-ms (tcp-dir.faults D))))
+                               true))
                 ((again?) true)
-                (true (do (tcp-dir.eof-read-> D true) false))))))
+                (true (do (tcp-dir.error-> D [src (shen-jit.errno)])
+                          (tcp-dir.eof-read-> D true)
+                          false))))))
 
 (define dir-ingest
   D Scratch Got Now ->
-    (let Cap (dir-byte-cap D)
-         Kind (hd Cap)
-         Limit (hd (tl Cap))
+    (let F (tcp-dir.faults D)
          InBefore (tcp-dir.bytes-in D)
-         Take (if (= Kind none)
-                  Got
-                  (let Rem (- Limit InBefore)
-                    (if (<= Rem 0) 0 (if (< Got Rem) Got Rem))))
-         HitCap (and (not (= Kind none)) (>= (+ InBefore Take) Limit))
+         Take (cap-room F InBefore Got)
       (do (if (> Take 0)
               (let Chunk (shen-jit.copy-bytes (shen-jit.bytes Take) 0 Scratch 0 Take)
-                   _ (apply-stream-corrupts Chunk InBefore Take (tcp-dir.corrupts D))
+                   _ (apply-stream-corrupts Chunk InBefore Take (faults.corrupts F))
                 (do (tcp-dir.bytes-in-> D (+ InBefore Take))
-                    (tcp-dir.buf-> D (append-chunk (tcp-dir.buf D) Chunk))
-                    (tcp-dir.buf-bytes-> D (+ (tcp-dir.buf-bytes D) Take))
-                    (if (and (not (tcp-dir.delay-armed D)) (> (tcp-dir.delay-ms D) 0))
-                        (do (tcp-dir.delay-armed-> D true)
-                            (tcp-dir.next-write-ms-> D (+ Now (tcp-dir.delay-ms D))))
-                        true)))
+                    (tcp-dir.buf-> D (append-chunk (tcp-dir.buf D) [(+ Now (faults.delay-ms F)) Chunk]))
+                    (tcp-dir.buf-bytes-> D (+ (tcp-dir.buf-bytes D) Take))))
               true)
-          (if HitCap
+          (if (cap-reached? F (+ InBefore Take))
               (do (tcp-dir.eof-read-> D true)
-                  (if (= Kind reset) (tcp-dir.cap-reset-> D true) true))
+                  (if (cap-reset? F) (tcp-dir.cap-reset-> D true) true))
               true)
           true)))
 
-\\ Flush pending bytes from D.buf to D.dst honoring delay-ms and trickle timing.
+\\ Flush pending bytes from D.buf to D.dst as each chunk's due time and the trickle let them.
 \\ Returns true normally, false on hard write error.
 (define dir-flush
   D Now ->
     (do (tcp-dir.want-write-> D false)
         (let Ok (dir-flush-loop D Now)
+          \\ A source that broke sends no FIN: the connection ends with a reset.
           (do (if (and Ok
                        (empty? (tcp-dir.buf D))
                        (tcp-dir.eof-read D)
+                       (empty? (tcp-dir.error D))
                        (not (tcp-dir.eof-sent D))
-                       (not (tcp-dir.reset-pending D)))
+                       (not (tcp-dir.reset-pending D))
+                       (>= Now (tcp-dir.end-due-ms D)))
                   (if (tcp-dir.cap-reset D)
                       (do (tcp-dir.reset-pending-> D true)
-                          \\ Allow loopback kernel delivery of already-written bytes before RST.
-                          (tcp-dir.reset-due-ms-> D (if (= (tcp-dir.bytes-out D) 0) Now (+ Now 15))))
+                          (tcp-dir.reset-due-ms-> D (if (= (tcp-dir.bytes-out D) 0)
+                                                        Now
+                                                        (reset-deadline (tcp-dir.dst D) Now))))
                       (do (trap-error (socket.shutdown (tcp-dir.dst D)) (/. E skip))
                           (tcp-dir.eof-sent-> D true)))
                   true)
@@ -178,52 +171,52 @@
   D Now ->
     (let Buf (tcp-dir.buf D)
       (cond ((empty? Buf) true)
-            ((< Now (tcp-dir.next-write-ms D)) true)
+            ((< Now (hd (hd Buf))) (do (tcp-dir.next-write-ms-> D (hd (hd Buf))) true))
             (true
-              (let Head (hd Buf)
-                   HLen (shen-jit.bytes-length Head)
-                   TBytes (tcp-dir.trickle-bytes D)
-                   Want (if (and (> TBytes 0) (< TBytes HLen)) TBytes HLen)
-                   Sent (socket.c-send (tcp-dir.dst D) Head Want (socket.send-flags))
-                (cond ((> Sent 0)
-                        (let RestBuf (if (= Sent HLen)
-                                         (tl Buf)
-                                         [(shen-jit.copy-bytes (shen-jit.bytes (- HLen Sent)) 0 Head Sent (- HLen Sent))
-                                          | (tl Buf)])
-                          (do (tcp-dir.buf-> D RestBuf)
-                              (tcp-dir.buf-bytes-> D (- (tcp-dir.buf-bytes D) Sent))
-                              (tcp-dir.bytes-out-> D (+ (tcp-dir.bytes-out D) Sent))
-                              (if (> TBytes 0)
-                                  (do (tcp-dir.next-write-ms-> D (+ Now (tcp-dir.trickle-ms D)))
-                                      (if (= (tcp-dir.trickle-ms D) 0)
-                                          (dir-flush-loop D Now)
-                                          true))
-                                  (dir-flush-loop D Now)))))
-                      ((= Sent 0)
-                        (do (tcp-dir.want-write-> D true) true))
-                      ((again?)
-                        (do (tcp-dir.want-write-> D true) true))
-                      (true
-                        (do (tcp-dir.buf-> D [])
-                            (tcp-dir.buf-bytes-> D 0)
-                            (tcp-dir.eof-read-> D true)
-                            (tcp-dir.eof-sent-> D true)
-                            false))))))))
+              (let Allow (allowance (tcp-dir.faults D) Now)
+                (if (= Allow 0)
+                    (do (tcp-dir.next-write-ms-> D (next-allowed (tcp-dir.faults D)))
+                        true)
+                    (dir-send-head D Buf Allow Now)))))))
 
-\\ Check zero-byte immediate close-after / reset-after at connection start.
+\\ Sends what Allow lets go of Buf's first chunk, then goes on with the rest.
+(define dir-send-head
+  D Buf Allow Now ->
+    (let Due (hd (hd Buf))
+         Head (hd (tl (hd Buf)))
+         HLen (shen-jit.bytes-length Head)
+         Want (if (and (> Allow 0) (< Allow HLen)) Allow HLen)
+         Sent (socket.c-send (tcp-dir.dst D) Head Want (socket.send-flags))
+      (cond ((> Sent 0)
+              (let RestBuf (if (= Sent HLen)
+                               (tl Buf)
+                               [[Due (shen-jit.copy-bytes (shen-jit.bytes (- HLen Sent)) 0 Head Sent (- HLen Sent))]
+                                | (tl Buf)])
+                (do (tcp-dir.buf-> D RestBuf)
+                    (tcp-dir.buf-bytes-> D (- (tcp-dir.buf-bytes D) Sent))
+                    (tcp-dir.bytes-out-> D (+ (tcp-dir.bytes-out D) Sent))
+                    (spent (tcp-dir.faults D) Sent)
+                    (dir-flush-loop D Now))))
+            ((= Sent 0)
+              (do (tcp-dir.want-write-> D true) true))
+            ((again?)
+              (do (tcp-dir.want-write-> D true) true))
+            (true
+              (do (tcp-dir.error-> D [dst (shen-jit.errno)])
+                  (tcp-dir.buf-> D [])
+                  (tcp-dir.buf-bytes-> D 0)
+                  (tcp-dir.eof-read-> D true)
+                  (tcp-dir.eof-sent-> D true)
+                  false)))))
+
+\\ A zero-byte close-after or reset-after ends the direction at once, or after its delay.
 (define dir-init-zero-cap
   D Now ->
-    (let Cap (dir-byte-cap D)
-         Kind (hd Cap)
-         Limit (hd (tl Cap))
-      (if (and (not (= Kind none)) (= Limit 0))
+    (let F (tcp-dir.faults D)
+      (if (cap-reached? F 0)
           (do (tcp-dir.eof-read-> D true)
-              (if (= Kind reset)
-                  (do (tcp-dir.cap-reset-> D true)
-                      (tcp-dir.reset-pending-> D true)
-                      (tcp-dir.reset-due-ms-> D Now))
-                  (do (trap-error (socket.shutdown (tcp-dir.dst D)) (/. E skip))
-                      (tcp-dir.eof-sent-> D true))))
+              (tcp-dir.cap-reset-> D (cap-reset? F))
+              (tcp-dir.end-due-ms-> D (+ Now (faults.delay-ms F))))
           true)))
 
 (define dir-next-timer
@@ -233,11 +226,17 @@
                     (tcp-dir.reset-due-ms D)
                     Best)
                 Best)
-      (if (and (cons? (tcp-dir.buf D)) (> (tcp-dir.next-write-ms D) 0))
-          (if (or (empty? B1) (< (tcp-dir.next-write-ms D) B1))
-              (tcp-dir.next-write-ms D)
-              B1)
-          B1)))
+         \\ A direction waiting for its socket to take more waits for poll, not for a time.
+         B2 (if (and (cons? (tcp-dir.buf D)) (not (tcp-dir.want-write D)) (> (tcp-dir.next-write-ms D) 0))
+                (if (or (empty? B1) (< (tcp-dir.next-write-ms D) B1))
+                    (tcp-dir.next-write-ms D)
+                    B1)
+                B1)
+      \\ The end follows the bytes, so it is a time only once none are left to send.
+      (if (and (empty? (tcp-dir.buf D)) (tcp-dir.eof-read D) (not (tcp-dir.eof-sent D))
+               (not (tcp-dir.reset-pending D)) (> (tcp-dir.end-due-ms D) 0))
+          (if (or (empty? B2) (< (tcp-dir.end-due-ms D) B2)) (tcp-dir.end-due-ms D) B2)
+          B2)))
 
 (define tcp-poll-entries
   ClientSock UpSock C2U U2C ->
@@ -252,14 +251,16 @@
          E1 (if (> UEv 0) [[UpSock UEv]] [])
       (if (> CEv 0) [[ClientSock CEv] | E1] E1)))
 
+\\ A reset waiting for what went before it to reach the other end asks again every 2 ms.
 (define tcp-worker-timeout
   C2U U2C Now ->
     (let Due (dir-next-timer U2C (dir-next-timer C2U []))
+         Most (if (or (tcp-dir.reset-pending C2U) (tcp-dir.reset-pending U2C)) 2 50)
       (if (empty? Due)
-          50
+          Most
           (let Diff (- Due Now)
             (cases (<= Diff 0) 0
-                   (> Diff 50) 50
+                   (> Diff Most) Most
                    true Diff)))))
 
 (define tcp-dispatch-poll
@@ -278,37 +279,56 @@
           (tcp-dispatch-poll ClientSock UpSock C2U U2C Scratch Rest Now)
           false)))
 
-\\ The socket a direction's reset-after resets, when it is due: the one its stream goes to, as that
-\\ is the side that reads a stream cut short. [] for none.
-(define due-reset
-  C2U U2C Now -> (cases (reset-due? C2U Now) (tcp-dir.dst C2U)
-                        (reset-due? U2C Now) (tcp-dir.dst U2C)
-                        true []))
+\\ Whether a reset-after is due in either direction. It resets both sides, as an abort does: the
+\\ side a stream goes to reads it cut short, and the other cannot go on.
+(define due-reset?
+  C2U U2C Now -> (or (reset-due? C2U Now) (reset-due? U2C Now)))
 
+\\ A reset is due once what went before it has reached the other end, or at its deadline.
 (define reset-due?
-  D Now -> (and (tcp-dir.reset-pending D) (>= Now (tcp-dir.reset-due-ms D))))
+  D Now -> (and (tcp-dir.reset-pending D)
+                (or (>= Now (tcp-dir.reset-due-ms D))
+                    (acknowledged? (tcp-dir.dst D)))))
 
 (define conn-outcome
-  Reason C2U U2C ResetSock -> [Reason (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) ResetSock])
+  Reason C2U U2C Reset? -> [Reason (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) Reset?])
+
+\\ A side that breaks, as by a reset, is passed on as a reset to the other: client_reset when the
+\\ client's side broke, upstream_reset for the upstream's, or error for another error.
+(define broken-outcome
+  C2U U2C -> (let Side (broken-side C2U U2C)
+                  Code (hd (tl Side))
+               (conn-outcome (cases (not (reset-error? Code)) "error"
+                                    (= (hd Side) client) "client_reset"
+                                    true "upstream_reset")
+                             C2U U2C true)))
+
+\\ [Side Code] of the error that ended the connection: the side whose socket failed, and its errno.
+(define broken-side
+  C2U U2C -> (broken-side-of (tcp-dir.error C2U) (tcp-dir.error U2C)))
+
+(define broken-side-of
+  [src Code] _ -> [client Code]
+  [dst Code] _ -> [upstream Code]
+  _ [src Code] -> [upstream Code]
+  _ [dst Code] -> [client Code]
+  _ _ -> [client 0])
 
 \\ Main 2-socket loop inside the connection isolate.
-\\ Returns [Reason C2UBytes U2CBytes ResetSock], ResetSock the socket to reset or [].
+\\ Returns [Reason C2UBytes U2CBytes Reset?], Reset? whether both sockets end with a reset.
 (define tcp-conn-loop
   ClientSock UpSock C2U U2C Scratch StopRecv ->
     (if (chan-ready? StopRecv)
-        (conn-outcome "stopped" C2U U2C [])
+        (conn-outcome "stopped" C2U U2C false)
         (let Now (clock.monotonic)
-             Due (due-reset C2U U2C Now)
-          (cond ((not (empty? Due)) (conn-outcome "reset" C2U U2C Due))
+          (cond ((due-reset? C2U U2C Now) (conn-outcome "reset" C2U U2C true))
                 (true
                   (let Ok1 (dir-flush C2U Now)
                        Ok2 (dir-flush U2C Now)
-                       Due2 (due-reset C2U U2C Now)
-                    (cond ((not (empty? Due2)) (conn-outcome "reset" C2U U2C Due2))
+                    (cond ((due-reset? C2U U2C Now) (conn-outcome "reset" C2U U2C true))
                           ((and (tcp-dir.eof-sent C2U) (tcp-dir.eof-sent U2C))
-                            (conn-outcome "closed" C2U U2C []))
-                          ((not (and Ok1 Ok2))
-                            (conn-outcome "error" C2U U2C []))
+                            (conn-outcome "closed" C2U U2C false))
+                          ((not (and Ok1 Ok2)) (broken-outcome C2U U2C))
                           (true
                             (let Entries (tcp-poll-entries ClientSock UpSock C2U U2C)
                                  Timeout (tcp-worker-timeout C2U U2C Now)
@@ -322,18 +342,19 @@
                                         (tcp-conn-loop ClientSock UpSock C2U U2C Scratch StopRecv)
                                         (do (dir-flush C2U After)
                                             (dir-flush U2C After)
-                                            (conn-outcome "closed" C2U U2C []))))))))))))))
+                                            (broken-outcome C2U U2C))))))))))))))
 
 \\ Ends with [conn-done ConnId Reason Reset? Fields] to the supervisor, Fields the JSON log's.
 (define tcp-connection-worker
   [ConnId ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf EventOut StopRecv] ->
     (let Done (trap-error
                 (let Outcome (tcp-run-connection ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StopRecv)
-                  [conn-done ConnId (hd Outcome) (not (empty? (hd (tl (tl (tl Outcome))))))
+                  [conn-done ConnId (hd Outcome) (hd (tl (tl (tl Outcome))))
                    [["bytes_c2u" (hd (tl Outcome))] ["bytes_u2c" (hd (tl (tl Outcome)))]]])
-                (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
-                          [conn-done ConnId "error" false
-                           [["bytes_c2u" 0] ["bytes_u2c" 0] ["error" (error-to-string E)]]])))
+                \\ tcp-run-connection has closed both sockets: closing the client's again could
+                \\ close a connection another isolate has accepted since, under the same number.
+                (/. E [conn-done ConnId "error" false
+                       [["bytes_c2u" 0] ["bytes_u2c" 0] ["error" (error-to-string E)]]]))
       (do (trap-error (channel.close StopRecv) (/. E skip))
           (safe-send-chan EventOut Done)
           true)))
@@ -353,17 +374,16 @@
                    _ (dir-init-zero-cap C2U Now)
                    _ (dir-init-zero-cap U2C Now)
                    Outcome (tcp-conn-loop ClientSock UpSock C2U U2C Scratch StopRecv)
-                   ResetSock (hd (tl (tl (tl Outcome))))
-                (do (end-socket ClientSock ResetSock)
-                    (end-socket UpSock ResetSock)
+                   Reset? (hd (tl (tl (tl Outcome))))
+                (do (end-socket ClientSock Reset?)
+                    (end-socket UpSock Reset?)
                     Outcome))))
         (freeze
           (do (trap-error (socket.close UpSock) (/. E skip))
               (trap-error (socket.close ClientSock) (/. E skip)))))))
 
-\\ Closes S, with a reset when it is the one reset-after resets.
 (define end-socket
-  S ResetSock -> (trap-error (if (= S ResetSock) (socket.reset S) (socket.close S)) (/. E skip)))
+  S Reset? -> (trap-error (if Reset? (socket.reset S) (socket.close S)) (/. E skip)))
 
 \\ The plans of a new connection's directions, from the rules, in the main isolate.
 (define spawn-tcp-worker
@@ -381,9 +401,6 @@
       (isolate.spawn tcp-connection-worker
         [ConnId ClientSock (sup.upstream-host St) (sup.upstream-port St) C2UPlan U2CPlan
          (sup.max-buffer St) (sup.event-sender St) (channel.give StopRecv)])))
-
-(define plan-label
-  Plan -> (hd (tl (tl (tl (tl (tl (tl Plan))))))))
 
 \\ ---------------------------------------------------------------------------
 \\ Main isolate supervisor of TCP and HTTP connections, over channel.wait-any on the acceptors,
@@ -416,6 +433,8 @@
   max-head
   max-buffer
   shutdown-grace
+  idle-ms
+  stdin
   (mutable connections)
   (mutable stopping)
   (mutable accepted)
@@ -467,14 +486,20 @@
              _ (sup.accepted-> St ConnId)
              StopRecv (socket.closing-on-error ClientSock (freeze (channel.new 1)))
              StopSender (channel.sender StopRecv)
+             DrainRecv (if (= (sup.protocol St) "tcp")
+                           []
+                           (socket.closing-on-error ClientSock (freeze (channel.new 1))))
+             DrainSender (if (empty? DrainRecv) [] (channel.sender DrainRecv))
              Iso (shen-jit.on-error
                    (freeze (socket.closing-on-error ClientSock
                              (freeze (if (= (sup.protocol St) "tcp")
                                          (spawn-tcp-worker St ConnId ClientSock StopRecv)
-                                         (spawn-http-worker St ConnId ClientSock StopRecv)))))
-                   (freeze (trap-error (channel.close StopRecv) (/. E skip))))
+                                         (spawn-http-worker St ConnId ClientSock StopRecv DrainRecv)))))
+                   (freeze (do (trap-error (channel.close StopRecv) (/. E skip))
+                               (if (empty? DrainRecv) true
+                                   (trap-error (channel.close DrainRecv) (/. E skip))))))
              Mon (isolate.monitor Iso)
-             Cs [[Iso Mon StopSender ConnId] | (sup.connections St)]
+             Cs [[Iso Mon StopSender DrainSender ConnId] | (sup.connections St)]
           (do (sup.connections-> St Cs)
               (if (> (length Cs) (sup.peak St)) (sup.peak-> St (length Cs)) true)))))
 
@@ -496,6 +521,8 @@
 (define handle-ctrl
   St (with-externals [ok] [ok [ctrl Peer Line]]) ->
     (if (answer-control Peer Line (sup-status St)) (sup.stopping-> St true) true)
+  St (with-externals [ok] [ok [accept-error _ Err]]) ->
+    (sup-log St [["event" "accept_error"] ["protocol" "control"] ["error" Err]])
   _ _ -> true)
 
 (define handle-event
@@ -532,14 +559,15 @@
 
 (define reap-conn-list
   _ [] Live -> (reverse Live)
-  St [[Iso Mon StopSender ConnId] | Rest] Live ->
+  St [[Iso Mon StopSender DrainSender ConnId] | Rest] Live ->
     (if (chan-ready? Mon)
         (do (trap-error (channel.receive Mon) (/. E skip))
             (trap-error (channel.close Mon) (/. E skip))
             (trap-error (channel.close StopSender) (/. E skip))
+            (if (empty? DrainSender) true (trap-error (channel.close DrainSender) (/. E skip)))
             (sup.completed-> St (+ 1 (sup.completed St)))
             (reap-conn-list St Rest Live))
-        (reap-conn-list St Rest [[Iso Mon StopSender ConnId] | Live])))
+        (reap-conn-list St Rest [[Iso Mon StopSender DrainSender ConnId] | Live])))
 
 (define monitors
   St -> (map (/. C (hd (tl C))) (sup.connections St)))
@@ -554,10 +582,14 @@
             (drain-connections-mail St)
             (drain-running St (sup.ctrl-ch St) (/. M (handle-ctrl St M)))
             (drain-running St (sup.accept-ch St) (/. M (handle-accept St M)))
+            (if (or (stdin-ended? (sup.stdin St)) (log-broken? (sup.logger St)))
+                (sup.stopping-> St true)
+                true)
             (if (sup.stopping St)
                 (sup-shutdown St)
                 (do (channel.wait-any (channels [(sup.ctrl-ch St) (sup.rpc-ch St) (sup.accept-ch St)
-                                                 (sup.event-ch St) | (monitors St)])
+                                                 (sup.event-ch St) (stdin-channel (sup.stdin St))
+                                                 | (monitors St)])
                                       100)
                     (supervise St)))))
 
@@ -575,34 +607,39 @@
   (with-externals [ok] [ok [_ Peer | _]]) -> (trap-error (socket.close Peer) (/. E skip))
   _ -> true)
 
+\\ Stops taking connections, then gives those open the grace to end: an HTTP connection ends at its
+\\ next request, or as it waits for one, and a TCP one as either side ends it. Those left are then
+\\ stopped, and those that do not stop within a second killed.
 (define sup-shutdown
   St ->
     (do (stop-acceptor (sup.accept-iso St) (sup.accept-mon St) (sup.accept-ch St) (sup.front-sock St))
         (stop-acceptor (sup.ctrl-iso St) (sup.ctrl-mon St) (sup.ctrl-ch St) (sup.control-sock St))
+        (end-stdin-watch (sup.stdin St))
+        (map (/. C (let Drain (hd (tl (tl (tl C))))
+                     (if (empty? Drain) true (trap-error (channel.close Drain) (/. E skip)))))
+             (sup.connections St))
+        (wait-conns St (+ (clock.monotonic) (sup.shutdown-grace St)))
         (map (/. C (trap-error (channel.close (hd (tl (tl C)))) (/. E skip))) (sup.connections St))
-        (drain-conns St (+ (clock.monotonic) (sup.shutdown-grace St)))
+        (wait-conns St (+ (clock.monotonic) 1000))
+        (map (/. C (trap-error (isolate.kill (hd C)) (/. E skip))) (sup.connections St))
+        (wait-killed St (+ (clock.monotonic) 2000))
         (drain (sup.event-ch St) (/. M (handle-event St M)))
         (if (empty? (sup.rpc-ch St)) true (trap-error (channel.close (sup.rpc-ch St)) (/. E skip)))
         (trap-error (channel.close (sup.event-ch St)) (/. E skip))
         (trap-error (logger-close (sup.logger St)) (/. E skip))
         (sup-status St)))
 
-\\ Waits for the connections to end, answering what they ask meanwhile, and kills those left at
-\\ Deadline.
-(define drain-conns
+\\ Waits for the connections to end, until Deadline, answering what they ask meanwhile.
+(define wait-conns
   St Deadline ->
     (do (reap-conns St)
         (drain-connections-mail St)
-        (if (empty? (sup.connections St))
-            true
-            (let Now (clock.monotonic)
-              (if (>= Now Deadline)
-                  (do (map (/. C (trap-error (isolate.kill (hd C)) (/. E skip))) (sup.connections St))
-                      (wait-killed St (+ Now 2000)))
-                  (let Left (- Deadline Now)
-                    (do (channel.wait-any (channels [(sup.rpc-ch St) (sup.event-ch St) | (monitors St)])
-                                          (if (> Left 50) 50 Left))
-                        (drain-conns St Deadline))))))))
+        (let Left (- Deadline (clock.monotonic))
+          (if (or (empty? (sup.connections St)) (<= Left 0))
+              true
+              (do (channel.wait-any (channels [(sup.rpc-ch St) (sup.event-ch St) | (monitors St)])
+                                    (if (> Left 50) 50 Left))
+                  (wait-conns St Deadline))))))
 
 (define wait-killed
   St Deadline ->
@@ -629,9 +666,11 @@
          FrontSock (socket.listen (hd LP) (hd (tl LP)))
          ListenStr (format-host-port (hd LP) (socket.port FrontSock))
          UpStr (format-host-port (hd UP) (hd (tl UP)))
+         UpHost (closing-all-on-error [FrontSock] (freeze (upstream-numeric (hd UP) (hd (tl UP)))))
          Ctrl (open-control Opts FrontSock)
          CtrlSock (hd Ctrl)
          Logger (open-log Opts [FrontSock CtrlSock])
+         Stdin (closing-all-on-error [FrontSock CtrlSock] (freeze (watch-stdin Opts)))
          AcceptCh (channel.new 64)
          EventCh (channel.new (+ 16 (* 2 MaxConns)))
          RpcCh (if (= Proto "http") (channel.new (+ 16 (* 2 MaxConns))) [])
@@ -642,7 +681,7 @@
               protocol <- Proto
               listen-str <- ListenStr
               upstream-str <- UpStr
-              upstream-host <- (hd UP)
+              upstream-host <- UpHost
               upstream-port <- (hd (tl UP))
               front-sock <- FrontSock
               control-sock <- CtrlSock
@@ -665,6 +704,8 @@
               max-head <- (opt-get max-head Opts 65536)
               max-buffer <- (opt-get max-buffer Opts 262144)
               shutdown-grace <- (opt-get shutdown-grace Opts 1000)
+              idle-ms <- (opt-get idle-ms Opts 60000)
+              stdin <- Stdin
               connections <- []
               stopping <- false
               accepted <- 0

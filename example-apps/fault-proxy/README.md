@@ -63,14 +63,19 @@ CLI flags for `udp`:
 | `--max-sessions N` | Max active client sessions before LRU eviction (default `256`) |
 | `--idle-ms N` | Evict idle client sessions after `N` ms (default `30000`) |
 | `--max-queue N` | Max pending delayed packets (default `4096`) |
+| `--max-queue-bytes N` | Max bytes of pending delayed packets (default `8388608`) |
+
+Each UDP socket asks the system for a 4 MB receive buffer, so that a burst waits for the proxy rather than being
+dropped before its rules see it. Linux grants at most `net.core.rmem_max`, 208 KB by default: raise it, as with
+`sysctl -w net.core.rmem_max=4194304`, for bursts larger than that.
 
 CLI flags for `tcp`:
 
 | Flag | Meaning |
 | --- | --- |
 | `--dir c2u\|u2c\|both` | Direction faults apply to (default `both`) |
-| `--delay MS` | Initial delay before forwarding in milliseconds |
-| `--jitter MIN-MAX` | Uniform random initial delay in `MIN..MAX` ms |
+| `--delay MS` | Hold each byte `MS` milliseconds, as a link's latency would |
+| `--jitter MIN-MAX` | The same, for a time drawn in `MIN..MAX` ms for each connection |
 | `--trickle BYTES:MS` | Forward at most `BYTES` every `MS` milliseconds (`TCP_NODELAY` enabled) |
 | `--close-after N` | Half-close (`FIN`) after forwarding `N` bytes |
 | `--reset-after N` | Abort with TCP `RST` (`SO_LINGER` 0) after forwarding `N` bytes |
@@ -78,7 +83,7 @@ CLI flags for `tcp`:
 | `--seed N` | Deterministic xorshift32 PRNG seed (default `1`) |
 | `--max-connections N` | Max concurrent TCP connections (default `64`) |
 | `--max-buffer N` | Max buffered bytes per direction before backpressure (default `262144`) |
-| `--shutdown-grace MS` | Graceful drain window on stop (default `1000`) |
+| `--shutdown-grace MS` | Time open connections get to end on stop (default `1000`) |
 
 CLI flags for `http`:
 
@@ -87,17 +92,19 @@ CLI flags for `http`:
 | `--method METHOD` | Match HTTP method (e.g. `GET`, `POST`) |
 | `--path PATH` | Match exact request path (without query string) |
 | `--path-prefix PREFIX` | Match request path prefix |
-| `--respond CODE:BODY` | Reply directly with synthetic HTTP status and body (skips upstream) |
-| `--set-status CODE` | Rewrite upstream response status code |
+| `--respond CODE:BODY` | Reply directly with status `CODE` (`200..599`) and `BODY` (skips upstream) |
+| `--set-status CODE` | Rewrite the response status code (`200..599`) |
 | `--set-header NAME:VAL` | Add or replace a response header; repeatable |
 | `--remove-header NAME` | Remove a response header; repeatable |
-| `--delay MS`, `--jitter MIN-MAX` | Delay response forwarding in milliseconds |
-| `--trickle BYTES:MS` | Trickle response bytes (`TCP_NODELAY` enabled) |
-| `--close-after N`, `--reset-after N` | Half-close (`FIN`) or abort (`RST`) after `N` response bytes |
-| `--corrupt AT:BYTE` | Overwrite response byte at offset `AT` with `BYTE`; repeatable |
+| `--dir c2u\|u2c\|both` | Whether the six flags below act on the request, the response (default `u2c`) or both |
+| `--delay MS`, `--jitter MIN-MAX` | Delay forwarding in milliseconds |
+| `--trickle BYTES:MS` | Forward at most `BYTES` bytes every `MS` milliseconds (`TCP_NODELAY` enabled) |
+| `--close-after N`, `--reset-after N` | Half-close (`FIN`) or abort (`RST`) after `N` bytes |
+| `--corrupt AT:BYTE` | Overwrite the byte at offset `AT`, from the start of the head, with `BYTE`; repeatable |
 | `--seed N` | Deterministic xorshift32 PRNG seed (default `1`) |
-| `--max-connections N`, `--max-head N` | Max concurrent connections (default `64`) and head bytes (default `65536`) |
-| `--shutdown-grace MS` | Graceful drain window on stop (default `1000`) |
+| `--max-connections N`, `--max-head N` | Max concurrent connections (default `64`) and head bytes (default `65536`; a request over it gets a `431`) |
+| `--idle-ms N` | Close a connection that sends no complete request head for `N` ms, `0` for never (default `60000`) |
+| `--shutdown-grace MS` | Time requests under way get to end on stop (default `1000`) |
 
 Common flags (`udp`, `tcp`, `http`, and `run`):
 
@@ -106,12 +113,17 @@ Common flags (`udp`, `tcp`, `http`, and `run`):
 | `--control HOST:PORT` | TCP control endpoint (`status` / `stop` or HTTP `GET /status`, `POST /stop`) |
 | `--log FILE` | Write per-event NDJSON to `FILE` instead of stdout |
 | `--quiet` | Suppress per-event NDJSON output (startup line still prints on stdout) |
+| `--stdin-stop` | Stop when stdin ends or reads a line `stop`, so that a proxy started by a test ends with it |
 
-IPv6 addresses use bracket notation: `[::1]:8080`.
+IPv6 addresses use bracket notation: `[::1]:8080`. When an option is given twice, the last one wins. Errors go to stderr, with exit status 2, and stdout carries the JSON log alone; the upstream's name is resolved as the proxy starts.
+
+On `stop`, the proxy takes no more connections and gives those open `--shutdown-grace` to end: an HTTP connection ends as soon as it waits for its next request, and a TCP connection when either side ends it. Those left are then stopped. The proxy stops the same way when its stdout is closed, at the next event it logs there, as when it is piped into `head -1`: a log that no one reads leaves a proxy that no one controls.
+
+On Windows, a wait ends at a tick of the system's timer, and ticks come 15.6 ms apart, so a wait of 20 ms takes up to 33 ms, and a delay there comes up to a tick late. A trickle makes a late interval up in the next, so `--trickle 10:20` has kept within 2% of its rate there, as macOS and Linux do, but on a busy machine it has taken up to a quarter longer.
 
 ## Scenario files
 
-For stateful multi-rule scenarios, pass a plain Shen file with `run` (see `example-udp.shen`, `example-tcp.shen`, and `example-http.shen`):
+For rules that differ by datagram, connection or request, pass a plain Shen file to `run` (see `example-udp.shen`, `example-tcp.shen`, and `example-http.shen`). Its forms are evaluated in order, so it may define functions for `proxy.pred` first, and its last starts the proxy, `(proxy.udp LISTEN UPSTREAM OPTIONS)`, `(proxy.tcp ...)` or `(proxy.http ...)`, which returns when the proxy stops:
 
 ```shen
 (proxy.http "127.0.0.1:8080" "127.0.0.1:9000"
@@ -130,6 +142,22 @@ build/fault-proxy run example-apps/fault-proxy/example-http.shen \
   --listen 127.0.0.1:0 --upstream 127.0.0.1:9000 --control 127.0.0.1:0
 ```
 
+`OPTIONS` is a list of `[Key Value]`. `run` takes `--listen`, `--upstream`, `--seed` and the common flags, which win over the file's options.
+
+| Key | For | Value |
+| --- | --- | --- |
+| `rules` | All | The rules, in order: the first that matches acts, and with none the traffic passes |
+| `seed` | All | The PRNG's seed, as `--seed` gives it |
+| `control`, `log` | All | Strings, as `--control` and `--log` give them |
+| `quiet`, `stdin-stop` | All | `true`, as `--quiet` and `--stdin-stop` |
+| `listen`, `upstream` | All | Addresses that replace the form's own, as `run`'s `--listen` and `--upstream` do |
+| `max-sessions`, `idle-ms`, `max-queue`, `max-queue-bytes` | `udp` | As the flags of those names |
+| `reorder-hold-ms` | `udp` | As `--reorder-hold` |
+| `max-connections`, `max-buffer`, `shutdown-grace` | `tcp` | As the flags of those names |
+| `max-connections`, `max-head`, `idle-ms`, `shutdown-grace` | `http` | As the flags of those names |
+
+A UDP or TCP rule is `(proxy.on Dir Matcher Action)`, where `Dir` is `client->upstream` or `c2u`, `upstream->client` or `u2c`, or `any` or `both`. Over UDP its matcher counts the datagrams in that direction, or in both for `any`, across the proxy's sessions, and over TCP the connections. An HTTP rule is `(proxy.on-http Route Matcher Action)`: the route says which requests it is for, and its matcher counts those.
+
 Available matchers:
 - General: `(proxy.always)`, `(proxy.nth N)`, `(proxy.nth-in [N ...])`, `(proxy.every N)`, `(proxy.after N)`, `(proxy.prob P)`, `(proxy.min-bytes N)`, `(proxy.max-bytes N)`, `(proxy.prefix Str)`, `(proxy.all [...])`, `(proxy.pred Fn)`.
 - HTTP routes (with per-route hit counters): `(proxy.any-http)`, `(proxy.method M)`, `(proxy.path P)`, `(proxy.path-prefix P)`, `(proxy.header Name Val)`, `(proxy.get P)`, `(proxy.post P)`, `(proxy.put P)`, `(proxy.delete P)`, `(proxy.http-all [...])`.
@@ -138,13 +166,17 @@ Available actions:
 - Shared: `(proxy.pass)`, `(proxy.drop)`, `(proxy.delay Ms)`, `(proxy.jitter Min Max)`, `(proxy.corrupt-byte At Byte)`, `(proxy.truncate N)`, `(proxy.chain [...])`.
 - UDP: `(proxy.duplicate Count GapMs)`, `(proxy.reorder)`.
 - TCP & HTTP: `(proxy.trickle ChunkBytes IntervalMs)`, `(proxy.close-after N)`, `(proxy.reset-after N)`.
-- HTTP only: `(proxy.respond Status Body)`, `(proxy.respond-with Status Headers Body)`, `(proxy.set-status Status Reason)`, `(proxy.set-header Name Val)`, `(proxy.remove-header Name)`, `(proxy.set-req-header Name Val)`, `(proxy.remove-req-header Name)`.
+- HTTP only: `(proxy.respond Status Body)`, `(proxy.respond-with Status Headers Body)`, `(proxy.set-status Status Reason)`, `(proxy.set-header Name Val)`, `(proxy.remove-header Name)`, `(proxy.set-req-header Name Val)`, `(proxy.remove-req-header Name)`, `(proxy.request Action)`.
 
-`(proxy.pred Fn)` holds when `(Fn Dir Seq Client Payload)` is true: `Dir` is `client->upstream` or `upstream->client`, `Seq` the count `proxy.nth` would see, and `Client` and `Payload` the client's address and the datagram for UDP, the request's path and no bytes for HTTP, and `""` and no bytes for TCP. A predicate that raises is logged as a `rule_error` event, and the traffic passes.
+`(proxy.pred Fn)` holds when `(Fn Dir Seq Client Payload)` is true, `Fn` being a lambda, `(/. D S C P ...)`, or `(fn Name)` for a function the file defines: `Dir` is `client->upstream` or `upstream->client`, `Seq` the count `proxy.nth` would see, and `Client` and `Payload` the client's address and the datagram for UDP, the request's path and no bytes for HTTP, and `""` and no bytes for TCP. A predicate that raises is logged as a `rule_error` event, and the traffic passes.
 
-A UDP rule matches a datagram, a TCP rule a connection, with its action applied to each direction's stream, and an HTTP rule a request, with its action applied to the response. So `proxy.prefix`, `proxy.min-bytes` and `proxy.max-bytes`, which read a datagram, are for UDP alone, and `proxy.drop` drops a datagram, resets a TCP connection at once, and resets an HTTP connection before its response. Rules are checked as the proxy starts: one a protocol cannot do, such as `proxy.duplicate` over TCP, stops it with an error.
+A UDP rule matches a datagram, a TCP rule a connection, with its action applied to each direction's stream, where a delay holds each byte, and the end of the stream, for as long, and a direction that holds at most `--max-buffer` bytes carries at most that many in each delay, and an HTTP rule a request, with its action applied to the response, apart from what is inside `proxy.request`, which acts on the request's bytes on their way to the upstream: delays, trickles, caps and corrupted bytes. A request cut short by a cap ends its connection once the response is over, and `proxy.reset-after` resets both sides. Each HTTP route a request matches counts it, whether or not its rule acts, so `(proxy.nth 2)` on a route means the second request on that route. So `proxy.prefix`, `proxy.min-bytes` and `proxy.max-bytes`, which read a datagram, are for UDP alone, and `proxy.drop` drops a datagram, resets a TCP connection at once, and resets an HTTP connection before its response. Rules are checked as the proxy starts: one a protocol cannot do, such as `proxy.duplicate` over TCP, stops it with an error.
 
-HTTP/1.1 pass-through preserves exact wire bytes (including header casing/order, chunk sizes, chunk extensions, and trailers), handles RFC 9112 §6.3 body framing (`HEAD`, `1xx` interim responses, `204`, `304`, `Content-Length`, `chunked`, and close-delimited bodies) over keep-alive connections, and falls back seamlessly to raw TCP forwarding if a fresh connection sends non-HTTP bytes. A request with `Expect: 100-continue` gets the upstream's `100` before its body is sent, and a synthetic response without it, after which the connection ends. After a `101 Switching Protocols`, bytes go both ways as they come. A kept upstream connection that the upstream has closed, or that has sent bytes unasked, is replaced before the next request.
+HTTP/1.1 pass-through preserves exact wire bytes (including header casing/order, chunk sizes, chunk extensions, and trailers), handles RFC 9112 §6.3 body framing (`HEAD`, `1xx` interim responses, `204`, `304`, `Content-Length`, `chunked`, and close-delimited bodies) over keep-alive connections, and falls back seamlessly to raw TCP forwarding if a fresh connection's first line, or first bytes, are not HTTP. Empty lines before a request are skipped. A request whose `Content-Length` is not one number gets a `400`, and one whose head is over `--max-head` a `431`; the connection then ends.
+
+A request's body goes to the upstream while its response is awaited, so an upstream that answers before reading the body, as with a `413`, or that answers as the body comes, is heard; a response that ends before the body ends the connection. A request with `Expect: 100-continue` gets the upstream's `100`, and a synthetic response without the body, after which the connection ends. A synthetic response takes `set-status`, `set-header` and `remove-header` too, and has no body for `HEAD`, `204` or `304`. After a `101 Switching Protocols`, bytes go both ways as they come. A kept upstream connection that the upstream has closed, or that has sent bytes unasked, is replaced before the next request.
+
+A reset is passed on: when one side of a TCP connection resets, or its socket fails, the proxy resets both sides, and an upstream that resets an HTTP response resets the client. `--reset-after` resets both sides too, whichever direction it counts. A reset drops what its socket has yet to send, so one after bytes waits until the other end has acknowledged them, for a second at most, as a reader slow to take them would otherwise lose them; Windows does not say, and there it waits 15 ms, which loopback takes. A delay comes before a cap of zero bytes, so `--delay 500 --reset-after 0` resets after 500 ms.
 
 ## Log
 
@@ -154,7 +186,8 @@ Each event is a JSON object on a line, with `t_ms`, the milliseconds since the p
 | --- | --- |
 | `listening` | The proxy is ready; always on stdout, even with `--log` or `--quiet` |
 | `packet` | A UDP datagram, with its direction, sequence number, client, size and action |
-| `connection`, `connection_closed` | A TCP connection with its actions; a TCP or HTTP connection's end, with its reason, whether it was reset, bytes or requests, and an error |
+| `connection`, `connection_closed` | A TCP connection with its actions; a TCP or HTTP connection's end, with its reason (such as `closed`, `reset`, `client_reset`, `upstream_reset`, `client_closed`, `idle_timeout`, `drained` or `stopped`), whether it was reset, bytes or requests, and an error |
+| `session_closed` | A UDP session evicted, as idle or over `--max-sessions`, with the delayed datagrams it dropped; what its upstream had sent already goes on to the client first |
 | `http_request`, `http_response` | An HTTP request with its action; its response, with the status the client saw, the bytes written and the outcome |
 | `http_fallback` | A connection forwarded as raw TCP |
 | `rejected` | A connection over `--max-connections` |
@@ -167,4 +200,4 @@ Each event is a JSON object on a line, with `t_ms`, the milliseconds since the p
 make test-fault-proxy
 ```
 
-Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, seeded determinism, keep-alive and verbatim chunked pass-through, RFC 9112 framing, `Expect: 100-continue`, upgrades, upstreams that close kept connections, raw-TCP fallback, stateful multi-connection scenarios, rules checked at start, NDJSON logging, IPv6 loopback, and bounded heap execution.
+Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, every matcher and action, seeded determinism, keep-alive, pipelining and verbatim chunked pass-through, RFC 9112 framing, `Expect: 100-continue`, upgrades, upstreams that close kept connections, early and streamed responses, faults on requests, resets passed on and resets that wait for slow readers, idle limits, draining on stop, `--stdin-stop`, acceptors that outlive failed accepts, raw-TCP fallback, stateful multi-connection scenarios, rules checked at start, NDJSON logging, IPv6 loopback, and bounded heap execution.

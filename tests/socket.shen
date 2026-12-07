@@ -237,6 +237,37 @@
       (socket.close C)
       (socket.close L)))
 
+\\ What the other end has not acknowledged: what a peer that does not read leaves unsent, and none
+\\ once it has read it all. Windows does not say.
+(define socket-test.fill
+  S Chunk N -> (let Sent (socket.c-send S Chunk (shen-jit.bytes-length Chunk) (socket.send-flags))
+                 (if (> Sent 0) (socket-test.fill S Chunk (+ N Sent)) N)))
+
+(define socket-test.drain
+  _ _ 0 -> true
+  C B N -> (socket-test.drain C B (- N (socket.recv-into C B))))
+
+(define socket-test.acknowledged?
+  S Tries -> (cases (= (socket.unacknowledged S) 0) true
+                    (= Tries 0) false
+                    true (do (socket.readable? S 10) (socket-test.acknowledged? S (- Tries 1)))))
+
+(let L (socket-test.listener)
+     C (socket.connect "127.0.0.1" (socket.port L))
+     S (socket.accept L)
+     Sent (socket-test.fill S (shen-jit.bytes 65536) 0)
+     Held (socket.unacknowledged S)
+     _ (socket-test.drain C (shen-jit.bytes 65536) Sent)
+  (do (socket-test.check "bytes unacknowledged while the peer does not read" true
+        (freeze (if (socket.windows?) (= Held []) (> Held 0))))
+      (socket-test.check "none unacknowledged once the peer has read them" true
+        (freeze (if (socket.windows?)
+                    (= (socket.unacknowledged S) [])
+                    (socket-test.acknowledged? S 200))))
+      (socket.close C)
+      (socket.close S)
+      (socket.close L)))
+
 (tc +)
 
 (define socket-test.typed-reset
@@ -510,6 +541,14 @@
                [(socket.by-os 103 53 10053) (socket.by-os 104 54 10054)
                 (socket.by-os 24 24 10024) (socket.by-os 11 35 10035)])))
 
+\\ What the system reports is at least what was asked, as Linux reports twice what it takes.
+(socket-test.check "a receive buffer" true
+  (freeze (let S (socket.udp-bind "127.0.0.1" 0)
+               N (socket.receive-buffer S 65536)
+            (do (socket.close S) (>= N 65536)))))
+(socket-test.raises "a receive buffer of no size" "socket: a buffer size"
+  (freeze (socket.receive-buffer 0 -1)))
+
 (tc +)
 
 (define socket-test.typed-poll
@@ -523,9 +562,17 @@
   {number --> boolean}
   Errno -> (socket.peer-gone? Errno))
 
+(define socket-test.typed-buffer
+  {--> boolean}
+  -> (let S (socket.udp-bind "127.0.0.1" 0)
+          N (socket.receive-buffer S 65536)
+          _ (socket.close S)
+       (>= N 65536)))
+
 (tc -)
 
 (socket-test.check "typed poll-many" 1 (freeze (socket-test.typed-poll)))
 (socket-test.check "typed peer-gone?" false (freeze (socket-test.typed-gone 0)))
+(socket-test.check "typed receive-buffer" true (freeze (socket-test.typed-buffer)))
 
 (output "~A passed, ~A failed~%" (value socket-test.*passed*) (value socket-test.*failed*))

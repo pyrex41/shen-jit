@@ -4,6 +4,7 @@
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -69,18 +70,24 @@ class UdpEchoServer:
 
 
 class ProxyProcess:
-    def __init__(self, cmd, env=None):
+    # Every proxy started, which main kills after each case: one that a failed assertion skipped past would
+    # run on, and on Windows hold its executable open, so that the next build cannot write it.
+    started = []
+
+    def __init__(self, cmd, env=None, stdin=None):
         full_env = os.environ.copy()
         if env:
             full_env.update(env)
         self.proc = subprocess.Popen(
             cmd,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
             env=full_env,
         )
+        ProxyProcess.started.append(self)
         self.lines = []
         self._ready = threading.Event()
         self.ready_info = None
@@ -468,14 +475,15 @@ def main():
         ("udp: IPv6 loopback UDP proxy", test_ipv6_loopback),
         ("udp: bounded memory & CLI validation", test_bounded_memory_and_cli_errors),
         ("tcp: passthrough, half-close, 512 KiB backpressure & control", test_tcp_passthrough_half_close_and_large),
-        ("tcp: delay & trickle faults", test_tcp_delay_and_trickle),
+        ("tcp: delay, jitter & trickle faults", test_tcp_delay_and_trickle),
+        ("tcp: --delay holds each byte, a pause and the end", test_tcp_delay_holds_each_byte),
         ("tcp: close-after (FIN) fault", test_tcp_close_after),
         ("tcp: reset-after N & immediate reset-after 0 (RST)", test_tcp_reset_after),
         ("tcp: stream-offset corrupt-byte across segments", test_tcp_stream_corrupt),
         ("tcp: stateful multi-connection Shen scenario", test_tcp_scenario_file),
         ("tcp: concurrency, max-connections cap, active-stop & bounded memory", test_tcp_concurrency_cap_and_memory),
-        ("tcp: IPv6 loopback TCP proxy", test_tcp_ipv6_loopback),
-        ("http: pass-through, keep-alive & verbatim chunked wire preservation", test_http_passthrough_keepalive_chunked),
+        ("tcp/http: IPv6 loopback TCP and HTTP proxies", test_tcp_ipv6_loopback),
+        ("http: pass-through, keep-alive, pipelining & verbatim chunked wire preservation", test_http_passthrough_keepalive_chunked),
         ("http: RFC 9112 HEAD/204/304, 100 Continue & close-delimited body", test_http_rfc9112_framing),
         ("http: CLI route matching, synthetic respond, status/header edits & trickle", test_http_cli_faults),
         ("http: stateful per-route Shen scenario (example-http.shen)", test_http_scenario_file),
@@ -487,10 +495,36 @@ def main():
         ("udp/http: idle control clients stall nothing", test_idle_control_clients),
         ("http: upstream closing an idle kept connection", test_http_upstream_idle_close),
         ("http: Expect 100-continue, 101 upgrade & response events", test_http_expect_upgrade_and_responses),
+        ("tcp/http: acceptors outlive peers that reset and running out of descriptors", test_acceptors_survive_errors),
+        ("tcp/http: an upstream's reset reaches the client", test_upstream_reset_passes_on),
+        ("http: early responses and responses streamed with the body", test_http_early_and_streamed_responses),
+        ("http: bad framing, empty lines, idle limit and client aborts", test_http_framing_idle_and_aborts),
+        ("http: synthetic responses with edits, HEAD and 204; route counts", test_http_synthetic_edits_and_routes),
+        ("udp: reorder with delay or duplicate, byte-bounded queue, eviction", test_udp_reorder_queue_and_eviction),
+        ("tcp/http: the delay comes before a cap of zero bytes", test_delay_before_zero_cap),
+        ("tcp/http: stop drains connections within the grace", test_stop_drains),
+        ("udp/tcp/http: --stdin-stop", test_stdin_stop),
+        ("cli: help, last value wins, names resolved at start, control reads whole requests", test_cli_and_control_requests),
+        ("udp/tcp/http: a closed stdout stops the proxy", test_closed_stdout_stops),
+        ("http: a head over --max-head gets 431, and what is not HTTP falls back", test_http_head_too_large),
+        ("tcp/http: --trickle paces bytes, not the upstream's writes", test_trickle_across_chunks),
+        ("tcp/http: --trickle keeps its rate when wake-ups come late", test_trickle_keeps_its_rate),
+        ("udp: bursts wait in the receive buffers", test_udp_bursts_wait_in_the_buffer),
+        ("udp: delayed datagrams leave in the order they are due", test_udp_queue_keeps_due_order),
+        ("http: faults on the request with --dir c2u and proxy.request", test_http_request_faults),
+        ("tcp: a direction waiting to write, or to end, does not spin", test_waiting_to_write_does_not_spin),
+        ("tcp/http: a reset waits for a slow reader to take the bytes before it", test_reset_waits_for_slow_reader),
+        ("udp: every, after, prob, all, max-bytes, jitter and --max-queue", test_udp_matchers_jitter_and_queue_limit),
+        ("http: routes by method, header, put, delete and http-all; request headers", test_http_routes_and_request_headers),
     ]
     passed = 0
     for name, fn in tests:
-        fn(binary)
+        try:
+            fn(binary)
+        finally:
+            for p in ProxyProcess.started:
+                p.kill()
+            ProxyProcess.started.clear()
         passed += 1
         print(f"PASS {name}")
     print(f"{passed} passed, 0 failed")
@@ -642,6 +676,24 @@ def test_tcp_delay_and_trickle(binary):
     finally:
         pass
 
+    # A jitter: a delay drawn in its range for each connection.
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
+                      "--dir", "u2c", "--jitter", "60-120", "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        times = []
+        for _ in range(3):
+            t0 = time.monotonic()
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"go")
+                assert tcp_read_all(c) == b"0123456789"
+            times.append(time.monotonic() - t0)
+        slack = 0.08 if os.name == "nt" else 0.04
+        assert all(0.055 <= dt <= 0.12 + slack for dt in times), [round(dt, 3) for dt in times]
+        p.stop()
+    finally:
+        p.kill()
+
     # Trickle test: 2 bytes every 15 ms -> 5 chunks -> >= 4 gaps -> >= 50 ms
     p2 = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str,
                        "--dir", "u2c", "--trickle", "2:15", "--control", "127.0.0.1:0", "--quiet"])
@@ -662,6 +714,62 @@ def test_tcp_delay_and_trickle(binary):
         assert len(reads) >= 3, f"expected trickled chunks, got {reads}"
         assert dt_ms >= 45.0, f"expected trickle span >= 45 ms, got {dt_ms:.1f} ms"
         p2.stop()
+    finally:
+        up.close()
+
+
+def test_tcp_delay_holds_each_byte(binary):
+    """--delay over TCP holds each byte for as long, as a link's latency does: every round trip on a
+    kept connection waits it, a pause in the stream stays as long, and the end follows the bytes."""
+    up = TcpEchoServer()
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--dir", "u2c", "--delay", "70",
+                      "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            for _ in range(3):
+                t0 = time.monotonic()
+                c.sendall(b"ping")
+                got = b""
+                while len(got) < 4:
+                    got += c.recv(16)
+                dt = time.monotonic() - t0
+                assert got == b"ping" and dt >= 0.06, (got, dt)
+        p.stop()
+    finally:
+        up.close()
+
+    def two_parts(conn):
+        try:
+            conn.recv(64)
+            conn.sendall(b"first")
+            time.sleep(0.15)
+            conn.sendall(b"second")
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=two_parts)
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--dir", "u2c", "--delay", "70",
+                      "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            t0 = time.monotonic()
+            c.sendall(b"go")
+            stamps = []
+            while True:
+                d = c.recv(64)
+                stamps.append((time.monotonic() - t0, d))
+                if not d:
+                    break
+        data = b"".join(d for _, d in stamps)
+        first = next(t for t, d in stamps if d)
+        second = next(t for t, d in stamps if b"second" in d)
+        end = stamps[-1][0]
+        assert data == b"firstsecond", stamps
+        # Without a delay on each byte, "second" followed "first" by 80 ms and the end came with it.
+        assert second - first >= 0.12 and end >= 0.2, stamps
+        p.stop()
     finally:
         up.close()
 
@@ -952,8 +1060,17 @@ def test_tcp_ipv6_loopback(binary):
             except OSError:
                 break
             try:
-                data = tcp_read_all(conn)
-                conn.sendall(data)
+                conn.settimeout(5.0)
+                data = conn.recv(65536)
+                if data.startswith(b"GET "):
+                    while b"\r\n\r\n" not in data:
+                        data += conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nv6")
+                    conn.recv(1)
+                else:
+                    conn.sendall(data + tcp_read_all(conn))
+            except OSError:
+                pass
             finally:
                 conn.close()
 
@@ -968,6 +1085,15 @@ def test_tcp_ipv6_loopback(binary):
             c.sendall(b"tcp-v6")
             c.shutdown(socket.SHUT_WR)
             assert tcp_read_all(c) == b"tcp-v6"
+        p.stop()
+        p = ProxyProcess([binary, "http", "[::1]:0", f"[::1]:{port6}", "--set-header", "X-Fault:v6",
+                          "--control", "127.0.0.1:0", "--quiet"])
+        assert p.ready_info["listen"].startswith("[::1]:"), p.ready_info
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            h, b, _ = read_http_message(c)
+            assert b"200 OK" in h and b"X-Fault: v6\r\n" in h and b == b"v6", (h, b)
         p.stop()
     finally:
         stop_flag = True
@@ -1135,20 +1261,35 @@ class RawHttpUpstream:
 def test_http_passthrough_keepalive_chunked(binary):
     odd_chunked = b"3;ext=1\r\nabc\r\n2\r\nde\r\n0\r\nX-Trailer: ok\r\n\r\n"
 
+    answers = {
+        "/fixed": b"HTTP/1.1 200 OK\r\nX-Custom: KeepCase\r\nContent-Length: 5\r\n\r\nhello",
+        "/chunked": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + odd_chunked,
+        "/after": b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone",
+    }
+
     def router(method, target, headers, body):
-        if target == "/fixed":
-            return b"HTTP/1.1 200 OK\r\nX-Custom: KeepCase\r\nContent-Length: 5\r\n\r\nhello", False
-        if target == "/chunked":
-            return b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + odd_chunked, False
-        if target == "/after":
-            return b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone", False
-        return b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", False
+        return answers.get(target, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"), False
+
+    req_chunked = b"4\r\nbody\r\n0\r\nX-Req-Trailer: yes\r\n\r\n"
+    pipelined = (b"GET /fixed HTTP/1.1\r\nHost: test\r\n\r\n"
+                 b"POST /chunked HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n" + req_chunked
+                 + b"GET /after HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+
+    def pipeline(p):
+        """Sends the three requests in one write, and checks that the answers and the requests come in order."""
+        seen = len(up.seen)
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(pipelined)
+            got, reset = read_until_end(c)
+        assert got == answers["/fixed"] + answers["/chunked"] + answers["/after"] and not reset, (got, reset)
+        assert [(m, t, b) for m, t, _, b in up.seen[seen:]] == \
+            [("GET", "/fixed", b""), ("POST", "/chunked", req_chunked), ("GET", "/after", b"")], up.seen[seen:]
 
     up = RawHttpUpstream(router)
     p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0"])
     try:
         host, port = parse_host_port(p.ready_info["listen"])
-        req_chunked = b"4\r\nbody\r\n0\r\nX-Req-Trailer: yes\r\n\r\n"
         with socket.create_connection((host, port), timeout=5.0) as c:
             c.settimeout(5.0)
             # 1. Fixed Content-Length
@@ -1169,10 +1310,18 @@ def test_http_passthrough_keepalive_chunked(binary):
 
         # Verify upstream received verbatim chunked request body including trailer
         assert up.seen[1][3] == req_chunked, up.seen[1][3]
+
+        # 4. The three requests in one write, pipelined, and again with their bytes trickled to the upstream.
+        pipeline(p)
         st = p.control("status")
-        assert st["protocol"] == "http" and st["requests"] == 3 and st["fallbacks"] == 0
+        assert st["protocol"] == "http" and st["requests"] == 6 and st["fallbacks"] == 0
+        p.stop()
+        p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--dir", "c2u", "--trickle", "8:5",
+                          "--control", "127.0.0.1:0", "--quiet"])
+        pipeline(p)
         p.stop()
     finally:
+        p.kill()
         up.close()
 
 
@@ -1281,6 +1430,20 @@ def test_http_cli_faults(binary):
         assert dt >= 20.0, dt
         assert len(up.seen) == seen_before, "synthetic respond should not contact upstream"
         p2.stop()
+
+        # 3. The last of a flag given twice wins, a route's as a fault's.
+        p3 = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str,
+                           "--path", "/nowhere", "--path", "/health", "--delay", "400", "--delay", "100",
+                           "--control", "127.0.0.1:0", "--quiet"])
+        host, port = parse_host_port(p3.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            t0 = time.monotonic()
+            c.sendall(b"GET /health HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            h, _, _ = read_http_message(c)
+            dt = (time.monotonic() - t0) * 1000.0
+        assert h.startswith(b"HTTP/1.1 200 OK\r\n") and 80.0 <= dt < 350.0, (h, dt)
+        p3.stop()
     finally:
         up.close()
 
@@ -1388,6 +1551,25 @@ def test_http_raw_fallback(binary):
 # ---------------------------------------------------------------------------
 # Regressions: sources, eviction, resets, rule checks, the CLI, HTTP reuse, Expect and upgrades.
 
+def in_parallel(fn, args):
+    """Runs fn on each of args at once, each in a thread of its own, and raises the first failure."""
+    errors = []
+
+    def run(a):
+        try:
+            fn(a)
+        except BaseException as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(a,)) for a in args]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+
+
 def wait_for(pred, timeout=2.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1434,9 +1616,9 @@ def test_udp_sources_and_same_round_eviction(binary):
     finally:
         up.close()
 
-    # One session at most, and the upstream's reply to A ready in the same round as B's first
-    # datagram, which evicts A: the reply goes to A, and the proxy goes on. A predicate holds the
-    # loop on A's second datagram while both arrive.
+    # One session at most, and the upstream's reply to A waiting when B's first datagram evicts A,
+    # read in the same round or the same drain of the client-facing socket: the reply goes to A,
+    # and the proxy goes on. A predicate holds the loop on A's second datagram while both arrive.
     up = UdpEchoServer()
     up.reply_fn = lambda data: None
     hold = ("(proxy.pred (/. D S C P (do (if (= S 2) (channel.wait-any [(channel.new 1)] 300) skip)"
@@ -1516,6 +1698,15 @@ def run_scenario(binary, text, *args, timeout=10):
                               timeout=timeout)
 
 
+def start_scenario(binary, text):
+    """A proxy running the scenario text, which it reads as it starts."""
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "scenario.shen")
+        with open(path, "w") as f:
+            f.write(text)
+        return ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0", "--quiet"])
+
+
 def test_rules_checked_at_start_and_errors(binary):
     bad = [
         ("proxy.tcp", "(proxy.on any (proxy.always) (proxy.duplicate 2 0))", "not supported on TCP"),
@@ -1527,16 +1718,17 @@ def test_rules_checked_at_start_and_errors(binary):
     for fn, rule, message in bad:
         res = run_scenario(binary, f'({fn} "127.0.0.1:0" "127.0.0.1:9" [[rules [{rule}]]])\n')
         assert res.returncode == 2, (rule, res)
-        assert message in res.stdout and res.stdout.count("fault-proxy:") == 1, (rule, res.stdout)
-        assert "listening" not in res.stdout, res.stdout
+        # Errors go to stderr, and stdout carries the JSON log alone.
+        assert message in res.stderr and res.stderr.count("fault-proxy:") == 1, (rule, res.stderr)
+        assert res.stdout == "", res.stdout
 
     res = subprocess.run([binary, "udp", "127.0.0.1:99999", "127.0.0.1:9000"], capture_output=True, text=True,
                          timeout=5)
-    assert res.returncode == 2 and res.stdout.count("fault-proxy:") == 1, res
+    assert res.returncode == 2 and res.stderr.count("fault-proxy:") == 1, res
     # An offset in a datagram is below 65536, and one in a stream need not be.
     res = subprocess.run([binary, "udp", "127.0.0.1:0", "127.0.0.1:9", "--corrupt", "70000:33"],
                          capture_output=True, text=True, timeout=5)
-    assert res.returncode == 2 and "corrupt offset" in res.stdout, res
+    assert res.returncode == 2 and "corrupt offset" in res.stderr, res
     ProxyProcess([binary, "tcp", "127.0.0.1:0", "127.0.0.1:9", "--corrupt", "70000:33",
                   "--control", "127.0.0.1:0", "--quiet"]).stop()
 
@@ -1725,6 +1917,1169 @@ def test_http_expect_upgrade_and_responses(binary):
         assert got == [(101, "upgraded"), (200, "closed"), (503, "closed")], got
         p.stop()
     finally:
+        up.close()
+
+
+# ---------------------------------------------------------------------------
+# Fixes after the second review.
+
+# SO_LINGER, on and 0 seconds, so that a close resets: Windows' struct linger has two shorts.
+LINGER_RESET = struct.pack("hh" if os.name == "nt" else "ii", 1, 0)
+
+
+def rst_connect(addr):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, LINGER_RESET)
+    s.settimeout(2.0)
+    s.connect(addr)
+    s.close()
+
+
+def echo_once(addr, payload):
+    with socket.create_connection(addr, timeout=3.0) as c:
+        c.settimeout(3.0)
+        c.sendall(payload)
+        got = b""
+        while len(got) < len(payload):
+            d = c.recv(4096)
+            if not d:
+                break
+            got += d
+        return got
+
+
+def read_until_end(sock):
+    """What sock receives until it ends, and whether it ended with a reset."""
+    got = b""
+    try:
+        while True:
+            d = sock.recv(65536)
+            if not d:
+                return got, False
+            got += d
+    except ConnectionResetError:
+        return got, True
+
+
+def status_or_none(p):
+    try:
+        return p.control("status")
+    except OSError:
+        return None
+
+
+def under_rosetta():
+    """Whether this process is x86-64 code that Rosetta runs, as Docker on Apple silicon does."""
+    try:
+        with open("/proc/self/maps") as f:
+            return "rosetta" in f.read()
+    except OSError:
+        return False
+
+
+def test_acceptors_survive_errors(binary):
+    up = TcpEchoServer()
+    try:
+        for mode in ("tcp", "http"):
+            p = ProxyProcess([binary, mode, "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+            try:
+                front = parse_host_port(p.ready_info["listen"])
+                ctrl = parse_host_port(p.ready_info["control"])
+                # macOS fails to set up a socket whose peer has reset already.
+                for _ in range(30):
+                    rst_connect(front)
+                    rst_connect(ctrl)
+                # A first line that is not HTTP goes to the upstream as it is, at once.
+                assert echo_once(front, b"PING\r\n") == b"PING\r\n", mode
+                assert p.control("status")["protocol"] == mode
+                p.stop()
+            finally:
+                p.kill()
+        # Rosetta, which runs x86-64 Linux in Docker on Apple silicon, opens /proc/cpuinfo as each
+        # thread starts, and kills the process when it cannot.
+        if os.name == "nt" or under_rosetta():
+            return
+        p = ProxyProcess(["/bin/sh", "-c", 'ulimit -n 64; exec "$0" "$@"', binary, "tcp", "127.0.0.1:0",
+                          up.addr_str, "--control", "127.0.0.1:0"])
+        try:
+            front = parse_host_port(p.ready_info["listen"])
+            conns = [socket.create_connection(front, timeout=3.0) for _ in range(40)]
+            # Accept runs out first, or a connection's socket to the upstream does, as the threads go.
+            ran_out = lambda: events(p, "accept_error") or [
+                e for e in events(p, "connection_closed") if "Too many open files" in e.get("error", "")]
+            assert wait_for(ran_out, 5.0), p.lines[-5:]
+            for c in conns:
+                c.close()
+            assert wait_for(lambda: (status_or_none(p) or {}).get("active") == 0, 10.0)
+            assert echo_once(front, b"again") == b"again"
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        up.close()
+
+
+def test_upstream_reset_passes_on(binary):
+    def reset_after_partial(conn):
+        try:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\npartial")
+            time.sleep(0.1)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, LINGER_RESET)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=reset_after_partial)
+    try:
+        for mode in ("tcp", "http"):
+            p = ProxyProcess([binary, mode, "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0"])
+            try:
+                with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                    c.settimeout(5.0)
+                    c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+                    got, reset = read_until_end(c)
+                    # Windows drops what a socket has not read when a reset comes.
+                    assert reset and (got.endswith(b"partial") or os.name == "nt"), (mode, got, reset)
+                closed = wait_for(lambda: events(p, "connection_closed"))
+                assert closed[0]["reason"] == "upstream_reset" and closed[0]["reset"] is True, closed
+                p.stop()
+            finally:
+                p.kill()
+    finally:
+        up.close()
+
+
+def read_request_head(conn):
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        d = conn.recv(65536)
+        if not d:
+            return None, b""
+        buf += d
+    i = buf.index(b"\r\n\r\n") + 4
+    return buf[:i], buf[i:]
+
+
+def test_http_early_and_streamed_responses(binary):
+    def refuse(conn):
+        try:
+            if read_request_head(conn)[0] is not None:
+                conn.sendall(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                time.sleep(0.05)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def stream_echo(conn):
+        try:
+            head, rest = read_request_head(conn)
+            n = int([l for l in head.split(b"\r\n") if l.lower().startswith(b"content-length:")][0].split(b":")[1])
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % n + rest)
+            left = n - len(rest)
+            while left > 0:
+                d = conn.recv(65536)
+                if not d:
+                    break
+                conn.sendall(d)
+                left -= len(d)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    size = 8 * 1024 * 1024
+    for handler, check in ((refuse, "413"), (stream_echo, "echo")):
+        up = TcpEchoServer(handler=handler)
+        p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"POST /up HTTP/1.1\r\nHost: a\r\nContent-Length: %d\r\n\r\n" % size)
+
+                def send_body():
+                    try:
+                        for _ in range(size // 65536):
+                            c.sendall(b"x" * 65536)
+                    except OSError:
+                        pass
+
+                t = threading.Thread(target=send_body, daemon=True)
+                t.start()
+                if check == "413":
+                    # The upstream answers before reading the body, and the client hears it.
+                    head = b""
+                    while b"\r\n\r\n" not in head:
+                        d = c.recv(4096)
+                        assert d, head
+                        head += d
+                    assert head.startswith(b"HTTP/1.1 413"), head
+                else:
+                    # The response comes as the body goes, which would block a proxy that sends the
+                    # whole body first.
+                    head, body, _ = read_http_message(c, "POST")
+                    assert head.startswith(b"HTTP/1.1 200") and body == b"x" * size, (head, len(body))
+                t.join(timeout=10.0)
+            p.stop()
+        finally:
+            p.kill()
+            up.close()
+
+
+def test_http_framing_idle_and_aborts(binary):
+    def router(method, target, headers, body):
+        if target == "/badlen":
+            return b"HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\nhello", True
+        return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", False
+
+    up = RawHttpUpstream(router)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--idle-ms", "300",
+                      "--control", "127.0.0.1:0"])
+    try:
+        addr = parse_host_port(p.ready_info["listen"])
+        # A Content-Length that is not one number frames no body: 400, and the connection ends.
+        for value in (b"5, 5", b"+5", b"5\r\nContent-Length: 6"):
+            with socket.create_connection(addr, timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: " + value + b"\r\n\r\nhello")
+                got, _ = read_until_end(c)
+                assert got.startswith(b"HTTP/1.1 400 "), (value, got)
+        # An empty line before a request is skipped.
+        with socket.create_connection(addr, timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            head, body, _ = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 200") and body == b"ok", head
+            # Kept idle, the connection ends at the idle limit.
+            t0 = time.monotonic()
+            assert c.recv(100) == b""
+            assert 0.2 < time.monotonic() - t0 < 2.0
+        # So does one that sends part of a head.
+        with socket.create_connection(addr, timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET / HTTP/1.1\r\nHost")
+            assert c.recv(100) == b""
+        # A response whose Content-Length is not a number is malformed.
+        with socket.create_connection(addr, timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /badlen HTTP/1.1\r\nHost: a\r\n\r\n")
+            read_until_end(c)
+        # A client that resets before sending anything has nothing to fall back with.
+        rst_connect(addr)
+        # A client that leaves within its body aborts the request.
+        with socket.create_connection(addr, timeout=5.0) as c:
+            c.sendall(b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\n0123456789")
+            time.sleep(0.1)
+        wait_for(lambda: "client_closed" in [e["reason"] for e in events(p, "connection_closed")], 3.0)
+        reasons = [e["reason"] for e in events(p, "connection_closed")]
+        assert reasons.count("malformed") == 3 and reasons.count("idle_timeout") == 2, reasons
+        # macOS may fail to set that connection up instead, as its peer has reset.
+        assert "client_reset" in reasons or events(p, "accept_error"), (reasons, p.lines)
+        assert not events(p, "http_fallback"), p.lines
+        outcomes = sorted(e["outcome"] for e in events(p, "http_response"))
+        assert outcomes == ["client_closed", "ok", "upstream_malformed"], outcomes
+        p.stop()
+    finally:
+        p.kill()
+        up.close()
+
+
+def test_http_synthetic_edits_and_routes(binary):
+    up = RawHttpUpstream(lambda m, t, h, b: (b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nupstream", False))
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "edits.shen")
+        with open(path, "w") as f:
+            f.write(f'(proxy.http "127.0.0.1:0" "{up.addr_str}"\n'
+                    '  [[rules [(proxy.on-http (proxy.path "/s") (proxy.always)\n'
+                    '              (proxy.chain [(proxy.respond 503 "busy") (proxy.set-status 500 "Oops")\n'
+                    '                            (proxy.set-header "X-Fault" "yes")]))\n'
+                    '           (proxy.on-http (proxy.path "/empty") (proxy.always) (proxy.respond 204 "dropped"))\n'
+                    '           (proxy.on-http (proxy.path-prefix "/a") (proxy.nth 1) (proxy.respond 201 "first"))\n'
+                    '           (proxy.on-http (proxy.path "/a/b") (proxy.nth 2) (proxy.respond 202 "second"))]]])\n')
+        p = ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /s HTTP/1.1\r\nHost: a\r\n\r\n")
+            head, body, _ = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 500 Oops\r\n") and b"X-Fault: yes" in head and body == b"busy", head
+            # HEAD and 204 have no body, so the next response follows at once.
+            c.sendall(b"HEAD /s HTTP/1.1\r\nHost: a\r\n\r\nGET /empty HTTP/1.1\r\nHost: a\r\n\r\n")
+            head, _, rest = read_http_message(c, "HEAD")
+            assert head.startswith(b"HTTP/1.1 500") and b"Content-Length: 4" in head, head
+            buf = rest
+            while b"\r\n\r\n" not in buf:
+                buf += c.recv(4096)
+            assert buf.startswith(b"HTTP/1.1 204 ") and buf.endswith(b"\r\n\r\n"), buf
+            assert b"content-length" not in buf.lower(), buf
+            # Each matching route counts the request, whether or not its rule acts.
+            for want in (b"201", b"202"):
+                c.sendall(b"GET /a/b HTTP/1.1\r\nHost: a\r\n\r\n")
+                head, _, _ = read_http_message(c)
+                assert head.startswith(b"HTTP/1.1 " + want), (want, head)
+        p.stop()
+    finally:
+        p.kill()
+        up.close()
+    for flag in ("--respond", "--set-status"):
+        res = subprocess.run([binary, "http", "127.0.0.1:0", "127.0.0.1:9", flag, "101"], capture_output=True,
+                             text=True, timeout=5)
+        assert res.returncode == 2 and "200..599" in res.stderr, res
+    for pred, message in (("no-such-function", "is not a function"), ("cons", "must take Dir Seq Client Payload")):
+        res = run_scenario(binary, f'(proxy.tcp "127.0.0.1:0" "127.0.0.1:9" '
+                                   f'[[rules [(proxy.on any (proxy.pred {pred}) (proxy.drop))]]])\n')
+        assert res.returncode == 2 and message in res.stderr, (pred, res)
+
+
+def udp_arrivals(up, count, timeout=3.0):
+    wait_for(lambda: len(up.snapshot()) >= count, timeout)
+    return up.snapshot()
+
+
+def test_udp_reorder_queue_and_eviction(binary):
+    up = UdpEchoServer()
+    up.reply_fn = lambda d: None
+    try:
+        for flags, want in ((["--delay", "300", "--reorder"], [b"two", b"one"]),
+                            (["--duplicate", "3", "--reorder"], [b"two"] * 3 + [b"one"] * 3)):
+            up.clear()
+            p = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--dir", "c2u", "--quiet",
+                              "--control", "127.0.0.1:0"] + flags)
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                    t0 = time.monotonic()
+                    for msg in (b"one", b"two"):
+                        c.sendto(msg, parse_host_port(p.ready_info["listen"]))
+                    got = udp_arrivals(up, len(want))
+                    assert [d for _, d, _ in got] == want, (flags, got)
+                    if "--delay" in flags:
+                        assert got[0][0] - t0 >= 0.28, got[0][0] - t0
+                p.stop()
+            finally:
+                p.kill()
+        # The queue is bounded in bytes as well as in datagrams. The datagrams go in tens, as
+        # Windows drops much of a burst of 200 before the proxy reads it.
+        up.clear()
+        p = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--delay", "5000",
+                          "--max-queue-bytes", "65536", "--quiet", "--control", "127.0.0.1:0"])
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                for i in range(200):
+                    c.sendto(b"x" * 1000, parse_host_port(p.ready_info["listen"]))
+                    if i % 10 == 9:
+                        time.sleep(0.01)
+            st = wait_for(lambda: (lambda s: s["c2u"] == 200 and s)(p.control("status")))
+            assert st["pending"] <= 65 and st["queue_dropped"] >= 135, st
+            p.kill()
+        finally:
+            p.kill()
+        # A session evicted with datagrams queued counts and logs them; a queued send keeps a
+        # session from going idle.
+        up.clear()
+        p = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--delay", "500", "--max-sessions", "1",
+                          "--idle-ms", "300", "--control", "127.0.0.1:0"])
+        try:
+            listen = parse_host_port(p.ready_info["listen"])
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a, \
+                 socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b:
+                a.sendto(b"from-a", listen)
+                time.sleep(0.05)
+                b.sendto(b"from-b", listen)
+                got = udp_arrivals(up, 1)
+                time.sleep(0.2)
+                assert [d for _, d, _ in up.snapshot()] == [b"from-b"], up.snapshot()
+            closed = wait_for(lambda: events(p, "session_closed"))
+            assert closed[0]["reason"] == "max_sessions" and closed[0]["dropped"] == 1, closed
+            st = p.control("status")
+            assert st["queue_dropped"] == 1, st
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        up.close()
+
+
+def test_delay_before_zero_cap(binary):
+    for mode in ("tcp", "http"):
+        up = (TcpEchoServer() if mode == "tcp"
+              else RawHttpUpstream(lambda m, t, h, b: (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", False)))
+        try:
+            p = ProxyProcess([binary, mode, "127.0.0.1:0", up.addr_str, "--delay", "400", "--reset-after", "0",
+                              "--control", "127.0.0.1:0", "--quiet"])
+            try:
+                with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                    c.settimeout(5.0)
+                    t0 = time.monotonic()
+                    c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+                    got, reset = read_until_end(c)
+                    assert got == b"" and reset and time.monotonic() - t0 >= 0.35, (mode, got, reset)
+                p.stop()
+            finally:
+                p.kill()
+        finally:
+            up.close()
+
+
+def test_stop_drains(binary):
+    def slow(method, target, headers, body):
+        if target == "/slow":
+            time.sleep(0.4)
+        return b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone", False
+
+    up = RawHttpUpstream(slow)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0"])
+    try:
+        addr = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection(addr, timeout=5.0) as idle, \
+             socket.create_connection(addr, timeout=5.0) as busy:
+            idle.settimeout(5.0)
+            busy.settimeout(5.0)
+            idle.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            read_http_message(idle)
+            busy.sendall(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n")
+            time.sleep(0.1)
+            t0 = time.monotonic()
+            p.control("stop")
+            # The idle connection ends at once; the request under way is answered.
+            assert idle.recv(100) == b"" and time.monotonic() - t0 < 0.5
+            head, body, _ = read_http_message(busy)
+            assert body == b"done", head
+            assert busy.recv(100) == b""
+        assert p.proc.wait(timeout=5.0) == 0
+        reasons = sorted(e["reason"] for e in events(p, "connection_closed"))
+        assert reasons == ["drained", "drained"], reasons
+    finally:
+        p.kill()
+        up.close()
+    up = TcpEchoServer()
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--dir", "u2c", "--delay", "300",
+                      "--shutdown-grace", "800", "--control", "127.0.0.1:0"])
+    try:
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"ping")
+            time.sleep(0.05)
+            p.control("stop")
+            # What is under way arrives within the grace, and then the connection is stopped.
+            assert c.recv(100) == b"ping"
+            assert c.recv(100) == b""
+        assert p.proc.wait(timeout=5.0) == 0
+        assert events(p, "connection_closed")[0]["reason"] == "stopped", p.lines
+    finally:
+        p.kill()
+        up.close()
+
+
+def test_stdin_stop(binary):
+    up = TcpEchoServer()
+    try:
+        for mode, end in (("udp", "close"), ("tcp", "stop"), ("http", "close")):
+            p = ProxyProcess([binary, mode, "127.0.0.1:0", up.addr_str, "--stdin-stop", "--quiet"],
+                             stdin=subprocess.PIPE)
+            try:
+                time.sleep(0.2)
+                assert p.proc.poll() is None, mode
+                if end == "stop":
+                    p.proc.stdin.write("stop\n")
+                    p.proc.stdin.flush()
+                else:
+                    p.proc.stdin.close()
+                assert p.proc.wait(timeout=5.0) == 0, mode
+            finally:
+                p.kill()
+    finally:
+        up.close()
+
+
+def test_cli_and_control_requests(binary):
+    up = TcpEchoServer()
+    try:
+        # The last of a repeated option wins.
+        p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--control", "nonsense",
+                          "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            # A request to the control port is read whole, so its answer is not lost to a reset.
+            host, port = parse_host_port(p.ready_info["control"])
+            with socket.create_connection((host, port), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"GET /status HTTP/1.1\r\nHost: a\r\nX-Pad: " + b"p" * 3000 + b"\r\n\r\n")
+                got, reset = read_until_end(c)
+                assert got.startswith(b"HTTP/1.1 200") and not reset, (got[:40], reset)
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        up.close()
+    # Help goes to stdout, and with no arguments at all it is an error.
+    for args, code in ((["--help"], 0), (["-h"], 0), (["help"], 0), ([], 2)):
+        res = subprocess.run([binary] + args, capture_output=True, text=True, timeout=10)
+        assert res.returncode == code and res.stderr == "" and res.stdout.startswith("usage:"), (args, res)
+        assert all(f"fault-proxy {c} " in res.stdout for c in ("udp", "tcp", "http", "run")), res.stdout
+    for args, message in ((["tcp", "127.0.0.1:0", "nohost.invalid:9"], "nohost.invalid"),
+                          (["udp", "127.0.0.1:0"], "needs LISTEN and UPSTREAM"),
+                          (["run"], "needs SCENARIO.shen")):
+        res = subprocess.run([binary] + args, capture_output=True, text=True, timeout=10)
+        assert res.returncode == 2 and message in res.stderr and res.stdout == "", (args, res)
+
+
+
+def test_closed_stdout_stops(binary):
+    udp_up = UdpEchoServer()
+    tcp_up = TcpEchoServer()
+    try:
+        for mode, up in (("udp", udp_up), ("tcp", tcp_up), ("http", tcp_up)):
+            proc = subprocess.Popen([binary, mode, "127.0.0.1:0", up.addr_str], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+            try:
+                info = json.loads(proc.stdout.readline())
+                # As `| head -1` does: the reader goes once it has the listening line.
+                proc.stdout.close()
+                addr = parse_host_port(info["listen"])
+                if mode == "udp":
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                        c.sendto(b"x", addr)
+                else:
+                    socket.create_connection(addr, timeout=5.0).close()
+                # The next event it logs fails, and it stops.
+                assert proc.wait(timeout=5.0) == 0, mode
+                assert proc.stderr.read() == "", mode
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+    finally:
+        udp_up.close()
+        tcp_up.close()
+
+
+def test_http_head_too_large(binary):
+    up = TcpEchoServer()
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--max-head", "1024",
+                      "--control", "127.0.0.1:0"])
+    try:
+        addr = parse_host_port(p.ready_info["listen"])
+        for head in (b"GET / HTTP/1.1\r\nHost: a\r\nX-Pad: " + b"p" * 2000 + b"\r\n\r\n",
+                     b"GET /" + b"p" * 2000 + b" HTTP/1.1\r\n\r\n"):
+            with socket.create_connection(addr, timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(head)
+                got, reset = read_until_end(c)
+                assert got.startswith(b"HTTP/1.1 431 ") and not reset, (got[:60], reset)
+        # Text with no space or line end within the limit is no request, and goes to the upstream.
+        assert echo_once(addr, b"x" * 2000) == b"x" * 2000
+        reasons = sorted(e["reason"] for e in
+                         wait_for(lambda: len(events(p, "connection_closed")) >= 3 and events(p, "connection_closed")))
+        assert reasons == ["fallback", "head_too_large", "head_too_large"], reasons
+        p.stop()
+    finally:
+        p.kill()
+        up.close()
+
+
+def test_trickle_across_chunks(binary):
+    """--trickle lets BYTES go in each MS, however the upstream cuts the stream: an upstream that
+    writes 60 bytes every 10 ms neither passes at its own pace nor gets one write per interval."""
+    body = bytes(range(256)) * 6
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+
+    def handler(conn):
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            first = conn.recv(4096)
+            out = head + body if first.startswith(b"GET ") else body
+            for i in range(0, len(out), 60):
+                conn.sendall(out[i:i + 60])
+                time.sleep(0.010)
+            time.sleep(0.5)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def one(mode):
+        args = [binary, mode, "127.0.0.1:0", up.addr_str, "--trickle", "100:50",
+                "--control", "127.0.0.1:0", "--quiet"]
+        if mode == "tcp":
+            args += ["--dir", "u2c"]
+        want = head + body if mode == "http" else body
+        p = ProxyProcess(args)
+        try:
+            addr = parse_host_port(p.ready_info["listen"])
+            with socket.create_connection(addr, timeout=10.0) as c:
+                c.settimeout(10.0)
+                t0 = time.monotonic()
+                c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n" if mode == "http" else b"go")
+                got = b""
+                while len(got) < len(want):
+                    d = c.recv(65536)
+                    if not d:
+                        break
+                    got += d
+                dt = time.monotonic() - t0
+            assert got == want, (mode, len(got))
+            # The upstream's own pace would take about a third of this, and one write per interval 1.8 times it.
+            expect = (len(want) / 100 - 1) * 0.05
+            assert 0.7 * expect <= dt <= 1.6 * expect, (mode, round(dt, 2), round(expect, 2))
+            p.stop()
+        finally:
+            p.kill()
+
+    up = TcpEchoServer(handler=handler)
+    try:
+        in_parallel(one, ("tcp", "http"))
+    finally:
+        up.close()
+
+
+def test_trickle_keeps_its_rate(binary):
+    """--trickle 10:20 over a body the upstream writes at once: an interval held back by the
+    trickle follows on from the last, so that wake-ups that come late do not add up. The best
+    of three tries counts: a busy machine can hold the proxy past a whole interval, which is
+    not made up, while drift shows in every try. Windows wakes a wait at ticks 15.6 ms apart,
+    so that one of 20 ms takes up to 33 ms; drift took 1.56 there, and a busy hour up to 1.26."""
+    body = bytes(range(250)) * 2
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+
+    def handler(conn):
+        try:
+            first = conn.recv(4096)
+            conn.sendall(head + body if first.startswith(b"GET ") else body)
+            time.sleep(0.5)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    slack = 1.35 if os.name == "nt" else 1.1
+
+    def one(mode):
+        args = [binary, mode, "127.0.0.1:0", up.addr_str, "--trickle", "10:20",
+                "--control", "127.0.0.1:0", "--quiet"]
+        if mode == "tcp":
+            args += ["--dir", "u2c"]
+        want = head + body if mode == "http" else body
+        due = (len(want) / 10 - 1) * 0.02
+        times = []
+        while len(times) < 3 and min(times, default=float("inf")) > slack * due:
+            p = ProxyProcess(args)
+            try:
+                addr = parse_host_port(p.ready_info["listen"])
+                with socket.create_connection(addr, timeout=10.0) as c:
+                    c.settimeout(10.0)
+                    t0 = time.monotonic()
+                    c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n" if mode == "http" else b"go")
+                    got = b""
+                    while len(got) < len(want):
+                        d = c.recv(65536)
+                        if not d:
+                            break
+                        got += d
+                    times.append(time.monotonic() - t0)
+                assert got == want, (mode, len(got))
+                p.stop()
+            finally:
+                p.kill()
+        assert 0.95 * due <= min(times) <= slack * due, (mode, [round(t, 3) for t in times], round(due, 3))
+    up = TcpEchoServer(handler=handler)
+    try:
+        in_parallel(one, ("tcp", "http"))
+    finally:
+        up.close()
+
+
+def test_udp_bursts_wait_in_the_buffer(binary):
+    """A burst of 1000 datagrams of 1000 bytes, from the client and from the upstream, waits in
+    the socket's receive buffer while a rule holds the loop up, and none is lost."""
+    if sys.platform.startswith("linux"):
+        return  # Linux takes no more than net.core.rmem_max, 208 KB by default.
+    n = 1000
+    up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    up.bind(("127.0.0.1", 0))
+    up.settimeout(0.1)
+    done = threading.Event()
+
+    def answer():
+        while not done.is_set():
+            try:
+                data, peer = up.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if data == b"go":
+                for _ in range(n):
+                    up.sendto(b"y" * 1000, peer)
+
+    th = threading.Thread(target=answer, daemon=True)
+    th.start()
+    hold = ("(proxy.pred (/. D S C P (do (if (= S 1) (channel.wait-any [(channel.new 1)] 500) skip)"
+            " false)))")
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "hold.shen")
+            with open(path, "w") as f:
+                f.write(f'(proxy.udp "127.0.0.1:0" "127.0.0.1:{up.getsockname()[1]}"\n'
+                        f'  [[rules [(proxy.on client->upstream {hold} (proxy.drop))\n'
+                        f'           (proxy.on upstream->client {hold} (proxy.drop))]]])\n')
+            p = ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            front = parse_host_port(p.ready_info["listen"])
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                # The first datagram each way holds the loop for 500 ms, while the rest arrive. A
+                # status asked for meanwhile can wait past the control port's 200 ms, and be refused.
+                for _ in range(n + 1):
+                    c.sendto(b"x" * 1000, front)
+                assert wait_for(lambda: (status_or_none(p) or {}).get("c2u") == n + 1, 5.0), status_or_none(p)
+                c.sendto(b"go", front)
+                assert wait_for(lambda: (status_or_none(p) or {}).get("u2c") == n, 5.0), status_or_none(p)
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        done.set()
+        up.close()
+        th.join(2.0)
+
+
+def test_udp_queue_keeps_due_order(binary):
+    """Datagrams delayed by their first bytes leave in the order they are due, those due together in
+    the order they came: the queue takes them early and late, and ties."""
+    up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    up.bind(("127.0.0.1", 0))
+    up.settimeout(2.0)
+    rules = " ".join('(proxy.on client->upstream (proxy.prefix "d%d-") (proxy.delay %d))' % (ms, ms)
+                     for ms in (50, 100, 300, 350, 400, 500))
+    ties = lambda ms: ["d%d-%d" % (ms, i) for i in range(10)]
+    sent = ["d300-1", "d400-2", "d350-3", "d100-4", "d100-5"] + ties(50) + ties(500)
+    want = ties(50) + ["d100-4", "d100-5", "d300-1", "d350-3", "d400-2"] + ties(500)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "order.shen")
+            with open(path, "w") as f:
+                f.write(f'(proxy.udp "127.0.0.1:0" "127.0.0.1:{up.getsockname()[1]}" [[rules [{rules}]]])\n')
+            p = ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            front = parse_host_port(p.ready_info["listen"])
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                for d in sent:
+                    c.sendto(d.encode(), front)
+                got = [up.recvfrom(100)[0].decode() for _ in sent]
+            assert got == want, got
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        up.close()
+
+
+def test_http_request_faults(binary):
+    """--dir c2u sends the delays, trickles, caps and corrupted bytes to the request, head and body,
+    on its way to the upstream, while the response passes; an upstream that answers as a slow
+    request comes is heard; proxy.request takes only those."""
+    body = bytes(range(48, 58)) * 50
+    req = b"POST /up HTTP/1.1\r\nHost: a\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    seen = []
+
+    def record(conn):
+        """Reads the request whole, or until the client ends it, then answers 200, or 400 when
+        it ended early; seen gets [bytes, seconds the first took, seconds the rest took, reset]."""
+        t0 = time.monotonic()
+        got, first, reset = b"", None, False
+        try:
+            conn.settimeout(10.0)
+            while len(got) < len(req):
+                d = conn.recv(65536)
+                if not d:
+                    break
+                if first is None:
+                    first = time.monotonic() - t0
+                got += d
+            conn.sendall(ok if got == req else
+                         b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except ConnectionResetError:
+            reset = True
+        except OSError:
+            pass
+        finally:
+            seen.append([got, first, time.monotonic() - t0 - (first or 0), reset])
+            conn.close()
+
+    def exchange(args, early=None):
+        seen.clear()
+        p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--quiet", "--control", "127.0.0.1:0"]
+                         + args)
+        try:
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=10.0) as c:
+                c.settimeout(10.0)
+                t0 = time.monotonic()
+                c.sendall(req)
+                got, reset = read_until_end_or(c, ok)
+                dt = time.monotonic() - t0
+            assert wait_for(lambda: seen, 5.0)
+            p.stop()
+            return got, reset, dt, seen[0]
+        finally:
+            p.kill()
+
+    up = TcpEchoServer(handler=record)
+    try:
+        # 568 bytes at 100 every 50 ms: 0.25 s due.
+        got, reset, dt, (upgot, first, rest, _) = exchange(["--dir", "c2u", "--trickle", "100:50"])
+        assert got == ok and upgot == req and 0.22 <= rest <= 0.4, (got, len(upgot), rest)
+        got, reset, dt, (upgot, first, rest, _) = exchange(["--dir", "c2u", "--delay", "150"])
+        assert got == ok and upgot == req and 0.14 <= dt <= 0.35, (got, dt)
+        # The response alone, by default, and both with both.
+        got, reset, dt, (upgot, first, rest, _) = exchange(["--delay", "150"])
+        assert got == ok and upgot == req and first < 0.1 and dt >= 0.14, (first, dt)
+        got, reset, dt, _ = exchange(["--dir", "both", "--delay", "150"])
+        assert got == ok and dt >= 0.29, dt
+        at = len(req) - len(body) + 3
+        got, reset, dt, (upgot, _, _, _) = exchange(["--dir", "c2u", "--corrupt", "%d:88" % at])
+        assert upgot == req[:at] + b"X" + req[at + 1:] and got.startswith(b"HTTP/1.1 400"), (upgot[at - 2:at + 2], got)
+        # A close leaves the upstream to answer what came; a reset ends both sides.
+        got, reset, dt, (upgot, _, _, upreset) = exchange(["--dir", "c2u", "--close-after", "60"])
+        assert upgot == req[:60] and got.startswith(b"HTTP/1.1 400") and not reset, (upgot, got, reset)
+        got, reset, dt, (upgot, _, _, upreset) = exchange(["--dir", "c2u", "--reset-after", "60"])
+        assert upgot == req[:60] and upreset and reset and got == b"", (upgot, upreset, reset, got)
+    finally:
+        up.close()
+
+    # An upstream that answers at once, and closes, while the trickle holds the body back.
+    def early(conn):
+        try:
+            conn.recv(100)
+            conn.sendall(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=early)
+    try:
+        p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--dir", "c2u", "--trickle", "10:200",
+                          "--control", "127.0.0.1:0"])
+        try:
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=10.0) as c:
+                c.settimeout(10.0)
+                t0 = time.monotonic()
+                c.sendall(req)
+                got, reset = read_until_end(c)
+                # The whole request would take 11 s.
+                assert got.startswith(b"HTTP/1.1 413") and time.monotonic() - t0 < 2.0, (got, reset)
+            assert wait_for(lambda: events(p, "http_request"), 2.0)
+            assert events(p, "http_request")[0]["action"] == "request(trickle)", events(p, "http_request")
+            p.stop()
+        finally:
+            p.kill()
+    finally:
+        up.close()
+
+    for action, message in (('(proxy.request (proxy.set-status 500 "x"))', "proxy.request takes delays"),
+                            ("(proxy.request (proxy.request (proxy.delay 1)))", "proxy.request takes delays")):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "bad.shen")
+            with open(path, "w") as f:
+                f.write('(proxy.http "127.0.0.1:0" "127.0.0.1:9" [[rules [(proxy.on-http (proxy.any-http) '
+                        '(proxy.always) %s)]]])\n' % action)
+            res = subprocess.run([binary, "run", path], capture_output=True, text=True, timeout=10)
+        assert res.returncode == 2 and message in res.stderr, (action, res.stderr)
+
+
+def read_until_end_or(sock, whole):
+    """What sock receives until it ends or has given whole, and whether it ended with a reset."""
+    got = b""
+    try:
+        while got != whole:
+            d = sock.recv(65536)
+            if not d:
+                return got, False
+            got += d
+        return got, False
+    except ConnectionResetError:
+        return got, True
+
+
+def cpu_seconds(pid):
+    """The CPU time process pid has used, or None where this cannot tell."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout
+        total = 0.0
+        for part in out.strip().split(":"):
+            total = total * 60 + float(part)
+        return total
+    return None
+
+
+def test_waiting_to_write_does_not_spin(binary):
+    """A TCP direction whose client has stopped reading waits for its socket, with --trickle or
+    --delay too, rather than for a time already past, and so does one whose sender has ended while
+    bytes wait for an upstream that does not read: its end is due only once they are sent."""
+    def flood(conn):
+        try:
+            conn.settimeout(10.0)
+            for _ in range(200):
+                conn.sendall(b"x" * 65536)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    released = threading.Event()
+
+    def hold(conn):
+        released.wait(10.0)
+        conn.close()
+
+    if cpu_seconds(os.getpid()) is None:
+        return
+    up = TcpEchoServer(handler=flood)
+    held = TcpEchoServer(handler=hold)
+    procs, clients = [], []
+    try:
+        for extra in (["--trickle", "65536:5"], ["--delay", "20"]):
+            p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--dir", "u2c",
+                              "--control", "127.0.0.1:0", "--quiet"] + extra)
+            procs.append((extra, p))
+            c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            c.connect(parse_host_port(p.ready_info["listen"]))
+            clients.append(c)
+        # A buffer that takes all the client sends, more than the sockets to the upstream hold unread:
+        # Linux lets the proxy's grow to 4 MB.
+        extra = ["--max-buffer", "8388608"]
+        p = ProxyProcess([binary, "tcp", "127.0.0.1:0", held.addr_str, "--control", "127.0.0.1:0", "--quiet"] + extra)
+        procs.append((extra + ["half-closed"], p))
+        c = socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=10.0)
+        clients.append(c)
+        c.sendall(b"x" * (6 << 20))
+        c.shutdown(socket.SHUT_WR)
+        # Both sides' buffers fill, and then each proxy has only to wait: a spin takes all of a CPU.
+        time.sleep(0.3)
+        before = [cpu_seconds(p.proc.pid) for _, p in procs]
+        time.sleep(0.5)
+        used = [(extra, cpu_seconds(p.proc.pid) - b) for (extra, p), b in zip(procs, before)]
+        assert all(u < 0.05 for _, u in used), used
+        for c in clients:
+            c.close()
+        for _, p in procs:
+            p.stop()
+    finally:
+        released.set()
+        for _, p in procs:
+            p.kill()
+        up.close()
+        held.close()
+
+
+def test_reset_waits_for_slow_reader(binary):
+    """--reset-after N gives a reader that has not read for a while all N bytes before the reset, over
+    TCP, on an HTTP response and on an HTTP request: a reset drops what its socket has yet to send,
+    so the proxy waits until the other end has acknowledged them. N is a little more than the reader's
+    buffer, which macOS makes about 320 KB whatever it is asked for, so that bytes wait in the proxy's
+    socket while the reader waits. Windows does not say, and the proxy waits 15 ms there, which
+    loopback takes but a reader that is not reading does not."""
+    if os.name == "nt":
+        return
+    n = 384 * 1024
+    data = bytes(range(256)) * 4096 * 2
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data)
+    req = b"POST /up HTTP/1.1\r\nHost: a\r\nContent-Length: %d\r\n\r\n" % len(data) + data
+
+    def slow_read(sock):
+        """What a reader with a small buffer that waits 0.3 s before reading gets, and whether a reset ends it."""
+        time.sleep(0.3)
+        sock.settimeout(10.0)
+        return read_until_end(sock)
+
+    def serve(conn):
+        try:
+            if conn.recv(1) == b"T":
+                conn.sendall(data)
+            else:
+                read_request_head(conn)
+                conn.sendall(head + data)
+            conn.recv(1)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def to_client(mode):
+        p = ProxyProcess([binary, mode, "127.0.0.1:0", up.addr_str, "--reset-after", str(n),
+                          "--control", "127.0.0.1:0", "--quiet"] + (["--dir", "u2c"] if mode == "tcp" else []))
+        try:
+            c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            c.connect(parse_host_port(p.ready_info["listen"]))
+            with c:
+                c.sendall(b"T" if mode == "tcp" else b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+                got, reset = slow_read(c)
+            want = data[:n] if mode == "tcp" else (head + data)[:n]
+            assert got == want and reset, (mode, len(got), reset)
+            p.stop()
+        finally:
+            p.kill()
+
+    def to_upstream():
+        # An upstream with a small buffer that waits before reading the request.
+        lst = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        lst.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        lst.bind(("127.0.0.1", 0))
+        lst.listen(1)
+        lst.settimeout(10.0)
+        p = ProxyProcess([binary, "http", "127.0.0.1:0", "127.0.0.1:%d" % lst.getsockname()[1], "--dir", "c2u",
+                          "--reset-after", str(n), "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=10.0) as c:
+                def send():
+                    try:
+                        c.sendall(req)
+                    except OSError:
+                        pass
+                sender = threading.Thread(target=send, daemon=True)
+                sender.start()
+                conn, _ = lst.accept()
+                with conn:
+                    got, reset = slow_read(conn)
+                try:
+                    c.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sender.join(10.0)
+            assert got == req[:n] and reset, (len(got), reset)
+            p.stop()
+        finally:
+            p.kill()
+            lst.close()
+
+    up = TcpEchoServer(handler=serve)
+    try:
+        in_parallel(lambda f: f(), (lambda: to_client("tcp"), lambda: to_client("http"), to_upstream))
+    finally:
+        up.close()
+
+
+def test_udp_matchers_jitter_and_queue_limit(binary):
+    """Matchers that only a scenario gives, each in a proxy of its own, all at once: every, after, prob,
+    all and max-bytes; a jitter, in a scenario and as --jitter, drawn for each datagram; and --max-queue,
+    past which delayed datagrams are dropped."""
+    msgs = [b"m%d" % i for i in range(1, 10)]
+    results = {}
+
+    def run(case):
+        name, rule, payloads = case
+        up = UdpEchoServer()
+        up.reply_fn = lambda d: None
+        if isinstance(rule, str):
+            p = start_scenario(binary, f'(proxy.udp "127.0.0.1:0" "{up.addr_str}" [[seed 7] [rules [{rule}]]])\n')
+        else:
+            p = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--dir", "c2u", "--seed", "7",
+                              "--control", "127.0.0.1:0", "--quiet"] + rule)
+        try:
+            sent = {}
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                for m in payloads:
+                    sent[m] = time.monotonic()
+                    c.sendto(m, parse_host_port(p.ready_info["listen"]))
+                time.sleep(0.8)
+            results[name] = ([(d, a - sent[d]) for a, d, _ in up.snapshot()], p.control("status"))
+            p.stop()
+        finally:
+            p.kill()
+            up.close()
+
+    in_parallel(run, [
+        ("every", "(proxy.on c2u (proxy.every 3) (proxy.drop))", msgs),
+        ("after", "(proxy.on c2u (proxy.after 5) (proxy.drop))", msgs),
+        ("prob", "(proxy.on c2u (proxy.prob 0.5) (proxy.drop))", msgs),
+        ("prob again", "(proxy.on c2u (proxy.prob 0.5) (proxy.drop))", msgs),
+        ("all", "(proxy.on c2u (proxy.all [(proxy.every 2) (proxy.max-bytes 2)]) (proxy.drop))",
+         [b"a", b"bb", b"ccc", b"dd", b"e", b"ffff"]),
+        ("jitter", "(proxy.on c2u (proxy.always) (proxy.jitter 100 600))", msgs[:5]),
+        ("--jitter", ["--jitter", "100-600"], msgs[:5]),
+        ("--max-queue", ["--delay", "300", "--max-queue", "3"], msgs[:6]),
+    ])
+
+    def came(name):
+        return [d for d, _ in results[name][0]]
+
+    assert came("every") == [b"m1", b"m2", b"m4", b"m5", b"m7", b"m8"], came("every")
+    assert came("after") == msgs[:5], came("after")
+    # Seeded, so the same datagrams each time: some, not all.
+    assert came("prob") == came("prob again") and 0 < len(came("prob")) < 9, (came("prob"), came("prob again"))
+    assert came("all") == [b"a", b"ccc", b"e", b"ffff"], came("all")
+    # Each drawn on its own, so they spread wider than a wait on Windows' timer stretches, 33 ms at most.
+    slack = 0.08 if os.name == "nt" else 0.04
+    for name in ("jitter", "--jitter"):
+        delays = [dt for _, dt in results[name][0]]
+        assert sorted(came(name)) == msgs[:5] and all(0.095 <= dt <= 0.6 + slack for dt in delays), \
+            (name, [round(dt, 3) for dt in delays])
+        assert max(delays) - min(delays) >= 0.06, (name, [round(dt, 3) for dt in delays])
+    assert came("--max-queue") == msgs[:3] and results["--max-queue"][1]["queue_dropped"] == 3, \
+        (came("--max-queue"), results["--max-queue"][1])
+
+
+def test_http_routes_and_request_headers(binary):
+    """Routes that only a scenario gives: by method, in either case, by header, put, delete and
+    http-all; respond-with's headers; request headers set and removed; and a jitter on a route."""
+    def router(method, target, headers, body):
+        return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", False
+
+    up = RawHttpUpstream(router)
+    p = start_scenario(binary, f'(proxy.http "127.0.0.1:0" "{up.addr_str}" [[rules [\n'
+                       '  (proxy.on-http (proxy.put "/p") (proxy.always) (proxy.respond 201 "put"))\n'
+                       '  (proxy.on-http (proxy.delete "/p") (proxy.always) (proxy.respond 202 "deleted"))\n'
+                       '  (proxy.on-http (proxy.header "X-Test" "yes") (proxy.always)\n'
+                       '    (proxy.respond-with 418 [["X-A" "b"]] "tea"))\n'
+                       '  (proxy.on-http (proxy.http-all [(proxy.method "get") (proxy.path-prefix "/req")])\n'
+                       '    (proxy.always)\n'
+                       '    (proxy.chain [(proxy.set-req-header "X-Added" "1") (proxy.remove-req-header "X-Gone")]))\n'
+                       '  (proxy.on-http (proxy.path "/j") (proxy.always) (proxy.jitter 100 200))]]])\n')
+    try:
+        addr = parse_host_port(p.ready_info["listen"])
+
+        def ask(head):
+            with socket.create_connection(addr, timeout=5.0) as c:
+                c.settimeout(5.0)
+                t0 = time.monotonic()
+                c.sendall(head + b"Host: a\r\nContent-Length: 0\r\n\r\n")
+                h, b, _ = read_http_message(c)
+                return int(h.split(b" ", 2)[1]), h, b, time.monotonic() - t0
+
+        def upstream_headers(head):
+            n = len(up.seen)
+            status, _, b, _ = ask(head)
+            assert status == 200 and b == b"ok" and len(up.seen) == n + 1, (head, status, b)
+            return {k: v for k, v in up.seen[n][2].items() if k.startswith("x-")}
+
+        for head, want in ((b"PUT /p HTTP/1.1\r\n", (201, b"put")), (b"DELETE /p HTTP/1.1\r\n", (202, b"deleted")),
+                           (b"GET /p HTTP/1.1\r\n", (200, b"ok"))):
+            got = ask(head)[::2]
+            assert got == want, (head, got)
+        status, h, b, _ = ask(b"GET /x HTTP/1.1\r\nx-test: yes\r\n")
+        assert status == 418 and b"\r\nX-A: b\r\n" in h and b == b"tea", (status, h, b)
+        status = ask(b"GET /x HTTP/1.1\r\nX-Test: no\r\n")[0]
+        assert status == 200, status
+        # Set and removed on a GET under /req, and left alone on a POST.
+        got = upstream_headers(b"GET /req/1 HTTP/1.1\r\nX-Gone: 1\r\nX-Keep: 1\r\n")
+        assert got == {"x-keep": "1", "x-added": "1"}, got
+        got = upstream_headers(b"POST /req/1 HTTP/1.1\r\nX-Gone: 1\r\n")
+        assert got == {"x-gone": "1"}, got
+        slack = 0.08 if os.name == "nt" else 0.05
+        times = [ask(b"GET /j HTTP/1.1\r\n")[3] for _ in range(3)]
+        assert all(0.095 <= dt <= 0.2 + slack for dt in times), [round(dt, 3) for dt in times]
+        p.stop()
+    finally:
+        p.kill()
         up.close()
 
 

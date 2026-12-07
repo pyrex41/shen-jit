@@ -10,18 +10,27 @@
   (use shen-jit)
   (use socket)
   (import result ok err)
-  (externals [*argv* any both c2u client->upstream control define-foreign idle-ms
-    int32 listen log max-buffer max-connections max-head max-queue max-sessions
-    object pointer quiet reorder-hold-ms rules seed shutdown-grace skip stdout
-    u2c upstream upstream->client write])
+  (import struct defstruct)
+  (externals [*argv* any blocking both bytes c2u client->upstream control define-foreign idle-ms
+    int32 int64 listen log max-buffer max-connections max-head max-queue max-sessions
+    max-queue-bytes object pointer quiet reorder-hold-ms rules seed shutdown-grace skip
+    stdin-stop stdout u2c upstream upstream->client write])
   (shadow delete get nth put)
   (export after all always any-http chain close-after corrupt-byte delay delete
     drop duplicate every get header http http-all jitter main max-bytes method
     min-bytes nth nth-in on on-http pass path path-prefix post pred prefix prob
-    put remove-header remove-req-header reorder reset-after respond respond-with
+    put remove-header remove-req-header reorder request reset-after respond respond-with
     set-header set-req-header set-status tcp trickle truncate udp)
 
 (define-foreign c-fflush io.file-lib "fflush" (pointer) --> int32)
+
+\\ For --stdin-stop. Windows polls no stdin: a pipe there is peeked at instead.
+(define-foreign c-read io.file-lib (if (io.file-windows?) "_read" "read") (int32 bytes int64) --> int64
+  blocking)
+(define-foreign c-get-std-handle io.file-win "GetStdHandle" (int32) --> int64)
+(define-foreign c-get-file-type io.file-win "GetFileType" (int64) --> int32)
+(define-foreign c-peek-named-pipe io.file-win "PeekNamedPipe" (int64 pointer int32 pointer bytes pointer)
+  --> int32)
 
 \\ ---------------------------------------------------------------------------
 \\ Deterministic xorshift32 PRNG (strictly within 32-bit unsigned fixnums).
@@ -300,15 +309,15 @@
 
 (define respond-with
   Status Headers Body ->
-    (if (and (non-neg-int? Status) (>= Status 100) (<= Status 599) (string? Body))
+    (if (and (non-neg-int? Status) (>= Status 200) (<= Status 599) (string? Body))
         [http-respond Status Headers Body]
-        (error "fault-proxy: respond requires status 100..599 and string body")))
+        (error "fault-proxy: respond requires status 200..599 and string body")))
 
 (define set-status
   Status Reason ->
-    (if (and (non-neg-int? Status) (>= Status 100) (<= Status 599) (string? Reason))
+    (if (and (non-neg-int? Status) (>= Status 200) (<= Status 599) (string? Reason))
         [http-set-status Status Reason]
-        (error "fault-proxy: set-status requires status 100..599 and reason string")))
+        (error "fault-proxy: set-status requires status 200..599 and reason string")))
 
 (define set-header
   Name Val -> (if (and (string? Name) (string? Val))
@@ -329,6 +338,11 @@
   Name -> (if (string? Name)
               [http-remove-req-header (lower-ascii Name)]
               (error "fault-proxy: remove-req-header requires a string")))
+
+\\ Action's delays, trickles, caps and corrupted bytes for the request's bytes, head and body, on
+\\ their way to the upstream, where an HTTP action's go to the response.
+(define request
+  Action -> [http-request (norm-action Action)])
 
 (define norm-http-route
   any -> [http-any]
@@ -388,6 +402,7 @@
   [http-remove-header N] -> (remove-header N)
   [http-set-req-header N V] -> (set-req-header N V)
   [http-remove-req-header N] -> (remove-req-header N)
+  [http-request A] -> (request A)
   [chain As] -> [chain (map (fn norm-action) As)]
   Other -> (error "fault-proxy: unknown action ~S" Other))
 
@@ -481,8 +496,9 @@
 (define plan-steps
   [] Payload true _ _ _ _ Names _ _ ->
     [drop (join-names (reverse Names) "drop") []]
-  [] Payload false _ _ _ true Names _ _ ->
-    [reorder Payload (join-names (reverse Names) "reorder") []]
+  [] Payload false DelayMs Copies GapMs true Names _ _ ->
+    [reorder (build-copies Payload DelayMs Copies GapMs) (join-names (reverse Names) "reorder")
+     (plan-extra DelayMs Copies GapMs)]
   [] Payload false DelayMs Copies GapMs false Names Now _ ->
     (let Sends (build-copies Payload (+ Now DelayMs) Copies GapMs)
          Label (join-names (reverse Names) "pass")
@@ -508,7 +524,8 @@
   [Other | _] _ _ _ _ _ _ _ _ _ ->
     (error "fault-proxy: action ~S is not supported on UDP" Other))
 
-\\ Plan an action for one direction of a TCP connection (pure data, crosses isolates):
+\\ Plan an action for a stream of bytes, one direction of a TCP connection or an HTTP request's or
+\\ response's (pure data, crosses isolates):
 \\   [DelayMs TrickleBytes TrickleMs CloseAfter ResetAfter Corrupts Label ExtraJsonFields]
 (define plan-tcp-action
   Action Rng ->
@@ -541,6 +558,9 @@
   [Other | _] _ _ _ _ _ _ _ _ ->
     (error "fault-proxy: action ~S is not supported on TCP streams" Other))
 
+(define plan-label
+  [_ _ _ _ _ _ Label _] -> Label)
+
 (define plan-tcp-extra
   DelayMs TBytes TMs CloseN ResetN ->
     (let E1 (if (empty? ResetN) [] [["reset_after" ResetN]])
@@ -564,6 +584,117 @@
   [X | Rest] _ -> (cn X (cn "+" (join-names Rest ""))))
 
 \\ ---------------------------------------------------------------------------
+\\ A stream's faults as its bytes go, from a stream plan: its cap, [Kind Limit] with Kind reset,
+\\ close or none, and its trickle's interval, which began at win-start with win-bytes gone. TCP's
+\\ directions and HTTP's requests and responses each have one.
+
+(defstruct faults
+  delay-ms
+  trickle-bytes
+  trickle-ms
+  cap
+  corrupts
+  (mutable win-start)
+  (mutable win-bytes))
+
+(define make-faults
+  [DelayMs TBytes TMs CloseN ResetN Corrupts _ _] ->
+    (:faults
+      delay-ms <- DelayMs
+      trickle-bytes <- TBytes
+      trickle-ms <- TMs
+      cap <- (byte-cap CloseN ResetN)
+      corrupts <- Corrupts
+      win-start <- 0
+      win-bytes <- 0))
+
+(define pass-plan
+  -> [0 0 0 [] [] [] "pass" []])
+
+\\ The cap of the sooner of close-after and reset-after, a reset at a tie.
+(define byte-cap
+  [] [] -> [none 0]
+  CloseN [] -> [close CloseN]
+  [] ResetN -> [reset ResetN]
+  CloseN ResetN -> (if (<= ResetN CloseN) [reset ResetN] [close CloseN]))
+
+\\ How many of Len bytes from offset Off the cap lets through.
+(define cap-room
+  F Off Len -> (let Cap (faults.cap F)
+                    Left (- (hd (tl Cap)) Off)
+                 (cases (= (hd Cap) none) Len
+                        (<= Left 0) 0
+                        (< Len Left) Len
+                        true Left)))
+
+\\ Whether the cap ends the stream at offset Off.
+(define cap-reached?
+  F Off -> (let Cap (faults.cap F)
+             (and (not (= (hd Cap) none)) (>= Off (hd (tl Cap))))))
+
+(define cap-reset?
+  F -> (= (hd (faults.cap F)) reset))
+
+\\ How many bytes the trickle lets go at Now, or -1 with no trickle: trickle-bytes in each
+\\ trickle-ms, however the stream was cut into chunks.
+(define allowance
+  F Now ->
+    (let TBytes (faults.trickle-bytes F)
+         Ms (faults.trickle-ms F)
+         Start (faults.win-start F)
+      (if (= TBytes 0)
+          -1
+          (do (if (>= Now (+ Start Ms))
+                  (do (faults.win-start-> F (next-window Start Ms (faults.win-bytes F) TBytes Now))
+                      (faults.win-bytes-> F 0))
+                  skip)
+              (- TBytes (faults.win-bytes F))))))
+
+\\ Where the interval after the one that began at Start, with Used of its TBytes gone, begins. The
+\\ next of a stream held back by the trickle begins where that one ended, so that a wake-up that
+\\ came late is made up and the rate holds; after a pause, the first write begins one.
+(define next-window
+  Start Ms Used TBytes Now -> (if (and (>= Used TBytes) (< Now (+ Start (* 2 Ms))))
+                                  (+ Start Ms)
+                                  Now))
+
+\\ When the trickle lets more go, once its allowance is spent.
+(define next-allowed
+  F -> (+ (faults.win-start F) (faults.trickle-ms F)))
+
+(define spent
+  F N -> (faults.win-bytes-> F (+ (faults.win-bytes F) N)))
+
+\\ Apply stream-offset byte corruptions to a newly read chunk covering [StartOff, StartOff + Len).
+(define apply-stream-corrupts
+  Chunk _ _ [] -> Chunk
+  Chunk StartOff Len [[At Val] | Rest] ->
+    (do (if (and (>= At StartOff) (< At (+ StartOff Len)))
+            (shen-jit.u8! Chunk (- At StartOff) Val)
+            Chunk)
+        (apply-stream-corrupts Chunk StartOff Len Rest)))
+
+\\ Len bytes of Chunk at offset Off of the stream, as the faults corrupt them: a copy where any do.
+(define corrupted
+  F Chunk Off Len -> (if (empty? (faults.corrupts F))
+                         Chunk
+                         (apply-stream-corrupts (shen-jit.copy-bytes (shen-jit.bytes Len) 0 Chunk 0 Len)
+                           Off Len (faults.corrupts F))))
+
+\\ A reset drops what its socket has yet to send, so one after bytes waits until the other end has
+\\ acknowledged them, for a second at most, as a reader slow to take them would lose them. Where the
+\\ system does not say, as on Windows, it waits 15 ms, which loopback takes.
+(define reset-deadline
+  Sock Now -> (if (empty? (unacknowledged Sock)) (+ Now 15) (+ Now 1000)))
+
+(define acknowledged?
+  Sock -> (= (unacknowledged Sock) 0))
+
+\\ A socket that has failed has nothing more to wait for.
+(define unacknowledged
+  Sock -> (trap-error (socket.unacknowledged Sock) (/. E 0)))
+
+\\ ---------------------------------------------------------------------------
 \\ Checking rules when a proxy starts, and running them.
 
 \\ Proto's rules, "udp", "tcp" or "http", each checked as its constructors check it and its action
@@ -583,7 +714,18 @@
   Proto Rule -> (error "fault-proxy: ~S is not a ~A rule: make it with proxy.on" Rule Proto))
 
 (define check-matcher
-  Proto M -> (payload-free Proto (norm-matcher M)))
+  Proto M -> (let N (norm-matcher M)
+               (do (check-preds N) (payload-free Proto N))))
+
+\\ A predicate named by a symbol is a function of Dir, Seq, Client and Payload. A lambda's arity is
+\\ not known until it is called.
+(define check-preds
+  [all Ms] -> (do (map (fn check-preds) Ms) true)
+  [pred F] -> (cases (not (symbol? F)) true
+                     (= (arity F) 4) true
+                     (= (arity F) -1) (error "fault-proxy: proxy.pred: ~A is not a function" F)
+                     true (error "fault-proxy: proxy.pred: ~A must take Dir Seq Client Payload" F))
+  _ -> true)
 
 (define payload-free
   "udp" _ -> true
@@ -654,10 +796,35 @@
 \\ ---------------------------------------------------------------------------
 \\ The control endpoint: plain status or stop, or HTTP GET /status or POST /stop.
 
-\\ What a control connection asks, read for at most 200 ms, or "" for nothing.
+\\ What a control connection asks, read for at most 200 ms, or "" for nothing. All of it is read,
+\\ to the end of an HTTP head, as a close with bytes unread resets the connection, and the answer
+\\ with it.
 (define control-request
-  Peer -> (trap-error (if (socket.readable? Peer 200) (socket.recv-string Peer 256) "")
-                      (/. E "")))
+  Peer -> (trap-error (control-read Peer (+ (clock.monotonic) 200) "" 0) (/. E "")))
+
+(define control-read
+  Peer Deadline Text N -> (let Left (- Deadline (clock.monotonic))
+                            (if (and (> Left 0) (socket.readable? Peer Left))
+                                (let More (control-more Peer Text N)
+                                  (if (control-done? More)
+                                      (hd More)
+                                      (control-read Peer Deadline (hd More) (hd (tl More)))))
+                                Text)))
+
+\\ [Text N Ended?]: Text, N bytes long, with what Peer has sent since, and whether it has ended.
+(define control-more
+  Peer Text N -> (let B (socket.recv Peer 4096)
+                      Got (shen-jit.bytes-length B)
+                   [(cn Text (shen-jit.bytes->string B 0 Got)) (+ N Got) (= Got 0)]))
+
+\\ Whether a control request has all come, from [Text N Ended?]: an HTTP one at the end of its
+\\ head, a plain one at once, and any once it ends or passes 16 KiB.
+(define control-done?
+  [Text N Ended?] -> (cases (or Ended? (> N 16384)) true
+                            (or (str-starts? Text "GET ") (str-starts? Text "POST "))
+                              (str-contains-ci? Text "c#13;c#10;c#13;c#10;")
+                            (or (str-starts? "GET " Text) (str-starts? "POST " Text)) false
+                            true true))
 
 \\ Answers Line on Peer with Status and closes it, giving whether Line asks to stop. A connection
 \\ that asked nothing is closed without an answer.
@@ -701,11 +868,97 @@
                                (send-connected S B))
                   true (socket-error "send" (shen-jit.errno)))))
 
+\\ Whether Code says the peer reset the connection, or broke it: ECONNRESET, or EPIPE, which Windows
+\\ calls WSAECONNABORTED.
+(define reset-error?
+  Code -> (or (= Code (socket.by-os 104 54 10054)) (= Code (socket.by-os 32 32 10053))))
+
+\\ The upstream's address in numbers, which each connection or session uses. IPv4 comes first, as
+\\ an upstream often listens on IPv4 alone where a name such as localhost gives IPv6 first. It is
+\\ resolved once, so that a name with no address fails as the proxy starts.
+(define upstream-numeric
+  Host Port -> (if (has-colon? Host)
+                   (resolve-in "::1" Host Port)
+                   (trap-error (resolve-in "127.0.0.1" Host Port)
+                               (/. E (resolve-in "::1" Host Port)))))
+
+(define resolve-in
+  Loopback Host Port
+  -> (let S (socket.udp-bind Loopback 0)
+       (socket.closing-on-error S
+         (freeze (let Address (socket.udp-resolve S Host Port)
+                      _ (socket.close S)
+                   (socket.address-host Address))))))
+
+\\ ---------------------------------------------------------------------------
+\\ --stdin-stop: a line "stop" on stdin, or its end, stops the proxy, so that one whose test
+\\ runner died ends with it.
+
+\\ [Isolate Receiver] of the isolate that watches stdin, or [] without --stdin-stop.
+(define watch-stdin
+  Opts -> (if (opt-get stdin-stop Opts false)
+              (let Ch (channel.new 1)
+                [(isolate.spawn stdin-worker [(channel.sender Ch)]) Ch])
+              []))
+
+\\ Waits in slices of 100 ms, so that a kill reaches it. macOS polls no device, a terminal or
+\\ /dev/null, and reads it instead. Windows peeks at a pipe, FILE_TYPE_PIPE, and reads anything
+\\ else, a file, NUL or a console, as macOS does.
+(define stdin-worker
+  [Out] -> (cases (not (socket.windows?)) (stdin-poll Out)
+                  (= (c-get-file-type (c-get-std-handle -10)) 3)
+                    (stdin-peek (c-get-std-handle -10) (shen-jit.bytes 4) (channel.new 1) Out)
+                  true (stdin-read-all Out)))
+
+(define stdin-poll
+  Out -> (if (empty? (socket.poll-many [[0 (socket.readable-event)]] 100))
+             (stdin-poll Out)
+             (stdin-read Out (freeze (stdin-poll Out)))))
+
+\\ PeekNamedPipe fails once the writer has closed the pipe.
+(define stdin-peek
+  H Avail Wait Out -> (cases (= (c-peek-named-pipe H [] 0 [] Avail []) 0) (channel.send Out stop)
+                             (> (shen-jit.u32 Avail 0) 0)
+                               (stdin-read Out (freeze (stdin-peek H Avail Wait Out)))
+                             true (do (channel.wait-any [Wait] 100)
+                                      (stdin-peek H Avail Wait Out))))
+
+(define stdin-read-all
+  Out -> (stdin-read Out (freeze (stdin-read-all Out))))
+
+\\ Its end, a line "stop" or an error stops the proxy; anything else goes on with Next.
+(define stdin-read
+  Out Next -> (let B (shen-jit.bytes 256)
+                   N (c-read 0 B 256)
+                (cases (= N 0) (channel.send Out stop)
+                       (> N 0) (if (str-starts? (shen-jit.bytes->string B 0 N) "stop")
+                                   (channel.send Out stop)
+                                   (thaw Next))
+                       (again?) (thaw Next)
+                       true (channel.send Out stop))))
+
+(define stdin-ended?
+  [] -> false
+  [_ Ch] -> (chan-ready? Ch))
+
+(define stdin-channel
+  [] -> []
+  [_ Ch] -> Ch)
+
+(define end-stdin-watch
+  [] -> true
+  [Iso Ch] -> (do (trap-error (isolate.kill Iso) (/. E skip))
+                  (trap-error (channel.close Ch) (/. E skip))
+                  true))
+
 \\ An error as socket gives one: Windows has no strerror for its socket errors.
 (define socket-error
+  What Code -> (error (socket-error-text What Code)))
+
+(define socket-error-text
   What Code -> (if (socket.windows?)
-                   (error "socket: ~A: error ~A" What Code)
-                   (error "socket: ~A: ~A" What (socket.c-strerror Code))))
+                   (make-string "socket: ~A: error ~A" What Code)
+                   (make-string "socket: ~A: ~A" What (socket.c-strerror Code))))
 
 \\ ---------------------------------------------------------------------------
 \\ NDJSON logging (immediate flush on stdout, unbuffered syscall writes to files).
@@ -714,13 +967,16 @@
   Obj -> (let V (json.encode Obj [])
            (cn (buffer.string V) "c#10;")))
 
+\\ Whether Obj went out: a write fails once whoever read stdout has closed it.
 (define emit-stdout-json
-  Obj -> (do (pr (encode-json-line Obj) (stoutput))
-             (c-fflush [])
-             true))
+  Obj -> (trap-error (do (pr (encode-json-line Obj) (stoutput))
+                         (= (c-fflush []) 0))
+                     (/. E false)))
 
+\\ The stdout log holds a vector whose one element says whether stdout has failed: the proxy then
+\\ stops, as a log that no one reads leaves a proxy that no one controls.
 (define logger-open
-  stdout -> [stdout []]
+  stdout -> [stdout (vector-> (vector 1) 1 false)]
   quiet -> [quiet []]
   Path -> (let Res (io.open-file Path write)
             (logger-opened Path Res)))
@@ -731,7 +987,8 @@
 
 (define log-event
   [quiet _] _ -> true
-  [stdout _] Obj -> (emit-stdout-json Obj)
+  [stdout Broken] _ -> true where (<-vector Broken 1)
+  [stdout Broken] Obj -> (if (emit-stdout-json Obj) true (do (vector-> Broken 1 true) true))
   [file Ep] Obj ->
     (let Line (encode-json-line Obj)
          Res (io.write-all Ep (buffer.from-string Line) [])
@@ -744,5 +1001,9 @@
 (define logger-close
   [file Ep] -> (do (io.close Ep) true)
   _ -> true)
+
+(define log-broken?
+  [stdout Broken] -> (<-vector Broken 1)
+  _ -> false)
 
 )

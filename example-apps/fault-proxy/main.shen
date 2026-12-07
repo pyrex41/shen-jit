@@ -3,17 +3,17 @@
 (shen.x.namespace proxy
   (use bytes)
   (use shen-jit)
-  (externals [*argv* any both c2u client->upstream control idle-ms listen log
-    max-buffer max-connections max-head max-queue max-sessions quiet
-    reorder-hold-ms rules seed shutdown-grace u2c upstream upstream->client])
+  (externals [*argv* *sterror* any both c2u client->upstream control idle-ms listen log
+    max-buffer max-connections max-head max-queue max-queue-bytes max-sessions quiet
+    reorder-hold-ms rules seed shutdown-grace stdin-stop u2c upstream upstream->client])
 
 (define usage-text
   -> (make-string
-       "usage:~%  fault-proxy udp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy tcp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy http LISTEN UPSTREAM [OPTIONS]~%  fault-proxy run SCENARIO.shen [OPTIONS]~%~%options (udp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --drop P                 drop probability in 0..1~%  --delay MS               fixed delay in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --duplicate N            send N copies of each packet~%  --duplicate-gap MS       gap between duplicate copies (default: 0)~%  --reorder                swap adjacent packets in a direction~%  --reorder-hold MS        max hold time for reorder (default: 200)~%  --corrupt AT:BYTE        overwrite byte at offset AT with BYTE (0..255)~%  --truncate N             truncate payloads to at most N bytes~%  --seed N                 PRNG seed (default: 1)~%  --max-sessions N         max active client sessions (default: 256)~%  --idle-ms N              evict idle client sessions after N ms (default: 30000)~%  --max-queue N            max pending delayed packets (default: 4096)~%~%options (tcp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --delay MS               initial delay before forwarding in milliseconds~%  --jitter MIN-MAX         uniform random initial delay in MIN..MAX ms~%  --trickle BYTES:MS       send at most BYTES every MS milliseconds~%  --close-after N          half-close (FIN) after forwarding N bytes~%  --reset-after N          abort with TCP RST after forwarding N bytes~%  --corrupt AT:BYTE        overwrite stream byte at offset AT with BYTE (0..255)~%  --seed N                 PRNG seed (default: 1)~%  --max-connections N      max concurrent connections (default: 64)~%  --max-buffer N           max buffered bytes per direction (default: 262144)~%  --shutdown-grace MS      graceful drain wait on stop (default: 1000)~%~%options (http):~%  --method METHOD          match HTTP method (e.g. GET, POST)~%  --path PATH              match exact request path (without query)~%  --path-prefix PREFIX     match request path prefix~%  --respond CODE:BODY      reply directly with synthetic HTTP status and body~%  --set-status CODE        rewrite upstream response status code~%  --set-header NAME:VAL    add or replace a response header~%  --remove-header NAME     remove a response header~%  --delay MS               delay response forwarding in milliseconds~%  --jitter MIN-MAX         uniform random response delay in MIN..MAX ms~%  --trickle BYTES:MS       trickle response BYTES every MS milliseconds~%  --close-after N          half-close (FIN) after N response bytes~%  --reset-after N          abort with TCP RST after N response bytes~%  --corrupt AT:BYTE        overwrite response byte at offset AT with BYTE~%  --seed N                 PRNG seed (default: 1)~%  --max-connections N      max concurrent connections (default: 64)~%  --max-head N             max HTTP header block size (default: 65536)~%  --shutdown-grace MS      graceful drain wait on stop (default: 1000)~%~%common options:~%  --control HOST:PORT      TCP control port for status/stop (port 0 for ephemeral)~%  --log FILE               write NDJSON events to FILE~%  --quiet                  suppress per-event NDJSON output~%"))
+       "usage:~%  fault-proxy udp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy tcp LISTEN UPSTREAM [OPTIONS]~%  fault-proxy http LISTEN UPSTREAM [OPTIONS]~%  fault-proxy run SCENARIO.shen [OPTIONS]~%~%options (udp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --drop P                 drop probability in 0..1~%  --delay MS               fixed delay in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --duplicate N            send N copies of each packet~%  --duplicate-gap MS       gap between duplicate copies (default: 0)~%  --reorder                swap adjacent packets in a direction~%  --reorder-hold MS        max hold time for reorder (default: 200)~%  --corrupt AT:BYTE        overwrite byte at offset AT with BYTE (0..255)~%  --truncate N             truncate payloads to at most N bytes~%  --seed N                 PRNG seed (default: 1)~%  --max-sessions N         max active client sessions (default: 256)~%  --idle-ms N              evict idle client sessions after N ms (default: 30000)~%  --max-queue N            max pending delayed packets (default: 4096)~%  --max-queue-bytes N      max bytes of pending delayed packets (default: 8388608)~%~%options (tcp):~%  --dir c2u|u2c|both       direction faults apply to (default: both)~%  --delay MS               hold each byte MS milliseconds~%  --jitter MIN-MAX         the same, for a time in MIN..MAX ms per connection~%  --trickle BYTES:MS       send at most BYTES every MS milliseconds~%  --close-after N          half-close (FIN) after forwarding N bytes~%  --reset-after N          abort with TCP RST after forwarding N bytes~%  --corrupt AT:BYTE        overwrite stream byte at offset AT with BYTE (0..255)~%  --seed N                 PRNG seed (default: 1)~%  --max-connections N      max concurrent connections (default: 64)~%  --max-buffer N           max buffered bytes per direction (default: 262144)~%  --shutdown-grace MS      time open connections get to end on stop (default: 1000)~%~%options (http):~%  --method METHOD          match HTTP method (e.g. GET, POST)~%  --path PATH              match exact request path (without query)~%  --path-prefix PREFIX     match request path prefix~%  --respond CODE:BODY      reply directly with status CODE (200..599) and BODY~%  --set-status CODE        rewrite the response status code (200..599)~%  --set-header NAME:VAL    add or replace a response header~%  --remove-header NAME     remove a response header~%  --dir c2u|u2c|both       request, response (default) or both, for the six below~%  --delay MS               delay forwarding in milliseconds~%  --jitter MIN-MAX         uniform random delay in MIN..MAX ms~%  --trickle BYTES:MS       send at most BYTES every MS milliseconds~%  --close-after N          half-close (FIN) after N bytes~%  --reset-after N          abort with TCP RST after N bytes~%  --corrupt AT:BYTE        overwrite byte at offset AT, from the head's start, with BYTE~%  --seed N                 PRNG seed (default: 1)~%  --max-connections N      max concurrent connections (default: 64)~%  --max-head N             max HTTP header block size (default: 65536)~%  --idle-ms N              close a connection that sends no request for N ms, 0 for never (default: 60000)~%  --shutdown-grace MS      time open requests get to end on stop (default: 1000)~%~%common options:~%  --control HOST:PORT      TCP control port for status/stop (port 0 for ephemeral)~%  --log FILE               write NDJSON events to FILE~%  --quiet                  suppress per-event NDJSON output~%  --stdin-stop             stop when stdin ends or reads a line stop~%"))
 
 (define main
   -> (trap-error (dispatch-cli (tl (value *argv*)))
-                 (/. E (do (output "~A~%" (with-prefix (error-to-string E)))
+                 (/. E (do (pr (make-string "~A~%" (with-prefix (error-to-string E))) (value *sterror*))
                            (c-fflush [])
                            (shen-jit.exit 2)))))
 
@@ -26,14 +26,17 @@
   ["help"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
   ["--help"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
   ["-h"] -> (do (output "~A" (usage-text)) (c-fflush []) ok)
-  ["udp" Listen Upstream | Rest] -> (run-udp-cli Listen Upstream Rest)
-  ["tcp" Listen Upstream | Rest] -> (run-tcp-cli Listen Upstream Rest)
-  ["http" Listen Upstream | Rest] -> (run-http-cli Listen Upstream Rest)
+  ["udp" Listen Upstream | Rest] -> (run-cli udp Listen Upstream Rest)
+  ["tcp" Listen Upstream | Rest] -> (run-cli tcp Listen Upstream Rest)
+  ["http" Listen Upstream | Rest] -> (run-cli http Listen Upstream Rest)
   ["run" File | Rest] -> (run-scenario-cli File Rest)
+  [Cmd | _] -> (error "~A needs LISTEN and UPSTREAM; run 'fault-proxy --help'" Cmd)
+                 where (element? Cmd ["udp" "tcp" "http"])
+  ["run"] -> (error "run needs SCENARIO.shen; run 'fault-proxy --help'")
   [Cmd | _] -> (error "unknown subcommand ~S; run 'fault-proxy --help'" Cmd))
 
 \\ ---------------------------------------------------------------------------
-\\ Parse CLI flags for 'fault-proxy udp'.
+\\ Flags' values.
 
 (define parse-dir-flag
   "c2u" -> client->upstream
@@ -71,86 +74,89 @@
          Val (parse-uint (hd (tl Parts)) 255 "corrupt byte")
       [At Val]))
 
-\\ State tuple for CLI flag parsing:
-\\   [Dir DropP DelayMs JitterPair DupCount DupGap Reorder? Corrupts TruncateN Opts]
-(define run-udp-cli
-  Listen Upstream Args ->
-    (let Parsed (parse-udp-flags Args [any [] 0 [] 1 0 false [] [] []])
-         Dir (hd Parsed)
-         DropP (hd (tl Parsed))
-         DelayMs (hd (tl (tl Parsed)))
-         Jitter (hd (tl (tl (tl Parsed))))
-         DupCount (hd (tl (tl (tl (tl Parsed)))))
-         DupGap (hd (tl (tl (tl (tl (tl Parsed))))))
-         Reorder? (hd (tl (tl (tl (tl (tl (tl Parsed)))))))
-         Corrupts (reverse (hd (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
-         TruncateN (hd (tl (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
-         Opts (reverse (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))))
-         Rules (build-cli-rules Dir DropP DelayMs Jitter DupCount DupGap Reorder? Corrupts TruncateN)
-      (do (set *cli-overrides* [])
-          (udp Listen Upstream [[rules Rules] | Opts])
-          ok)))
-
-(define parse-udp-flags
-  [] Acc -> Acc
-  ["--dir" V | Rest] [_ D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [(parse-dir-flag V) D Dl J Dc Dg R C T O])
-  ["--drop" V | Rest] [Dir _ Dl J Dc Dg R C T O] ->
-    (let P (parse-float V "--drop")
-         _ (prob P)
-      (parse-udp-flags Rest [Dir P Dl J Dc Dg R C T O]))
-  ["--delay" V | Rest] [Dir D _ J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D (parse-uint V 600000 "--delay") J Dc Dg R C T O])
-  ["--jitter" V | Rest] [Dir D Dl _ Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl (parse-jitter-flag V) Dc Dg R C T O])
-  ["--duplicate" V | Rest] [Dir D Dl J _ Dg R C T O] ->
-    (let N (parse-uint V 100 "--duplicate")
-         _ (if (< N 1) (error "--duplicate must be >= 1") true)
-      (parse-udp-flags Rest [Dir D Dl J N Dg R C T O]))
-  ["--duplicate-gap" V | Rest] [Dir D Dl J Dc _ R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc (parse-uint V 600000 "--duplicate-gap") R C T O])
-  ["--reorder" | Rest] [Dir D Dl J Dc Dg _ C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg true C T O])
-  ["--reorder-hold" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[reorder-hold-ms (parse-uint V 600000 "--reorder-hold")] | O]])
-  ["--corrupt" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R [(parse-corrupt-flag V 65535) | C] T O])
-  ["--truncate" V | Rest] [Dir D Dl J Dc Dg R C _ O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C (parse-uint V 65535 "--truncate") O])
-  ["--seed" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[seed (parse-uint V 4294967295 "--seed")] | O]])
-  ["--max-sessions" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (let N (parse-uint V 100000 "--max-sessions")
-         _ (if (< N 1) (error "--max-sessions must be >= 1") true)
-      (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[max-sessions N] | O]]))
-  ["--idle-ms" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[idle-ms (parse-uint V 86400000 "--idle-ms")] | O]])
-  ["--max-queue" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (let N (parse-uint V 1000000 "--max-queue")
-         _ (if (< N 1) (error "--max-queue must be >= 1") true)
-      (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[max-queue N] | O]]))
-  ["--control" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[control V] | O]])
-  ["--log" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[log V] | O]])
-  ["--quiet" | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[quiet true] | O]])
-  [Flag | _] _ -> (error "unknown or incomplete option ~S" Flag))
-
-(define build-cli-rules
-  Dir DropP DelayMs Jitter DupCount DupGap Reorder? Corrupts TruncateN ->
-    (let DropRules (if (empty? DropP) [] [(on Dir (prob DropP) (drop))])
-         A1 (map (/. Pair (corrupt-byte (hd Pair) (hd (tl Pair)))) Corrupts)
-         A2 (if (empty? TruncateN) A1 (append A1 [(truncate TruncateN)]))
-         A3 (if (> DelayMs 0) (append A2 [(delay DelayMs)]) A2)
-         A4 (if (empty? Jitter) A3 (append A3 [(jitter (hd Jitter) (hd (tl Jitter)))]))
-         A5 (if (> DupCount 1) (append A4 [(duplicate DupCount DupGap)]) A4)
-         A6 (if Reorder? (append A5 [(reorder)]) A5)
-         DeliveryRules (if (empty? A6) [] [(on Dir (always) (chain A6))])
-      (append DropRules DeliveryRules)))
-
 \\ ---------------------------------------------------------------------------
-\\ Parse CLI flags for 'fault-proxy tcp'.
+\\ Flags: one table for every command.
+
+\\ A flag's key, the value it takes, and the commands that take it. A key that is also an option of
+\\ udp, tcp, http or a scenario is passed on as one.
+(define flag-info
+  "--dir" -> [dir dir [udp tcp http]]
+  "--drop" -> [drop drop [udp]]
+  "--delay" -> [delay [uint 600000 0] [udp tcp http]]
+  "--jitter" -> [jitter jitter [udp tcp http]]
+  "--duplicate" -> [duplicate [uint 100 1] [udp]]
+  "--duplicate-gap" -> [duplicate-gap [uint 600000 0] [udp]]
+  "--reorder" -> [reorder none [udp]]
+  "--reorder-hold" -> [reorder-hold-ms [uint 600000 0] [udp]]
+  "--corrupt" -> [corrupt corrupt [udp tcp http]]
+  "--truncate" -> [truncate [uint 65535 0] [udp]]
+  "--trickle" -> [trickle trickle [tcp http]]
+  "--close-after" -> [close-after [uint 1000000000 0] [tcp http]]
+  "--reset-after" -> [reset-after [uint 1000000000 0] [tcp http]]
+  "--method" -> [method text [http]]
+  "--path" -> [path text [http]]
+  "--path-prefix" -> [path-prefix text [http]]
+  "--respond" -> [respond respond [http]]
+  "--set-status" -> [set-status status [http]]
+  "--set-header" -> [set-header header [http]]
+  "--remove-header" -> [remove-header text [http]]
+  "--seed" -> [seed [uint 4294967295 0] [udp tcp http run]]
+  "--max-sessions" -> [max-sessions [uint 100000 1] [udp]]
+  "--idle-ms" -> [idle-ms [uint 86400000 0] [udp http]]
+  "--max-queue" -> [max-queue [uint 1000000 1] [udp]]
+  "--max-queue-bytes" -> [max-queue-bytes [uint 1073741824 65536] [udp]]
+  "--max-connections" -> [max-connections [uint 1024 1] [tcp http]]
+  "--max-buffer" -> [max-buffer [uint 67108864 1024] [tcp]]
+  "--max-head" -> [max-head [uint 1048576 64] [http]]
+  "--shutdown-grace" -> [shutdown-grace [uint 600000 0] [tcp http]]
+  "--control" -> [control text [udp tcp http run]]
+  "--log" -> [log text [udp tcp http run]]
+  "--quiet" -> [quiet none [udp tcp http run]]
+  "--stdin-stop" -> [stdin-stop none [udp tcp http run]]
+  "--listen" -> [listen text [run]]
+  "--upstream" -> [upstream text [run]]
+  _ -> [])
+
+\\ The flags as [Key Value], the last given first, so that opt-get finds the last of each.
+(define parse-flags
+  _ [] Acc -> Acc
+  Cmd [Flag | Rest] Acc -> (parse-flag Cmd Flag (flag-info Flag) Rest Acc))
+
+(define parse-flag
+  Cmd _ [Key none Cmds] Rest Acc -> (parse-flags Cmd Rest [[Key true] | Acc])
+    where (element? Cmd Cmds)
+  Cmd Flag [Key Kind Cmds] [V | Rest] Acc -> (parse-flags Cmd Rest [[Key (flag-value Cmd Flag Kind V)] | Acc])
+    where (element? Cmd Cmds)
+  run Flag _ _ _ -> (error "unknown or incomplete option for run: ~S" Flag)
+  _ Flag _ _ _ -> (error "unknown or incomplete option ~S" Flag))
+
+\\ The value Flag gives, as its Kind says.
+(define flag-value
+  _ _ text V -> V
+  _ Flag [uint Max Min] V -> (let N (parse-uint V Max Flag)
+                               (if (< N Min) (error "~A must be >= ~A" Flag Min) N))
+  _ _ dir V -> (parse-dir-flag V)
+  _ _ drop V -> (let P (parse-float V "--drop")
+                     _ (prob P)
+                  P)
+  _ _ jitter V -> (parse-jitter-flag V)
+  _ _ trickle V -> (parse-trickle-flag V)
+  udp _ corrupt V -> (parse-corrupt-flag V 65535)
+  _ _ corrupt V -> (parse-corrupt-flag V 4294967295)
+  _ _ respond V -> (parse-respond-flag V)
+  _ _ status V -> (let Code (parse-uint V 599 "--set-status")
+                    (if (< Code 200) (error "--set-status must be 200..599") Code))
+  _ _ header V -> (parse-header-flag V))
+
+(define opt-all
+  _ [] -> []
+  Key [[K V] | Rest] -> [V | (opt-all Key Rest)] where (= K Key)
+  Key [_ | Rest] -> (opt-all Key Rest))
+
+\\ What Make gives for the last value of Key, or [] without one.
+(define flag-actions
+  Key Flags Make -> (let V (opt-get Key Flags [])
+                      (if (empty? V) [] (Make V))))
 
 (define parse-trickle-flag
   Text ->
@@ -161,73 +167,6 @@
           (error "--trickle bytes must be >= 1")
           [Bytes Ms])))
 
-\\ State tuple for TCP CLI flags:
-\\   [Dir DelayMs JitterPair TricklePair CloseN ResetN Corrupts Opts]
-(define run-tcp-cli
-  Listen Upstream Args ->
-    (let Parsed (parse-tcp-flags Args [any 0 [] [] [] [] [] []])
-         Dir (hd Parsed)
-         DelayMs (hd (tl Parsed))
-         Jitter (hd (tl (tl Parsed)))
-         Trickle (hd (tl (tl (tl Parsed))))
-         CloseN (hd (tl (tl (tl (tl Parsed)))))
-         ResetN (hd (tl (tl (tl (tl (tl Parsed))))))
-         Corrupts (reverse (hd (tl (tl (tl (tl (tl (tl Parsed))))))))
-         Opts (reverse (hd (tl (tl (tl (tl (tl (tl (tl Parsed)))))))))
-         Rules (build-tcp-cli-rules Dir DelayMs Jitter Trickle CloseN ResetN Corrupts)
-      (do (set *cli-overrides* [])
-          (tcp Listen Upstream [[rules Rules] | Opts])
-          ok)))
-
-(define parse-tcp-flags
-  [] Acc -> Acc
-  ["--dir" V | Rest] [_ Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [(parse-dir-flag V) Dl J T Cl Rs C O])
-  ["--delay" V | Rest] [Dir _ J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir (parse-uint V 600000 "--delay") J T Cl Rs C O])
-  ["--jitter" V | Rest] [Dir Dl _ T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl (parse-jitter-flag V) T Cl Rs C O])
-  ["--trickle" V | Rest] [Dir Dl J _ Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J (parse-trickle-flag V) Cl Rs C O])
-  ["--close-after" V | Rest] [Dir Dl J T _ Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T (parse-uint V 1000000000 "--close-after") Rs C O])
-  ["--reset-after" V | Rest] [Dir Dl J T Cl _ C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl (parse-uint V 1000000000 "--reset-after") C O])
-  ["--corrupt" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs [(parse-corrupt-flag V 4294967295) | C] O])
-  ["--seed" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[seed (parse-uint V 4294967295 "--seed")] | O]])
-  ["--max-connections" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (let N (parse-uint V 1024 "--max-connections")
-         _ (if (< N 1) (error "--max-connections must be >= 1") true)
-      (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[max-connections N] | O]]))
-  ["--max-buffer" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (let N (parse-uint V 67108864 "--max-buffer")
-         _ (if (< N 1024) (error "--max-buffer must be >= 1024") true)
-      (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[max-buffer N] | O]]))
-  ["--shutdown-grace" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[shutdown-grace (parse-uint V 600000 "--shutdown-grace")] | O]])
-  ["--control" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[control V] | O]])
-  ["--log" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[log V] | O]])
-  ["--quiet" | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[quiet true] | O]])
-  [Flag | _] _ -> (error "unknown or incomplete option ~S" Flag))
-
-(define build-tcp-cli-rules
-  Dir DelayMs Jitter Trickle CloseN ResetN Corrupts ->
-    (let A1 (map (/. Pair (corrupt-byte (hd Pair) (hd (tl Pair)))) Corrupts)
-         A2 (if (> DelayMs 0) (append A1 [(delay DelayMs)]) A1)
-         A3 (if (empty? Jitter) A2 (append A2 [(jitter (hd Jitter) (hd (tl Jitter)))]))
-         A4 (if (empty? Trickle) A3 (append A3 [(trickle (hd Trickle) (hd (tl Trickle)))]))
-         A5 (if (empty? CloseN) A4 (append A4 [(close-after CloseN)]))
-         A6 (if (empty? ResetN) A5 (append A5 [(reset-after ResetN)]))
-      (if (empty? A6) [] [(on Dir (always) (chain A6))])))
-
-\\ ---------------------------------------------------------------------------
-\\ Parse CLI flags for 'fault-proxy http'.
-
 (define parse-respond-flag
   Text ->
     (let B (shen-jit.string->bytes Text)
@@ -235,92 +174,79 @@
          Colon (bytes.find B 0 Len 58)
       (if (= Colon Len)
           (let Code (parse-uint Text 599 "--respond status")
-            (if (< Code 100) (error "--respond status must be 100..599") [Code ""]))
+            (if (< Code 200) (error "--respond status must be 200..599") [Code ""]))
           (let CodeStr (shen-jit.bytes->string B 0 Colon)
                Code (parse-uint CodeStr 599 "--respond status")
                Body (shen-jit.bytes->string B (+ Colon 1) (- Len (+ Colon 1)))
-            (if (< Code 100) (error "--respond status must be 100..599") [Code Body])))))
+            (if (< Code 200) (error "--respond status must be 200..599") [Code Body])))))
 
 (define parse-header-flag
   Text -> (split-once Text 58 "--set-header NAME:VAL"))
 
-\\ State tuple for HTTP CLI flags:
-\\   [RouteMatchers Actions Opts]
-(define run-http-cli
-  Listen Upstream Args ->
-    (let Parsed (parse-http-flags Args [[] [] []])
-         Routes (reverse (hd Parsed))
-         Actions (reverse (hd (tl Parsed)))
-         Opts (reverse (hd (tl (tl Parsed))))
-         Route (cond ((empty? Routes) (any-http))
-                     ((= (length Routes) 1) (hd Routes))
-                     (true (http-all Routes)))
-         Rules (if (empty? Actions) [] [(on-http Route (always) (chain Actions))])
+\\ ---------------------------------------------------------------------------
+\\ Rules from the flags.
+
+(define run-cli
+  Cmd Listen Upstream Args ->
+    (let Flags (parse-flags Cmd Args [])
+         Options [[rules (cli-rules Cmd Flags)] | Flags]
       (do (set *cli-overrides* [])
-          (http Listen Upstream [[rules Rules] | Opts])
+          (cases (= Cmd udp) (udp Listen Upstream Options)
+                 (= Cmd tcp) (tcp Listen Upstream Options)
+                 true (http Listen Upstream Options))
           ok)))
 
-(define parse-http-flags
-  [] Acc -> Acc
-  ["--method" V | Rest] [R A O] ->
-    (parse-http-flags Rest [[(method V) | R] A O])
-  ["--path" V | Rest] [R A O] ->
-    (parse-http-flags Rest [[(path V) | R] A O])
-  ["--path-prefix" V | Rest] [R A O] ->
-    (parse-http-flags Rest [[(path-prefix V) | R] A O])
-  ["--respond" V | Rest] [R A O] ->
-    (let Pair (parse-respond-flag V)
-      (parse-http-flags Rest [R [(respond (hd Pair) (hd (tl Pair))) | A] O]))
-  ["--set-status" V | Rest] [R A O] ->
-    (let Code (parse-uint V 599 "--set-status")
-         _ (if (< Code 100) (error "--set-status must be 100..599") true)
-      (parse-http-flags Rest [R [(set-status Code (http-reason-for Code)) | A] O]))
-  ["--set-header" V | Rest] [R A O] ->
-    (let Pair (parse-header-flag V)
-      (parse-http-flags Rest [R [(set-header (hd Pair) (hd (tl Pair))) | A] O]))
-  ["--remove-header" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R [(remove-header V) | A] O])
-  ["--delay" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R [(delay (parse-uint V 600000 "--delay")) | A] O])
-  ["--jitter" V | Rest] [R A O] ->
-    (let Pair (parse-jitter-flag V)
-      (parse-http-flags Rest [R [(jitter (hd Pair) (hd (tl Pair))) | A] O]))
-  ["--trickle" V | Rest] [R A O] ->
-    (let Pair (parse-trickle-flag V)
-      (parse-http-flags Rest [R [(trickle (hd Pair) (hd (tl Pair))) | A] O]))
-  ["--close-after" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R [(close-after (parse-uint V 1000000000 "--close-after")) | A] O])
-  ["--reset-after" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R [(reset-after (parse-uint V 1000000000 "--reset-after")) | A] O])
-  ["--corrupt" V | Rest] [R A O] ->
-    (let Pair (parse-corrupt-flag V 4294967295)
-      (parse-http-flags Rest [R [(corrupt-byte (hd Pair) (hd (tl Pair))) | A] O]))
-  ["--seed" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R A [[seed (parse-uint V 4294967295 "--seed")] | O]])
-  ["--max-connections" V | Rest] [R A O] ->
-    (let N (parse-uint V 1024 "--max-connections")
-         _ (if (< N 1) (error "--max-connections must be >= 1") true)
-      (parse-http-flags Rest [R A [[max-connections N] | O]]))
-  ["--max-head" V | Rest] [R A O] ->
-    (let N (parse-uint V 1048576 "--max-head")
-         _ (if (< N 64) (error "--max-head must be >= 64") true)
-      (parse-http-flags Rest [R A [[max-head N] | O]]))
-  ["--shutdown-grace" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R A [[shutdown-grace (parse-uint V 600000 "--shutdown-grace")] | O]])
-  ["--control" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R A [[control V] | O]])
-  ["--log" V | Rest] [R A O] ->
-    (parse-http-flags Rest [R A [[log V] | O]])
-  ["--quiet" | Rest] [R A O] ->
-    (parse-http-flags Rest [R A [[quiet true] | O]])
-  [Flag | _] _ -> (error "unknown or incomplete option ~S" Flag))
+(define cli-rules
+  udp Flags -> (let Dir (opt-get dir Flags any)
+                    Drop (flag-actions drop Flags (/. P [(on Dir (prob P) (drop))]))
+                    Faults (cli-faults Flags)
+                 (append Drop (if (empty? Faults) [] [(on Dir (always) (chain Faults))])))
+  tcp Flags -> (let Faults (cli-faults Flags)
+                 (if (empty? Faults) [] [(on (opt-get dir Flags any) (always) (chain Faults))]))
+  http Flags -> (let Actions (http-cli-actions Flags)
+                  (if (empty? Actions) [] [(on-http (cli-route Flags) (always) (chain Actions))])))
+
+\\ The faults on bytes the flags ask for, in this order whatever the flags' order; a command's own
+\\ flags are those its table entries allow.
+(define cli-faults
+  Flags -> (append (map (/. P (corrupt-byte (hd P) (hd (tl P)))) (reverse (opt-all corrupt Flags)))
+                   (flag-actions truncate Flags (/. N [(truncate N)]))
+                   (flag-actions delay Flags (/. Ms (if (> Ms 0) [(delay Ms)] [])))
+                   (flag-actions jitter Flags (/. P [(jitter (hd P) (hd (tl P)))]))
+                   (flag-actions trickle Flags (/. P [(trickle (hd P) (hd (tl P)))]))
+                   (flag-actions close-after Flags (/. N [(close-after N)]))
+                   (flag-actions reset-after Flags (/. N [(reset-after N)]))
+                   (flag-actions duplicate Flags
+                     (/. N (if (> N 1) [(duplicate N (opt-get duplicate-gap Flags 0))] [])))
+                   (if (opt-get reorder Flags false) [(reorder)] [])))
+
+\\ The response's edits, then the faults on bytes: on the response, u2c, by default, on the request,
+\\ c2u, or on both.
+(define http-cli-actions
+  Flags -> (let Faults (cli-faults Flags)
+                Request (if (empty? Faults) [] [(request (chain Faults))])
+             (append (flag-actions respond Flags (/. P [(respond (hd P) (hd (tl P)))]))
+                     (flag-actions set-status Flags (/. Code [(set-status Code (http-reason-for Code))]))
+                     (map (/. P (set-header (hd P) (hd (tl P)))) (reverse (opt-all set-header Flags)))
+                     (map (/. N (remove-header N)) (reverse (opt-all remove-header Flags)))
+                     (cases (= (opt-get dir Flags upstream->client) upstream->client) Faults
+                            (= (opt-get dir Flags upstream->client) client->upstream) Request
+                            true (append Faults Request)))))
+
+(define cli-route
+  Flags -> (let Routes (append (flag-actions method Flags (/. M [(method M)]))
+                               (flag-actions path Flags (/. P [(path P)]))
+                               (flag-actions path-prefix Flags (/. P [(path-prefix P)])))
+             (cases (empty? Routes) (any-http)
+                    (empty? (tl Routes)) (hd Routes)
+                    true (http-all Routes))))
 
 \\ ---------------------------------------------------------------------------
-\\ Parse CLI flags for 'fault-proxy run SCENARIO.shen'.
+\\ 'fault-proxy run SCENARIO.shen'.
 
 (define run-scenario-cli
   File Args ->
-    (let Overrides (parse-run-flags Args [])
+    (let Overrides (parse-flags run Args [])
       (do (set *cli-overrides* Overrides)
           (eval-forms (read-file File))
           (set *cli-overrides* [])
@@ -330,15 +256,5 @@
 (define eval-forms
   [] -> ok
   [Form | Forms] -> (do (eval-kl (shen.shen->kl Form)) (eval-forms Forms)))
-
-(define parse-run-flags
-  [] Acc -> (reverse Acc)
-  ["--listen" V | Rest] Acc -> (parse-run-flags Rest [[listen V] | Acc])
-  ["--upstream" V | Rest] Acc -> (parse-run-flags Rest [[upstream V] | Acc])
-  ["--control" V | Rest] Acc -> (parse-run-flags Rest [[control V] | Acc])
-  ["--log" V | Rest] Acc -> (parse-run-flags Rest [[log V] | Acc])
-  ["--quiet" | Rest] Acc -> (parse-run-flags Rest [[quiet true] | Acc])
-  ["--seed" V | Rest] Acc -> (parse-run-flags Rest [[seed (parse-uint V 4294967295 "--seed")] | Acc])
-  [Flag | _] _ -> (error "unknown or incomplete option for run: ~S" Flag))
 
 )
