@@ -117,14 +117,18 @@
                PortStr (shen-jit.bytes->string B (+ Colon 1) (- Len (+ Colon 1)))
             [Host (parse-uint PortStr 65535 "port")]))))
 
+(define has-colon?
+  Host -> (let B (shen-jit.string->bytes Host)
+               Len (shen-jit.bytes-length B)
+            (< (bytes.find B 0 Len 58) Len)))
+
 (define format-host-port
-  Host Port ->
-    (let B (shen-jit.string->bytes Host)
-         Len (shen-jit.bytes-length B)
-         HasColon (< (bytes.find B 0 Len 58) Len)
-      (if HasColon
-          (make-string "[~A]:~A" Host Port)
-          (make-string "~A:~A" Host Port))))
+  Host Port -> (if (has-colon? Host)
+                   (make-string "[~A]:~A" Host Port)
+                   (make-string "~A:~A" Host Port)))
+
+(define str-starts?
+  S Prefix -> (bytes-prefix? (shen-jit.string->bytes S) (shen-jit.string->bytes Prefix)))
 
 \\ ---------------------------------------------------------------------------
 \\ Rule and fault constructors (public scenario DSL).
@@ -423,7 +427,8 @@
   [all [M | Rest]] Dir Seq Client Payload Rng ->
     (if (matcher-holds? M Dir Seq Client Payload Rng)
         (matcher-holds? [all Rest] Dir Seq Client Payload Rng)
-        false))
+        false)
+  M _ _ _ _ _ -> (error "fault-proxy: unknown matcher ~S" M))
 
 (define eval-rules
   [] _ _ _ _ _ _ -> [pass]
@@ -432,7 +437,8 @@
       (if (and (dir-matches? RDir Dir)
                (matcher-holds? Cond Dir Seq Client Payload Rng))
           Action
-          (eval-rules Rest Dir DirSeq TotalSeq Client Payload Rng))))
+          (eval-rules Rest Dir DirSeq TotalSeq Client Payload Rng)))
+  [Rule | _] _ _ _ _ _ _ -> (error "fault-proxy: ~S is not a rule" Rule))
 
 \\ ---------------------------------------------------------------------------
 \\ Payload mutations and action planning.
@@ -498,7 +504,9 @@
   [[corrupt-byte At Val] | Rest] Payload Drop? DelayMs Copies GapMs Reorder? Names Now Rng ->
     (plan-steps Rest (mutate-corrupt Payload At Val) Drop? DelayMs Copies GapMs Reorder? ["corrupt" | Names] Now Rng)
   [[truncate N] | Rest] Payload Drop? DelayMs Copies GapMs Reorder? Names Now Rng ->
-    (plan-steps Rest (mutate-truncate Payload N) Drop? DelayMs Copies GapMs Reorder? ["truncate" | Names] Now Rng))
+    (plan-steps Rest (mutate-truncate Payload N) Drop? DelayMs Copies GapMs Reorder? ["truncate" | Names] Now Rng)
+  [Other | _] _ _ _ _ _ _ _ _ _ ->
+    (error "fault-proxy: action ~S is not supported on UDP" Other))
 
 \\ Plan an action for one direction of a TCP connection (pure data, crosses isolates):
 \\   [DelayMs TrickleBytes TrickleMs CloseAfter ResetAfter Corrupts Label ExtraJsonFields]
@@ -554,6 +562,150 @@
   [] Default -> Default
   [X] _ -> X
   [X | Rest] _ -> (cn X (cn "+" (join-names Rest ""))))
+
+\\ ---------------------------------------------------------------------------
+\\ Checking rules when a proxy starts, and running them.
+
+\\ Proto's rules, "udp", "tcp" or "http", each checked as its constructors check it and its action
+\\ planned once, so that one the protocol cannot do fails as the proxy starts, not at its first
+\\ match. A TCP rule matches a connection and an HTTP rule a request, which have no payload.
+(define check-rules
+  Proto Rules -> (if (or (cons? Rules) (empty? Rules))
+                     (do (map (/. Rule (check-rule Proto Rule)) Rules) Rules)
+                     (error "fault-proxy: rules must be a list, got ~S" Rules)))
+
+(define check-rule
+  "http" [http-rule Route Cond Action]
+  -> (do (norm-http-route Route) (check-matcher "http" Cond) (check-action "http" Action))
+  "http" Rule -> (error "fault-proxy: ~S is not an HTTP rule: make it with proxy.on-http" Rule)
+  Proto [rule Dir Cond Action]
+  -> (do (norm-dir Dir) (check-matcher Proto Cond) (check-action Proto Action))
+  Proto Rule -> (error "fault-proxy: ~S is not a ~A rule: make it with proxy.on" Rule Proto))
+
+(define check-matcher
+  Proto M -> (payload-free Proto (norm-matcher M)))
+
+(define payload-free
+  "udp" _ -> true
+  Proto [all Ms] -> (do (map (/. M (payload-free Proto M)) Ms) true)
+  Proto [Kind | _] -> (error "fault-proxy: ~A looks at a datagram, and ~A rules have none" Kind Proto)
+    where (element? Kind [prefix min-bytes max-bytes])
+  _ _ -> true)
+
+(define check-action
+  "udp" A -> (plan-action (norm-action A) (shen-jit.bytes 0) 0 (rng-make 1))
+  "tcp" A -> (plan-tcp-action (norm-action A) (rng-make 1))
+  "http" A -> (plan-http-action (norm-action A) (rng-make 1)))
+
+\\ The action of the first rule that holds, from Find. A proxy.pred is the scenario's own code: when
+\\ it raises, the error is logged and the traffic passes.
+(define rule-action
+  Logger StartMs Find
+  -> (trap-error (thaw Find)
+       (/. E (do (log-event Logger [object ["event" "rule_error"]
+                                           ["t_ms" (- (clock.monotonic) StartMs)]
+                                           ["error" (error-to-string E)]])
+                 [pass]))))
+
+\\ ---------------------------------------------------------------------------
+\\ Starting a proxy: its options, control socket and log.
+
+\\ Options, after those the command line gives, which win.
+(define proxy-options
+  Options -> (append (trap-error (value *cli-overrides*) (/. E [])) Options))
+
+(define opt-get
+  _ [] Default -> Default
+  Key [[K V] | _] _ -> V where (= Key K)
+  Key [_ | Rest] Default -> (opt-get Key Rest Default))
+
+(define endpoint
+  Key Opts Spec -> (parse-host-port (opt-get Key Opts Spec)))
+
+\\ [Socket Text] for --control, a listening socket and its address, or [[] ""] without one. Front is
+\\ closed when it cannot be opened.
+(define open-control
+  Opts Front
+  -> (let Spec (opt-get control Opts [])
+       (if (empty? Spec)
+           [[] ""]
+           (socket.closing-on-error Front
+             (freeze (let CP (parse-host-port Spec)
+                          S (socket.listen (hd CP) (hd (tl CP)))
+                       [S (format-host-port (hd CP) (socket.port S))]))))))
+
+\\ The log of --log, --quiet or stdout, with Sockets closed when it cannot be opened.
+(define open-log
+  Opts Sockets -> (closing-all-on-error Sockets
+                    (freeze (logger-open (if (opt-get quiet Opts false)
+                                             quiet
+                                             (opt-get log Opts stdout))))))
+
+(define closing-all-on-error
+  [] F -> (thaw F)
+  [[] | Rest] F -> (closing-all-on-error Rest F)
+  [S | Rest] F -> (socket.closing-on-error S (freeze (closing-all-on-error Rest F))))
+
+(define emit-ready
+  Proto Listen Upstream Control
+  -> (emit-stdout-json [object ["event" "listening"] ["protocol" Proto] ["listen" Listen]
+                               ["upstream" Upstream] | (if (= Control "") [] [["control" Control]])]))
+
+\\ ---------------------------------------------------------------------------
+\\ The control endpoint: plain status or stop, or HTTP GET /status or POST /stop.
+
+\\ What a control connection asks, read for at most 200 ms, or "" for nothing.
+(define control-request
+  Peer -> (trap-error (if (socket.readable? Peer 200) (socket.recv-string Peer 256) "")
+                      (/. E "")))
+
+\\ Answers Line on Peer with Status and closes it, giving whether Line asks to stop. A connection
+\\ that asked nothing is closed without an answer.
+(define answer-control
+  Peer Line Status
+  -> (let Http? (or (str-starts? Line "GET ") (str-starts? Line "POST "))
+          Stop? (or (str-starts? Line "stop") (str-starts? Line "POST /stop"))
+          Status? (or (str-starts? Line "status") (str-starts? Line "GET /status"))
+          _ (trap-error
+              (cases (= Line "") skip
+                     Stop? (send-control-reply Peer Http? "200 OK"
+                             (encode-json-line [object ["stopping" true]]))
+                     Status? (send-control-reply Peer Http? "200 OK" (encode-json-line Status))
+                     true (send-control-reply Peer Http? "400 Bad Request"
+                            (encode-json-line [object ["error" "unknown command"]])))
+              (/. E skip))
+          _ (trap-error (socket.close Peer) (/. E skip))
+       Stop?))
+
+(define send-control-reply
+  Peer Http? StatusLine Body
+  -> (if Http?
+         (socket.send Peer (make-string "HTTP/1.1 ~Ac#13;c#10;Content-Type: application/jsonc#13;c#10;Content-Length: ~Ac#13;c#10;Connection: closec#13;c#10;c#13;c#10;~A"
+                             StatusLine (shen-jit.bytes-length (shen-jit.string->bytes Body)) Body))
+         (socket.send Peer Body)))
+
+\\ ---------------------------------------------------------------------------
+\\ Sockets.
+
+\\ EAGAIN, and EINTR, which only means to try again.
+(define again?
+  -> (let Code (shen-jit.errno)
+       (or (= Code (socket.by-os 11 35 10035)) (= Code (socket.by-os 4 4 10004)))))
+
+\\ One datagram on a connected socket, an empty one too: socket.send sends nothing for no bytes, and
+\\ sendto with an address fails on a connected socket on macOS.
+(define send-connected
+  S B -> (let Sent (socket.c-send S B (shen-jit.bytes-length B) (socket.send-flags))
+           (cases (>= Sent 0) Sent
+                  (again?) (do (socket.poll-many [[S (socket.writable-event)]] 100)
+                               (send-connected S B))
+                  true (socket-error "send" (shen-jit.errno)))))
+
+\\ An error as socket gives one: Windows has no strerror for its socket errors.
+(define socket-error
+  What Code -> (if (socket.windows?)
+                   (error "socket: ~A: error ~A" What Code)
+                   (error "socket: ~A: ~A" What (socket.c-strerror Code))))
 
 \\ ---------------------------------------------------------------------------
 \\ NDJSON logging (immediate flush on stdout, unbuffered syscall writes to files).

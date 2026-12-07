@@ -480,6 +480,13 @@ def main():
         ("http: CLI route matching, synthetic respond, status/header edits & trickle", test_http_cli_faults),
         ("http: stateful per-route Shen scenario (example-http.shen)", test_http_scenario_file),
         ("http: malformed non-HTTP raw-TCP fallback", test_http_raw_fallback),
+        ("udp: only the upstream answers, eviction in the same round", test_udp_sources_and_same_round_eviction),
+        ("tcp: reset-after toward the upstream resets it", test_tcp_reset_reaches_upstream),
+        ("cli: rules checked at start, raising predicates, one error prefix", test_rules_checked_at_start_and_errors),
+        ("tcp: upstream connect error logged", test_tcp_connect_error_logged),
+        ("udp/http: idle control clients stall nothing", test_idle_control_clients),
+        ("http: upstream closing an idle kept connection", test_http_upstream_idle_close),
+        ("http: Expect 100-continue, 101 upgrade & response events", test_http_expect_upgrade_and_responses),
     ]
     passed = 0
     for name, fn in tests:
@@ -1373,6 +1380,349 @@ def test_http_raw_fallback(binary):
                 break
             time.sleep(0.02)
         assert st["fallbacks"] == 1, st
+        p.stop()
+    finally:
+        up.close()
+
+
+# ---------------------------------------------------------------------------
+# Regressions: sources, eviction, resets, rule checks, the CLI, HTTP reuse, Expect and upgrades.
+
+def wait_for(pred, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = pred()
+        if value:
+            return value
+        time.sleep(0.02)
+    return pred()
+
+
+def events(p, name):
+    out = []
+    for line in p.lines:
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if obj.get("event") == name:
+            out.append(obj)
+    return out
+
+
+def test_udp_sources_and_same_round_eviction(binary):
+    up = UdpEchoServer()
+    p = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stranger:
+            c.settimeout(2.0)
+            c.sendto(b"hello", (host, port))
+            assert c.recvfrom(128)[0] == b"hello"
+            session_port = up.snapshot()[-1][2][1]
+            # Only the upstream may answer through a session's socket.
+            stranger.sendto(b"injected", ("127.0.0.1", session_port))
+            c.settimeout(0.3)
+            try:
+                got, _ = c.recvfrom(128)
+                raise AssertionError(f"a stranger's datagram reached the client: {got!r}")
+            except socket.timeout:
+                pass
+        assert p.control("status")["u2c"] == 1
+        p.stop()
+    finally:
+        up.close()
+
+    # One session at most, and the upstream's reply to A ready in the same round as B's first
+    # datagram, which evicts A: the reply goes to A, and the proxy goes on. A predicate holds the
+    # loop on A's second datagram while both arrive.
+    up = UdpEchoServer()
+    up.reply_fn = lambda data: None
+    hold = ("(proxy.pred (/. D S C P (do (if (= S 2) (channel.wait-any [(channel.new 1)] 300) skip)"
+            " false)))")
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "hold.shen")
+        with open(path, "w") as f:
+            f.write(f'(proxy.udp "127.0.0.1:0" "{up.addr_str}"\n'
+                    f'  [[max-sessions 1] [rules [(proxy.on client->upstream {hold} (proxy.drop))]]])\n')
+        p = ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b:
+            a.settimeout(2.0)
+            a.sendto(b"from A", (host, port))
+            peer_a = wait_for(lambda: [r[2] for r in up.snapshot() if r[1] == b"from A"])[0]
+            a.sendto(b"hold", (host, port))
+            time.sleep(0.1)
+            up.sock.sendto(b"reply to A", peer_a)
+            b.sendto(b"from B", (host, port))
+            assert a.recvfrom(128)[0] == b"reply to A"
+            assert wait_for(lambda: [r for r in up.snapshot() if r[1] == b"from B"])
+        st = p.control("status")
+        assert st["sessions"] == 1 and st["c2u"] == 3 and st["u2c"] == 1, st
+        p.stop()
+    finally:
+        p.kill()
+        up.close()
+
+
+def test_tcp_reset_reaches_upstream(binary):
+    seen = {}
+    done = threading.Event()
+
+    def read_until_end(conn):
+        got = b""
+        try:
+            while True:
+                data = conn.recv(64)
+                if not data:
+                    seen["end"] = "fin"
+                    break
+                got += data
+        except ConnectionResetError:
+            seen["end"] = "reset"
+        except OSError as e:
+            seen["end"] = repr(e)
+        finally:
+            seen["got"] = got
+            conn.close()
+            done.set()
+
+    up = TcpEchoServer(handler=read_until_end)
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", up.addr_str, "--dir", "c2u", "--reset-after", "4",
+                      "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.sendall(b"0123456789")
+            assert done.wait(5.0), "upstream connection did not end"
+        assert seen["end"] == "reset", seen
+        assert seen["got"] == b"0123"[:len(seen["got"])], seen
+        closed = wait_for(lambda: events(p, "connection_closed"))
+        assert closed[0]["reset"] is True and closed[0]["reason"] == "reset", closed
+        p.stop()
+    finally:
+        up.close()
+
+
+def run_scenario(binary, text, *args, timeout=10):
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "scenario.shen")
+        with open(path, "w") as f:
+            f.write(text)
+        return subprocess.run([binary, "run", path] + list(args), capture_output=True, text=True,
+                              timeout=timeout)
+
+
+def test_rules_checked_at_start_and_errors(binary):
+    bad = [
+        ("proxy.tcp", "(proxy.on any (proxy.always) (proxy.duplicate 2 0))", "not supported on TCP"),
+        ("proxy.http", "(proxy.on-http (proxy.any-http) (proxy.always) (proxy.reorder))", "not supported on HTTP"),
+        ("proxy.udp", "(proxy.on any (proxy.always) (proxy.trickle 1 10))", "not supported on UDP"),
+        ("proxy.tcp", "(proxy.on any (proxy.prefix \"GET\") (proxy.drop))", "looks at a datagram"),
+        ("proxy.http", "(proxy.on-http (proxy.any-http) (proxy.min-bytes 1) (proxy.drop))", "looks at a datagram"),
+    ]
+    for fn, rule, message in bad:
+        res = run_scenario(binary, f'({fn} "127.0.0.1:0" "127.0.0.1:9" [[rules [{rule}]]])\n')
+        assert res.returncode == 2, (rule, res)
+        assert message in res.stdout and res.stdout.count("fault-proxy:") == 1, (rule, res.stdout)
+        assert "listening" not in res.stdout, res.stdout
+
+    res = subprocess.run([binary, "udp", "127.0.0.1:99999", "127.0.0.1:9000"], capture_output=True, text=True,
+                         timeout=5)
+    assert res.returncode == 2 and res.stdout.count("fault-proxy:") == 1, res
+    # An offset in a datagram is below 65536, and one in a stream need not be.
+    res = subprocess.run([binary, "udp", "127.0.0.1:0", "127.0.0.1:9", "--corrupt", "70000:33"],
+                         capture_output=True, text=True, timeout=5)
+    assert res.returncode == 2 and "corrupt offset" in res.stdout, res
+    ProxyProcess([binary, "tcp", "127.0.0.1:0", "127.0.0.1:9", "--corrupt", "70000:33",
+                  "--control", "127.0.0.1:0", "--quiet"]).stop()
+
+    # A predicate that raises is logged, and the connection passes.
+    up = TcpEchoServer()
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "raising.shen")
+        with open(path, "w") as f:
+            f.write(f'(proxy.tcp "127.0.0.1:0" "{up.addr_str}"\n'
+                    '  [[rules [(proxy.on any (proxy.pred (/. D S C P (error "boom"))) (proxy.drop))]]])\n')
+        p = ProxyProcess([binary, "run", path, "--control", "127.0.0.1:0"])
+        try:
+            host, port = parse_host_port(p.ready_info["listen"])
+            with socket.create_connection((host, port), timeout=5.0) as c:
+                c.settimeout(5.0)
+                c.sendall(b"ping")
+                c.shutdown(socket.SHUT_WR)
+                assert tcp_read_all(c) == b"ping"
+            errors = wait_for(lambda: events(p, "rule_error"))
+            assert errors and "boom" in errors[0]["error"], p.lines
+            p.stop()
+            # Everything a scenario run writes to stdout is the JSON log.
+            for line in p.lines:
+                json.loads(line)
+        finally:
+            p.kill()
+            up.close()
+
+
+def test_tcp_connect_error_logged(binary):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    dead = s.getsockname()[1]
+    s.close()
+    p = ProxyProcess([binary, "tcp", "127.0.0.1:0", f"127.0.0.1:{dead}", "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            assert tcp_read_all(c) == b""
+        closed = wait_for(lambda: events(p, "connection_closed"))
+        error = closed[0].get("error", "")
+        assert closed[0]["reason"] == "error" and error.startswith("socket: connect: "), closed
+        if os.name != "nt":
+            assert "refused" in error.lower(), error
+        p.stop()
+    finally:
+        p.kill()
+
+
+def test_idle_control_clients(binary):
+    up = UdpEchoServer()
+    hup = RawHttpUpstream(lambda m, t, h, b: (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", False))
+    pu = ProxyProcess([binary, "udp", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    ph = ProxyProcess([binary, "http", "127.0.0.1:0", hup.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    idle = []
+    try:
+        for p in (pu, ph):
+            chost, cport = parse_host_port(p.ready_info["control"])
+            idle += [socket.create_connection((chost, cport), timeout=5.0) for _ in range(20)]
+        host, port = parse_host_port(pu.ready_info["listen"])
+        reply, ms = udp_exchange(host, port, b"through")
+        assert reply == b"through" and ms < 1000, ms
+        host, port = parse_host_port(ph.ready_info["listen"])
+        t0 = time.monotonic()
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+            head, body, _ = read_http_message(c)
+        assert body == b"ok" and time.monotonic() - t0 < 1.0, time.monotonic() - t0
+        for s in idle:
+            s.close()
+        idle = []
+        pu.stop()
+        ph.stop()
+    finally:
+        for s in idle:
+            s.close()
+        pu.kill()
+        ph.kill()
+        up.close()
+        hup.close()
+
+
+def test_http_upstream_idle_close(binary):
+    accepted = []
+
+    def idle_closing(conn):
+        accepted.append(1)
+        conn.settimeout(0.3)
+        buf = b""
+        try:
+            while True:
+                while b"\r\n\r\n" not in buf:
+                    data = conn.recv(4096)
+                    if not data:
+                        return
+                    buf += data
+                buf = buf[buf.index(b"\r\n\r\n") + 4:]
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=idle_closing)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            for i in range(2):
+                c.sendall(b"GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+                head, body, _ = read_http_message(c)
+                assert head.startswith(b"HTTP/1.1 200") and body == b"ok", (i, head)
+                time.sleep(0.6)
+        assert len(accepted) == 2, accepted
+        p.stop()
+    finally:
+        up.close()
+
+
+def test_http_expect_upgrade_and_responses(binary):
+    def handler(conn):
+        buf = b""
+        try:
+            while b"\r\n\r\n" not in buf:
+                data = conn.recv(4096)
+                if not data:
+                    return
+                buf += data
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            if b"upgrade: test" in head.lower():
+                conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+                while True:
+                    data = conn.recv(4096)
+                    if not data:
+                        return
+                    conn.sendall(b"echo:" + data)
+            if b"expect: 100-continue" in head.lower():
+                conn.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+            while len(rest) < 5:
+                data = conn.recv(4096)
+                if not data:
+                    return
+                rest += data
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n" + rest[:5])
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    up = TcpEchoServer(handler=handler)
+    p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--path", "/busy", "--respond", "503:busy",
+                      "--control", "127.0.0.1:0"])
+    try:
+        host, port = parse_host_port(p.ready_info["listen"])
+        expect = b"Host: test\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"
+        # The upstream's 100 comes through before the body is sent.
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(0.8)
+            c.sendall(b"POST /up HTTP/1.1\r\n" + expect)
+            head, _, _ = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 100"), head
+            c.settimeout(5.0)
+            c.sendall(b"hello")
+            head, body, _ = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 200") and body == b"hello", (head, body)
+        # Answered by the proxy at once, without the body, and the connection ends.
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(0.8)
+            c.sendall(b"POST /busy HTTP/1.1\r\n" + expect)
+            head, body, rest = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 503") and body == b"busy", head
+            assert rest + tcp_read_all(c) == b""
+        # After a 101, bytes go both ways as they come.
+        with socket.create_connection((host, port), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET /ws HTTP/1.1\r\nHost: test\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n")
+            head, _, rest = read_http_message(c)
+            assert head.startswith(b"HTTP/1.1 101") and rest == b"", head
+            c.sendall(b"\x81\x02hi")
+            assert c.recv(100) == b"echo:\x81\x02hi"
+        responses = wait_for(lambda: len(events(p, "http_response")) >= 3 and events(p, "http_response"))
+        got = sorted((e["status"], e["outcome"]) for e in responses)
+        assert got == [(101, "upgraded"), (200, "closed"), (503, "closed")], got
         p.stop()
     finally:
         up.close()

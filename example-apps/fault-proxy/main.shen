@@ -13,9 +13,13 @@
 
 (define main
   -> (trap-error (dispatch-cli (tl (value *argv*)))
-                 (/. E (do (output "fault-proxy: ~A~%" (error-to-string E))
+                 (/. E (do (output "~A~%" (with-prefix (error-to-string E)))
                            (c-fflush [])
                            (shen-jit.exit 2)))))
+
+\\ Errors raised by the proxy's own checks name it already.
+(define with-prefix
+  Msg -> (if (str-starts? Msg "fault-proxy: ") Msg (cn "fault-proxy: " Msg)))
 
 (define dispatch-cli
   [] -> (do (output "~A" (usage-text)) (c-fflush []) (shen-jit.exit 2))
@@ -59,10 +63,11 @@
           (error "--jitter min (~A) must be <= max (~A)" Lo Hi)
           [Lo Hi])))
 
+\\ An offset in a datagram is below 65536; one in a stream may be anywhere in it.
 (define parse-corrupt-flag
-  Text ->
+  Text MaxAt ->
     (let Parts (split-once Text 58 "--corrupt AT:BYTE")
-         At (parse-uint (hd Parts) 65535 "corrupt offset")
+         At (parse-uint (hd Parts) MaxAt "corrupt offset")
          Val (parse-uint (hd (tl Parts)) 255 "corrupt byte")
       [At Val]))
 
@@ -109,7 +114,7 @@
   ["--reorder-hold" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
     (parse-udp-flags Rest [Dir D Dl J Dc Dg R C T [[reorder-hold-ms (parse-uint V 600000 "--reorder-hold")] | O]])
   ["--corrupt" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
-    (parse-udp-flags Rest [Dir D Dl J Dc Dg R [(parse-corrupt-flag V) | C] T O])
+    (parse-udp-flags Rest [Dir D Dl J Dc Dg R [(parse-corrupt-flag V 65535) | C] T O])
   ["--truncate" V | Rest] [Dir D Dl J Dc Dg R C _ O] ->
     (parse-udp-flags Rest [Dir D Dl J Dc Dg R C (parse-uint V 65535 "--truncate") O])
   ["--seed" V | Rest] [Dir D Dl J Dc Dg R C T O] ->
@@ -189,7 +194,7 @@
   ["--reset-after" V | Rest] [Dir Dl J T Cl _ C O] ->
     (parse-tcp-flags Rest [Dir Dl J T Cl (parse-uint V 1000000000 "--reset-after") C O])
   ["--corrupt" V | Rest] [Dir Dl J T Cl Rs C O] ->
-    (parse-tcp-flags Rest [Dir Dl J T Cl Rs [(parse-corrupt-flag V) | C] O])
+    (parse-tcp-flags Rest [Dir Dl J T Cl Rs [(parse-corrupt-flag V 4294967295) | C] O])
   ["--seed" V | Rest] [Dir Dl J T Cl Rs C O] ->
     (parse-tcp-flags Rest [Dir Dl J T Cl Rs C [[seed (parse-uint V 4294967295 "--seed")] | O]])
   ["--max-connections" V | Rest] [Dir Dl J T Cl Rs C O] ->
@@ -288,7 +293,7 @@
   ["--reset-after" V | Rest] [R A O] ->
     (parse-http-flags Rest [R [(reset-after (parse-uint V 1000000000 "--reset-after")) | A] O])
   ["--corrupt" V | Rest] [R A O] ->
-    (let Pair (parse-corrupt-flag V)
+    (let Pair (parse-corrupt-flag V 4294967295)
       (parse-http-flags Rest [R [(corrupt-byte (hd Pair) (hd (tl Pair))) | A] O]))
   ["--seed" V | Rest] [R A O] ->
     (parse-http-flags Rest [R A [[seed (parse-uint V 4294967295 "--seed")] | O]])
@@ -317,9 +322,14 @@
   File Args ->
     (let Overrides (parse-run-flags Args [])
       (do (set *cli-overrides* Overrides)
-          (load File)
+          (eval-forms (read-file File))
           (set *cli-overrides* [])
           ok)))
+
+\\ Each form of a scenario, as load would, but printing nothing: stdout carries the JSON log.
+(define eval-forms
+  [] -> ok
+  [Form | Forms] -> (do (eval-kl (shen.shen->kl Form)) (eval-forms Forms)))
 
 (define parse-run-flags
   [] Acc -> (reverse Acc)

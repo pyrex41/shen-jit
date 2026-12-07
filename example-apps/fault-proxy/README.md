@@ -1,6 +1,6 @@
 # Programmable fault-injection proxy
 
-A single-binary local fault-injection proxy built over Shen/JIT's public socket, clock, JSON, and file I/O libraries (`socket`, `clock`, `bytes`, `buffer`, `grammar`, `json`, `io/file`) with no C adapter. Covers **UDP** datagrams, **TCP** byte streams, and **HTTP/1.1** pass-through traffic.
+A single-binary local fault-injection proxy built over Shen/JIT's public socket, clock, JSON, and file I/O libraries (`socket`, `clock`, `bytes`, `buffer`, `json`, `io/file` and `http`, for its header syntax) with no C adapter. Covers **UDP** datagrams, **TCP** byte streams, and **HTTP/1.1** pass-through traffic.
 
 ## Building
 
@@ -95,7 +95,9 @@ CLI flags for `http`:
 | `--trickle BYTES:MS` | Trickle response bytes (`TCP_NODELAY` enabled) |
 | `--close-after N`, `--reset-after N` | Half-close (`FIN`) or abort (`RST`) after `N` response bytes |
 | `--corrupt AT:BYTE` | Overwrite response byte at offset `AT` with `BYTE`; repeatable |
+| `--seed N` | Deterministic xorshift32 PRNG seed (default `1`) |
 | `--max-connections N`, `--max-head N` | Max concurrent connections (default `64`) and head bytes (default `65536`) |
+| `--shutdown-grace MS` | Graceful drain window on stop (default `1000`) |
 
 Common flags (`udp`, `tcp`, `http`, and `run`):
 
@@ -138,7 +140,26 @@ Available actions:
 - TCP & HTTP: `(proxy.trickle ChunkBytes IntervalMs)`, `(proxy.close-after N)`, `(proxy.reset-after N)`.
 - HTTP only: `(proxy.respond Status Body)`, `(proxy.respond-with Status Headers Body)`, `(proxy.set-status Status Reason)`, `(proxy.set-header Name Val)`, `(proxy.remove-header Name)`, `(proxy.set-req-header Name Val)`, `(proxy.remove-req-header Name)`.
 
-HTTP/1.1 pass-through preserves exact wire bytes (including header casing/order, chunk sizes, chunk extensions, and trailers), handles RFC 9112 §6.3 body framing (`HEAD`, `1xx` interim responses, `204`, `304`, `Content-Length`, `chunked`, and close-delimited bodies) over keep-alive connections, and falls back seamlessly to raw TCP forwarding if a fresh connection sends non-HTTP bytes.
+`(proxy.pred Fn)` holds when `(Fn Dir Seq Client Payload)` is true: `Dir` is `client->upstream` or `upstream->client`, `Seq` the count `proxy.nth` would see, and `Client` and `Payload` the client's address and the datagram for UDP, the request's path and no bytes for HTTP, and `""` and no bytes for TCP. A predicate that raises is logged as a `rule_error` event, and the traffic passes.
+
+A UDP rule matches a datagram, a TCP rule a connection, with its action applied to each direction's stream, and an HTTP rule a request, with its action applied to the response. So `proxy.prefix`, `proxy.min-bytes` and `proxy.max-bytes`, which read a datagram, are for UDP alone, and `proxy.drop` drops a datagram, resets a TCP connection at once, and resets an HTTP connection before its response. Rules are checked as the proxy starts: one a protocol cannot do, such as `proxy.duplicate` over TCP, stops it with an error.
+
+HTTP/1.1 pass-through preserves exact wire bytes (including header casing/order, chunk sizes, chunk extensions, and trailers), handles RFC 9112 §6.3 body framing (`HEAD`, `1xx` interim responses, `204`, `304`, `Content-Length`, `chunked`, and close-delimited bodies) over keep-alive connections, and falls back seamlessly to raw TCP forwarding if a fresh connection sends non-HTTP bytes. A request with `Expect: 100-continue` gets the upstream's `100` before its body is sent, and a synthetic response without it, after which the connection ends. After a `101 Switching Protocols`, bytes go both ways as they come. A kept upstream connection that the upstream has closed, or that has sent bytes unasked, is replaced before the next request.
+
+## Log
+
+Each event is a JSON object on a line, with `t_ms`, the milliseconds since the proxy started:
+
+| Event | When |
+| --- | --- |
+| `listening` | The proxy is ready; always on stdout, even with `--log` or `--quiet` |
+| `packet` | A UDP datagram, with its direction, sequence number, client, size and action |
+| `connection`, `connection_closed` | A TCP connection with its actions; a TCP or HTTP connection's end, with its reason, whether it was reset, bytes or requests, and an error |
+| `http_request`, `http_response` | An HTTP request with its action; its response, with the status the client saw, the bytes written and the outcome |
+| `http_fallback` | A connection forwarded as raw TCP |
+| `rejected` | A connection over `--max-connections` |
+| `rule_error` | A rule that raised; the traffic passed |
+| `queue_full`, `send_error`, `recv_error`, `upstream_error`, `accept_error` | What could not be delivered or received |
 
 ## Testing
 
@@ -146,4 +167,4 @@ HTTP/1.1 pass-through preserves exact wire bytes (including header casing/order,
 make test-fault-proxy
 ```
 
-Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, seeded determinism, keep-alive and verbatim chunked pass-through, RFC 9112 framing, raw-TCP fallback, stateful multi-connection scenarios, NDJSON logging, IPv6 loopback, and bounded heap execution.
+Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, seeded determinism, keep-alive and verbatim chunked pass-through, RFC 9112 framing, `Expect: 100-continue`, upgrades, upstreams that close kept connections, raw-TCP fallback, stateful multi-connection scenarios, rules checked at start, NDJSON logging, IPv6 loopback, and bounded heap execution.

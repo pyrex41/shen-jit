@@ -2,10 +2,10 @@
 \\ Architecture: dedicated acceptor isolate(s) feed accepted sockets to the main isolate,
 \\ which owns cross-connection rule state and answers instantly via channel.wait-any;
 \\ each TCP connection runs in its own isolate with a 2-socket socket.poll-many loop.
+\\ The supervisor here serves http.shen's connections too.
 
 (shen.x.namespace proxy
   (use clock)
-  (use grammar)
   (use json)
   (use shen-jit)
   (use socket)
@@ -13,10 +13,6 @@
   (externals [any c2u client->upstream control down ended idle-ms killed listen log
     max-buffer max-connections normal object quiet ready rules seed shutdown-grace
     skip stdout timeout u2c upstream upstream->client])
-
-(define tcp-again?
-  -> (let Code (shen-jit.errno)
-       (or (= Code (socket.by-os 11 35 10035)) (= Code (socket.by-os 4 4 10004)))))
 
 (define chan-ready?
   R -> (not (= (channel.wait-any [R] 0) [timeout])))
@@ -28,18 +24,21 @@
 \\ ---------------------------------------------------------------------------
 \\ Dedicated acceptor isolates (front listener and optional control listener).
 
-(define tcp-accept-worker
+(define accept-worker
   [Listener Tag Out] ->
-    (trap-error (tcp-accept-loop Listener Tag Out)
+    (trap-error (accept-loop Listener Tag Out)
       (/. E (if (= (error-to-string E) "killed")
                 true
                 (safe-send-chan Out [accept-error Tag (error-to-string E)])))))
 
-(define tcp-accept-loop
+\\ What a control connection asks is read here, so that one that sends nothing holds up neither
+\\ the supervisor nor the traffic.
+(define accept-loop
   Listener Tag Out ->
     (let Peer (socket.accept Listener)
-      (do (socket.closing-on-error Peer (freeze (channel.send Out [Tag Peer])))
-          (tcp-accept-loop Listener Tag Out))))
+         Msg (if (= Tag ctrl) [ctrl Peer (control-request Peer)] [front Peer])
+      (do (socket.closing-on-error Peer (freeze (channel.send Out Msg)))
+          (accept-loop Listener Tag Out))))
 
 \\ ---------------------------------------------------------------------------
 \\ Per-direction stream state inside a connection isolate.
@@ -124,7 +123,7 @@
         (let Got (socket.c-recv (tcp-dir.src D) Scratch 16384 0)
           (cond ((> Got 0) (dir-ingest D Scratch Got Now))
                 ((= Got 0) (do (tcp-dir.eof-read-> D true) true))
-                ((tcp-again?) true)
+                ((again?) true)
                 (true (do (tcp-dir.eof-read-> D true) false))))))
 
 (define dir-ingest
@@ -202,7 +201,7 @@
                                   (dir-flush-loop D Now)))))
                       ((= Sent 0)
                         (do (tcp-dir.want-write-> D true) true))
-                      ((tcp-again?)
+                      ((again?)
                         (do (tcp-dir.want-write-> D true) true))
                       (true
                         (do (tcp-dir.buf-> D [])
@@ -279,27 +278,37 @@
           (tcp-dispatch-poll ClientSock UpSock C2U U2C Scratch Rest Now)
           false)))
 
+\\ The socket a direction's reset-after resets, when it is due: the one its stream goes to, as that
+\\ is the side that reads a stream cut short. [] for none.
+(define due-reset
+  C2U U2C Now -> (cases (reset-due? C2U Now) (tcp-dir.dst C2U)
+                        (reset-due? U2C Now) (tcp-dir.dst U2C)
+                        true []))
+
+(define reset-due?
+  D Now -> (and (tcp-dir.reset-pending D) (>= Now (tcp-dir.reset-due-ms D))))
+
+(define conn-outcome
+  Reason C2U U2C ResetSock -> [Reason (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) ResetSock])
+
 \\ Main 2-socket loop inside the connection isolate.
-\\ Returns [Reason C2UBytes U2CBytes Reset?].
+\\ Returns [Reason C2UBytes U2CBytes ResetSock], ResetSock the socket to reset or [].
 (define tcp-conn-loop
   ClientSock UpSock C2U U2C Scratch StopRecv ->
     (if (chan-ready? StopRecv)
-        ["stopped" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) false]
+        (conn-outcome "stopped" C2U U2C [])
         (let Now (clock.monotonic)
-          (cond ((and (tcp-dir.reset-pending C2U) (>= Now (tcp-dir.reset-due-ms C2U)))
-                  ["reset" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) true])
-                ((and (tcp-dir.reset-pending U2C) (>= Now (tcp-dir.reset-due-ms U2C)))
-                  ["reset" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) true])
+             Due (due-reset C2U U2C Now)
+          (cond ((not (empty? Due)) (conn-outcome "reset" C2U U2C Due))
                 (true
                   (let Ok1 (dir-flush C2U Now)
                        Ok2 (dir-flush U2C Now)
-                    (cond ((or (and (tcp-dir.reset-pending C2U) (>= Now (tcp-dir.reset-due-ms C2U)))
-                               (and (tcp-dir.reset-pending U2C) (>= Now (tcp-dir.reset-due-ms U2C))))
-                            ["reset" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) true])
+                       Due2 (due-reset C2U U2C Now)
+                    (cond ((not (empty? Due2)) (conn-outcome "reset" C2U U2C Due2))
                           ((and (tcp-dir.eof-sent C2U) (tcp-dir.eof-sent U2C))
-                            ["closed" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) false])
+                            (conn-outcome "closed" C2U U2C []))
                           ((not (and Ok1 Ok2))
-                            ["error" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) false])
+                            (conn-outcome "error" C2U U2C []))
                           (true
                             (let Entries (tcp-poll-entries ClientSock UpSock C2U U2C)
                                  Timeout (tcp-worker-timeout C2U U2C Now)
@@ -313,20 +322,24 @@
                                         (tcp-conn-loop ClientSock UpSock C2U U2C Scratch StopRecv)
                                         (do (dir-flush C2U After)
                                             (dir-flush U2C After)
-                                            ["closed" (tcp-dir.bytes-out C2U) (tcp-dir.bytes-out U2C) false])))))))))))))
+                                            (conn-outcome "closed" C2U U2C []))))))))))))))
 
+\\ Ends with [conn-done ConnId Reason Reset? Fields] to the supervisor, Fields the JSON log's.
 (define tcp-connection-worker
-  [ConnId ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StartMs EventOut StopRecv] ->
-    (let Res (trap-error
-               (tcp-run-connection ConnId ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StartMs EventOut StopRecv)
-               (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
-                         ["error" 0 0 false (error-to-string E)])))
+  [ConnId ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf EventOut StopRecv] ->
+    (let Done (trap-error
+                (let Outcome (tcp-run-connection ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StopRecv)
+                  [conn-done ConnId (hd Outcome) (not (empty? (hd (tl (tl (tl Outcome))))))
+                   [["bytes_c2u" (hd (tl Outcome))] ["bytes_u2c" (hd (tl (tl Outcome)))]]])
+                (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
+                          [conn-done ConnId "error" false
+                           [["bytes_c2u" 0] ["bytes_u2c" 0] ["error" (error-to-string E)]]])))
       (do (trap-error (channel.close StopRecv) (/. E skip))
-          (safe-send-chan EventOut [conn-done ConnId Res])
+          (safe-send-chan EventOut Done)
           true)))
 
 (define tcp-run-connection
-  ConnId ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StartMs EventOut StopRecv ->
+  ClientSock UpHost UpPort C2UPlan U2CPlan MaxBuf StopRecv ->
     (let UpSock (socket.closing-on-error ClientSock
                   (freeze (socket.connect UpHost UpPort)))
       (shen-jit.on-error
@@ -340,40 +353,67 @@
                    _ (dir-init-zero-cap C2U Now)
                    _ (dir-init-zero-cap U2C Now)
                    Outcome (tcp-conn-loop ClientSock UpSock C2U U2C Scratch StopRecv)
-                   DoReset (hd (tl (tl (tl Outcome))))
-                (do (if DoReset
-                        (trap-error (socket.reset ClientSock) (/. E skip))
-                        (trap-error (socket.close ClientSock) (/. E skip)))
-                    (trap-error (socket.close UpSock) (/. E skip))
+                   ResetSock (hd (tl (tl (tl Outcome))))
+                (do (end-socket ClientSock ResetSock)
+                    (end-socket UpSock ResetSock)
                     Outcome))))
         (freeze
           (do (trap-error (socket.close UpSock) (/. E skip))
               (trap-error (socket.close ClientSock) (/. E skip)))))))
 
-\\ ---------------------------------------------------------------------------
-\\ Main isolate supervisor (channel.wait-any over acceptors, events, monitors).
+\\ Closes S, with a reset when it is the one reset-after resets.
+(define end-socket
+  S ResetSock -> (trap-error (if (= S ResetSock) (socket.reset S) (socket.close S)) (/. E skip)))
 
-(defstruct tcp-state
+\\ The plans of a new connection's directions, from the rules, in the main isolate.
+(define spawn-tcp-worker
+  St ConnId ClientSock StopRecv ->
+    (let Rng (sup.rng St)
+         Empty (shen-jit.bytes 0)
+         C2UAct (rule-action (sup.logger St) (sup.start-ms St)
+                  (freeze (eval-rules (sup.rules St) client->upstream ConnId ConnId "" Empty Rng)))
+         U2CAct (rule-action (sup.logger St) (sup.start-ms St)
+                  (freeze (eval-rules (sup.rules St) upstream->client ConnId ConnId "" Empty Rng)))
+         C2UPlan (plan-tcp-action C2UAct Rng)
+         U2CPlan (plan-tcp-action U2CAct Rng)
+         _ (sup-log St [["event" "connection"] ["protocol" "tcp"] ["conn" ConnId]
+                        ["c2u_action" (plan-label C2UPlan)] ["u2c_action" (plan-label U2CPlan)]])
+      (isolate.spawn tcp-connection-worker
+        [ConnId ClientSock (sup.upstream-host St) (sup.upstream-port St) C2UPlan U2CPlan
+         (sup.max-buffer St) (sup.event-sender St) (channel.give StopRecv)])))
+
+(define plan-label
+  Plan -> (hd (tl (tl (tl (tl (tl (tl Plan))))))))
+
+\\ ---------------------------------------------------------------------------
+\\ Main isolate supervisor of TCP and HTTP connections, over channel.wait-any on the acceptors,
+\\ the connections' events and requests for plans, and their monitors.
+
+(defstruct sup
+  protocol
   listen-str
   upstream-str
   upstream-host
   upstream-port
   front-sock
   control-sock
-  control-str
   accept-ch
   accept-iso
   accept-mon
   ctrl-ch
   ctrl-iso
   ctrl-mon
+  rpc-ch
+  rpc-sender
   event-ch
   event-sender
   rules
   rng
+  route-counts
   logger
   start-ms
   max-connections
+  max-head
   max-buffer
   shutdown-grace
   (mutable connections)
@@ -382,182 +422,144 @@
   (mutable completed)
   (mutable failed)
   (mutable rejected)
+  (mutable requests)
   (mutable resets)
+  (mutable fallbacks)
   (mutable bytes-c2u)
   (mutable bytes-u2c)
   (mutable peak))
 
-(define tcp-status-json
-  St ->
-    [object
-      ["protocol" "tcp"]
-      ["listen" (tcp-state.listen-str St)]
-      ["upstream" (tcp-state.upstream-str St)]
-      ["active" (length (tcp-state.connections St))]
-      ["accepted" (tcp-state.accepted St)]
-      ["completed" (tcp-state.completed St)]
-      ["failed" (tcp-state.failed St)]
-      ["rejected" (tcp-state.rejected St)]
-      ["resets" (tcp-state.resets St)]
-      ["bytes_c2u" (tcp-state.bytes-c2u St)]
-      ["bytes_u2c" (tcp-state.bytes-u2c St)]
-      ["peak" (tcp-state.peak St)]])
+(define sup-status
+  St -> [object
+          ["protocol" (sup.protocol St)]
+          ["listen" (sup.listen-str St)]
+          ["upstream" (sup.upstream-str St)]
+          ["active" (length (sup.connections St))]
+          ["accepted" (sup.accepted St)]
+          ["completed" (sup.completed St)]
+          | (if (= (sup.protocol St) "tcp")
+                [["failed" (sup.failed St)]
+                 ["rejected" (sup.rejected St)]
+                 ["resets" (sup.resets St)]
+                 ["bytes_c2u" (sup.bytes-c2u St)]
+                 ["bytes_u2c" (sup.bytes-u2c St)]
+                 ["peak" (sup.peak St)]]
+                [["rejected" (sup.rejected St)]
+                 ["requests" (sup.requests St)]
+                 ["resets" (sup.resets St)]
+                 ["fallbacks" (sup.fallbacks St)]
+                 ["peak" (sup.peak St)]])])
 
-(define handle-tcp-control-peer
-  St Peer ->
-    (trap-error
-      (socket.closing-on-error Peer
-        (freeze (do (if (socket.readable? Peer 200)
-                        (let Line (socket.recv-string Peer 256)
-                          (respond-tcp-control St Peer Line))
-                        true)
-                    (socket.close Peer))))
-      (/. E true)))
+\\ An event in the log: Fields with the time put after the event's name.
+(define sup-log
+  St [Event | Fields]
+  -> (log-event (sup.logger St)
+       [object Event ["t_ms" (- (clock.monotonic) (sup.start-ms St))] | Fields]))
 
-(define respond-tcp-control
-  St Peer Line ->
-    (let Http? (or (str-starts? Line "GET ") (str-starts? Line "POST "))
-      (cond ((or (str-starts? Line "stop") (str-starts? Line "POST /stop"))
-              (do (send-control-reply Peer Http? "200 OK" (encode-json-line [object ["stopping" true]]))
-                  (tcp-state.stopping-> St true)))
-            ((or (str-starts? Line "status") (str-starts? Line "GET /status"))
-              (send-control-reply Peer Http? "200 OK" (encode-json-line (tcp-status-json St))))
-            (true
-              (send-control-reply Peer Http? "400 Bad Request"
-                (encode-json-line [object ["error" "unknown command"]]))))))
-
-(define plan-label
-  Plan -> (hd (tl (tl (tl (tl (tl (tl Plan))))))))
-
-(define admit-tcp-client
+(define admit
   St ClientSock ->
-    (if (>= (length (tcp-state.connections St)) (tcp-state.max-connections St))
+    (if (>= (length (sup.connections St)) (sup.max-connections St))
         (do (trap-error (socket.close ClientSock) (/. E skip))
-            (tcp-state.rejected-> St (+ 1 (tcp-state.rejected St)))
-            (log-event (tcp-state.logger St)
-              [object ["event" "rejected"]
-                      ["protocol" "tcp"]
-                      ["t_ms" (- (clock.monotonic) (tcp-state.start-ms St))]
-                      ["reason" "max_connections"]]))
-        (let ConnId (+ 1 (tcp-state.accepted St))
-             _ (tcp-state.accepted-> St ConnId)
-             Empty (shen-jit.bytes 0)
-             C2UAct (eval-rules (tcp-state.rules St) client->upstream ConnId ConnId "" Empty (tcp-state.rng St))
-             U2CAct (eval-rules (tcp-state.rules St) upstream->client ConnId ConnId "" Empty (tcp-state.rng St))
-             C2UPlan (plan-tcp-action C2UAct (tcp-state.rng St))
-             U2CPlan (plan-tcp-action U2CAct (tcp-state.rng St))
-             _ (log-event (tcp-state.logger St)
-                 [object ["event" "connection"]
-                         ["protocol" "tcp"]
-                         ["t_ms" (- (clock.monotonic) (tcp-state.start-ms St))]
-                         ["conn" ConnId]
-                         ["c2u_action" (plan-label C2UPlan)]
-                         ["u2c_action" (plan-label U2CPlan)]])
+            (sup.rejected-> St (+ 1 (sup.rejected St)))
+            (sup-log St [["event" "rejected"] ["protocol" (sup.protocol St)]
+                         ["reason" "max_connections"]]))
+        (let ConnId (+ 1 (sup.accepted St))
+             _ (sup.accepted-> St ConnId)
              StopRecv (socket.closing-on-error ClientSock (freeze (channel.new 1)))
              StopSender (channel.sender StopRecv)
              Iso (shen-jit.on-error
                    (freeze (socket.closing-on-error ClientSock
-                             (freeze (isolate.spawn tcp-connection-worker
-                                       [ConnId ClientSock
-                                        (tcp-state.upstream-host St) (tcp-state.upstream-port St)
-                                        C2UPlan U2CPlan
-                                        (tcp-state.max-buffer St) (tcp-state.start-ms St)
-                                        (tcp-state.event-sender St) (channel.give StopRecv)]))))
+                             (freeze (if (= (sup.protocol St) "tcp")
+                                         (spawn-tcp-worker St ConnId ClientSock StopRecv)
+                                         (spawn-http-worker St ConnId ClientSock StopRecv)))))
                    (freeze (trap-error (channel.close StopRecv) (/. E skip))))
              Mon (isolate.monitor Iso)
-             Cs [[Iso Mon StopSender ConnId] | (tcp-state.connections St)]
-          (do (tcp-state.connections-> St Cs)
-              (if (> (length Cs) (tcp-state.peak St)) (tcp-state.peak-> St (length Cs)) true)))))
+             Cs [[Iso Mon StopSender ConnId] | (sup.connections St)]
+          (do (sup.connections-> St Cs)
+              (if (> (length Cs) (sup.peak St)) (sup.peak-> St (length Cs)) true)))))
 
-(define drain-accept
-  St ->
-    (if (and (not (tcp-state.stopping St)) (chan-ready? (tcp-state.accept-ch St)))
-        (let Msg (channel.next (tcp-state.accept-ch St))
-          (do (handle-accept-msg St Msg)
-              (drain-accept St)))
-        true))
+\\ Each message waiting on Ch, to F, or none when Ch is [].
+(define drain
+  Ch F -> (if (and (not (empty? Ch)) (chan-ready? Ch))
+              (do (F (channel.next Ch)) (drain Ch F))
+              true))
 
-(define handle-accept-msg
-  St (with-externals [ok] [ok [front Peer]]) -> (admit-tcp-client St Peer)
+(define drain-running
+  St Ch F -> (if (sup.stopping St) true (drain Ch (/. M (if (sup.stopping St) (close-orphan-msg M) (F M))))))
+
+(define handle-accept
+  St (with-externals [ok] [ok [front Peer]]) -> (admit St Peer)
   St (with-externals [ok] [ok [accept-error _ Err]]) ->
-    (log-event (tcp-state.logger St)
-      [object ["event" "accept_error"] ["protocol" "tcp"] ["error" Err]])
+    (sup-log St [["event" "accept_error"] ["protocol" (sup.protocol St)] ["error" Err]])
   _ _ -> true)
 
-(define drain-control
-  St ->
-    (if (and (not (empty? (tcp-state.ctrl-ch St)))
-             (not (tcp-state.stopping St))
-             (chan-ready? (tcp-state.ctrl-ch St)))
-        (let Msg (channel.next (tcp-state.ctrl-ch St))
-          (do (handle-ctrl-msg St Msg)
-              (drain-control St)))
-        true))
-
-(define handle-ctrl-msg
-  St (with-externals [ok] [ok [ctrl Peer]]) -> (handle-tcp-control-peer St Peer)
+(define handle-ctrl
+  St (with-externals [ok] [ok [ctrl Peer Line]]) ->
+    (if (answer-control Peer Line (sup-status St)) (sup.stopping-> St true) true)
   _ _ -> true)
 
-(define drain-events
-  St ->
-    (if (chan-ready? (tcp-state.event-ch St))
-        (let Msg (channel.next (tcp-state.event-ch St))
-          (do (handle-event-msg St Msg)
-              (drain-events St)))
-        true))
-
-(define handle-event-msg
-  St (with-externals [ok] [ok [conn-done ConnId Outcome]]) ->
-    (let Reason (hd Outcome)
-         BC2U (hd (tl Outcome))
-         BU2C (hd (tl (tl Outcome)))
-         Reset? (hd (tl (tl (tl Outcome))))
-      (do (tcp-state.bytes-c2u-> St (+ (tcp-state.bytes-c2u St) BC2U))
-          (tcp-state.bytes-u2c-> St (+ (tcp-state.bytes-u2c St) BU2C))
-          (if Reset? (tcp-state.resets-> St (+ 1 (tcp-state.resets St))) true)
-          (if (= Reason "error") (tcp-state.failed-> St (+ 1 (tcp-state.failed St))) true)
-          (log-event (tcp-state.logger St)
-            [object ["event" "connection_closed"]
-                    ["protocol" "tcp"]
-                    ["t_ms" (- (clock.monotonic) (tcp-state.start-ms St))]
-                    ["conn" ConnId]
-                    ["reason" Reason]
-                    ["bytes_c2u" BC2U]
-                    ["bytes_u2c" BU2C]
-                    ["reset" Reset?]])))
+(define handle-event
+  St (with-externals [ok] [ok [conn-done ConnId Reason Reset? Fields]]) ->
+    (do (sup.bytes-c2u-> St (+ (sup.bytes-c2u St) (json-field "bytes_c2u" Fields 0)))
+        (sup.bytes-u2c-> St (+ (sup.bytes-u2c St) (json-field "bytes_u2c" Fields 0)))
+        (if Reset? (sup.resets-> St (+ 1 (sup.resets St))) true)
+        (if (= Reason "error") (sup.failed-> St (+ 1 (sup.failed St))) true)
+        (sup-log St [["event" "connection_closed"] ["protocol" (sup.protocol St)] ["conn" ConnId]
+                     ["reason" Reason] ["reset" Reset?] | Fields]))
+  St (with-externals [ok] [ok [http-fallback ConnId NBytes]]) ->
+    (do (sup.fallbacks-> St (+ 1 (sup.fallbacks St)))
+        (sup-log St [["event" "http_fallback"] ["conn" ConnId] ["bytes" NBytes]]))
+  St (with-externals [ok] [ok [http-response | Fields]]) ->
+    (sup-log St [["event" "http_response"] | Fields])
   _ _ -> true)
 
-(define reap-tcp-conns
-  St -> (tcp-state.connections-> St (reap-conn-list St (tcp-state.connections St) [])))
+(define json-field
+  _ [] Default -> Default
+  Key [[K V] | _] _ -> V where (= K Key)
+  Key [_ | Rest] Default -> (json-field Key Rest Default))
+
+(define handle-rpc
+  St (with-externals [ok] [ok [http-decide ConnId Method Target Path Headers ReplySender]]) ->
+    (decide-http St ConnId Method Target Path Headers ReplySender)
+  _ _ -> true)
+
+(define drain-connections-mail
+  St -> (do (drain (sup.event-ch St) (/. M (handle-event St M)))
+            (drain (sup.rpc-ch St) (/. M (handle-rpc St M)))))
+
+(define reap-conns
+  St -> (sup.connections-> St (reap-conn-list St (sup.connections St) [])))
 
 (define reap-conn-list
   _ [] Live -> (reverse Live)
   St [[Iso Mon StopSender ConnId] | Rest] Live ->
     (if (chan-ready? Mon)
-        (let Down (trap-error (channel.receive Mon) (/. E [down Iso normal]))
-          (do (trap-error (channel.close Mon) (/. E skip))
-              (trap-error (channel.close StopSender) (/. E skip))
-              (tcp-state.completed-> St (+ 1 (tcp-state.completed St)))
-              (reap-conn-list St Rest Live)))
+        (do (trap-error (channel.receive Mon) (/. E skip))
+            (trap-error (channel.close Mon) (/. E skip))
+            (trap-error (channel.close StopSender) (/. E skip))
+            (sup.completed-> St (+ 1 (sup.completed St)))
+            (reap-conn-list St Rest Live))
         (reap-conn-list St Rest [[Iso Mon StopSender ConnId] | Live])))
 
-(define wait-channels
-  St ->
-    (let Mons (map (/. C (hd (tl C))) (tcp-state.connections St))
-         Base [(tcp-state.accept-ch St) (tcp-state.event-ch St) | Mons]
-         Ctrl (tcp-state.ctrl-ch St)
-      (if (empty? Ctrl) Base [Ctrl | Base])))
+(define monitors
+  St -> (map (/. C (hd (tl C))) (sup.connections St)))
 
-(define tcp-supervise
-  St ->
-    (do (reap-tcp-conns St)
-        (drain-events St)
-        (drain-control St)
-        (drain-accept St)
-        (if (tcp-state.stopping St)
-            (tcp-shutdown St)
-            (do (channel.wait-any (wait-channels St) 100)
-                (tcp-supervise St)))))
+(define channels
+  [] -> []
+  [[] | Rest] -> (channels Rest)
+  [Ch | Rest] -> [Ch | (channels Rest)])
+
+(define supervise
+  St -> (do (reap-conns St)
+            (drain-connections-mail St)
+            (drain-running St (sup.ctrl-ch St) (/. M (handle-ctrl St M)))
+            (drain-running St (sup.accept-ch St) (/. M (handle-accept St M)))
+            (if (sup.stopping St)
+                (sup-shutdown St)
+                (do (channel.wait-any (channels [(sup.ctrl-ch St) (sup.rpc-ch St) (sup.accept-ch St)
+                                                 (sup.event-ch St) | (monitors St)])
+                                      100)
+                    (supervise St)))))
 
 (define stop-acceptor
   Iso Mon Ch Sock ->
@@ -565,143 +567,117 @@
         (if (empty? Mon) true
             (do (trap-error (channel.wait-any [Mon] 1000) (/. E skip))
                 (trap-error (channel.close Mon) (/. E skip))))
-        (if (empty? Ch) true (drain-orphan-accepts Ch))
+        (if (empty? Ch) true (drain Ch (fn close-orphan-msg)))
         (if (empty? Ch) true (trap-error (channel.close Ch) (/. E skip)))
         (if (empty? Sock) true (trap-error (socket.close Sock) (/. E skip)))))
 
-(define drain-orphan-accepts
-  Ch ->
-    (if (chan-ready? Ch)
-        (let Msg (channel.next Ch)
-          (do (close-orphan-msg Msg) (drain-orphan-accepts Ch)))
-        true))
-
 (define close-orphan-msg
-  (with-externals [ok] [ok [_ Peer]]) -> (trap-error (socket.close Peer) (/. E skip))
+  (with-externals [ok] [ok [_ Peer | _]]) -> (trap-error (socket.close Peer) (/. E skip))
   _ -> true)
 
-(define tcp-shutdown
+(define sup-shutdown
   St ->
-    (do (stop-acceptor (tcp-state.accept-iso St) (tcp-state.accept-mon St)
-                       (tcp-state.accept-ch St) (tcp-state.front-sock St))
-        (stop-acceptor (tcp-state.ctrl-iso St) (tcp-state.ctrl-mon St)
-                       (tcp-state.ctrl-ch St) (tcp-state.control-sock St))
-        (map (/. C (trap-error (channel.close (hd (tl (tl C)))) (/. E skip)))
-             (tcp-state.connections St))
-        (tcp-drain-conns St (+ (clock.monotonic) (tcp-state.shutdown-grace St)))
-        (drain-events St)
-        (trap-error (channel.close (tcp-state.event-ch St)) (/. E skip))
-        (trap-error (logger-close (tcp-state.logger St)) (/. E skip))
-        (tcp-status-json St)))
+    (do (stop-acceptor (sup.accept-iso St) (sup.accept-mon St) (sup.accept-ch St) (sup.front-sock St))
+        (stop-acceptor (sup.ctrl-iso St) (sup.ctrl-mon St) (sup.ctrl-ch St) (sup.control-sock St))
+        (map (/. C (trap-error (channel.close (hd (tl (tl C)))) (/. E skip))) (sup.connections St))
+        (drain-conns St (+ (clock.monotonic) (sup.shutdown-grace St)))
+        (drain (sup.event-ch St) (/. M (handle-event St M)))
+        (if (empty? (sup.rpc-ch St)) true (trap-error (channel.close (sup.rpc-ch St)) (/. E skip)))
+        (trap-error (channel.close (sup.event-ch St)) (/. E skip))
+        (trap-error (logger-close (sup.logger St)) (/. E skip))
+        (sup-status St)))
 
-(define tcp-drain-conns
+\\ Waits for the connections to end, answering what they ask meanwhile, and kills those left at
+\\ Deadline.
+(define drain-conns
   St Deadline ->
-    (do (reap-tcp-conns St)
-        (drain-events St)
-        (if (empty? (tcp-state.connections St))
+    (do (reap-conns St)
+        (drain-connections-mail St)
+        (if (empty? (sup.connections St))
             true
             (let Now (clock.monotonic)
               (if (>= Now Deadline)
-                  (do (map (/. C (trap-error (isolate.kill (hd C)) (/. E skip)))
-                           (tcp-state.connections St))
-                      (tcp-wait-killed St (+ Now 2000)))
+                  (do (map (/. C (trap-error (isolate.kill (hd C)) (/. E skip))) (sup.connections St))
+                      (wait-killed St (+ Now 2000)))
                   (let Left (- Deadline Now)
-                       Mons (map (/. C (hd (tl C))) (tcp-state.connections St))
-                    (do (channel.wait-any [(tcp-state.event-ch St) | Mons] (if (> Left 50) 50 Left))
-                        (tcp-drain-conns St Deadline))))))))
+                    (do (channel.wait-any (channels [(sup.rpc-ch St) (sup.event-ch St) | (monitors St)])
+                                          (if (> Left 50) 50 Left))
+                        (drain-conns St Deadline))))))))
 
-(define tcp-wait-killed
+(define wait-killed
   St Deadline ->
-    (do (reap-tcp-conns St)
-        (drain-events St)
-        (if (or (empty? (tcp-state.connections St)) (>= (clock.monotonic) Deadline))
+    (do (reap-conns St)
+        (drain (sup.event-ch St) (/. M (handle-event St M)))
+        (if (or (empty? (sup.connections St)) (>= (clock.monotonic) Deadline))
             true
-            (let Mons (map (/. C (hd (tl C))) (tcp-state.connections St))
-              (do (channel.wait-any Mons 50)
-                  (tcp-wait-killed St Deadline))))))
+            (do (channel.wait-any (monitors St) 50)
+                (wait-killed St Deadline)))))
 
 \\ ---------------------------------------------------------------------------
-\\ Public entry point: (proxy.tcp Listen Upstream Options)
+\\ Public entry points: (proxy.tcp Listen Upstream Options), and proxy.http in http.shen.
 
 (define tcp
-  ListenSpec UpstreamSpec Options ->
-    (let Opts (merge-cli-overrides Options)
-         ListenUse (opt-get listen Opts ListenSpec)
-         UpstreamUse (opt-get upstream Opts UpstreamSpec)
-         LP (parse-host-port ListenUse)
-         UP (parse-host-port UpstreamUse)
-         LHost (hd LP) LPort (hd (tl LP))
-         UHost (hd UP) UPort (hd (tl UP))
-         Seed (opt-get seed Opts 1)
-         Rules (opt-get rules Opts [])
+  ListenSpec UpstreamSpec Options -> (serve-stream "tcp" ListenSpec UpstreamSpec Options))
+
+(define serve-stream
+  Proto ListenSpec UpstreamSpec Options ->
+    (let Opts (proxy-options Options)
+         LP (endpoint listen Opts ListenSpec)
+         UP (endpoint upstream Opts UpstreamSpec)
+         Rules (check-rules Proto (opt-get rules Opts []))
          MaxConns (opt-get max-connections Opts 64)
-         MaxBuf (opt-get max-buffer Opts 262144)
-         GraceMs (opt-get shutdown-grace Opts 1000)
-         CtrlSpec (opt-get control Opts [])
-         LogTarget (if (opt-get quiet Opts false) quiet (opt-get log Opts stdout))
-         _ (grammar.finish)
-         FrontSock (socket.listen LHost LPort)
-         ActualPort (socket.port FrontSock)
-         ListenStr (format-host-port LHost ActualPort)
-         UpStr (format-host-port UHost UPort)
-         CtrlSock (if (empty? CtrlSpec)
-                      []
-                      (socket.closing-on-error FrontSock
-                        (freeze (let CP (parse-host-port CtrlSpec)
-                                  (socket.listen (hd CP) (hd (tl CP)))))))
-         CtrlStr (if (empty? CtrlSock)
-                     ""
-                     (let CP (parse-host-port CtrlSpec)
-                       (format-host-port (hd CP) (socket.port CtrlSock))))
-         Logger (socket.closing-on-error FrontSock
-                  (freeze (if (empty? CtrlSock)
-                              (logger-open LogTarget)
-                              (socket.closing-on-error CtrlSock (freeze (logger-open LogTarget))))))
+         FrontSock (socket.listen (hd LP) (hd (tl LP)))
+         ListenStr (format-host-port (hd LP) (socket.port FrontSock))
+         UpStr (format-host-port (hd UP) (hd (tl UP)))
+         Ctrl (open-control Opts FrontSock)
+         CtrlSock (hd Ctrl)
+         Logger (open-log Opts [FrontSock CtrlSock])
          AcceptCh (channel.new 64)
          EventCh (channel.new (+ 16 (* 2 MaxConns)))
+         RpcCh (if (= Proto "http") (channel.new (+ 16 (* 2 MaxConns))) [])
          CtrlCh (if (empty? CtrlSock) [] (channel.new 16))
-         AcceptIso (isolate.spawn tcp-accept-worker [FrontSock front (channel.sender AcceptCh)])
-         AcceptMon (isolate.monitor AcceptIso)
-         CtrlIso (if (empty? CtrlSock)
-                     []
-                     (isolate.spawn tcp-accept-worker [CtrlSock ctrl (channel.sender CtrlCh)]))
-         CtrlMon (if (empty? CtrlIso) [] (isolate.monitor CtrlIso))
-         St (:tcp-state
+         AcceptIso (isolate.spawn accept-worker [FrontSock front (channel.sender AcceptCh)])
+         CtrlIso (if (empty? CtrlSock) [] (isolate.spawn accept-worker [CtrlSock ctrl (channel.sender CtrlCh)]))
+         St (:sup
+              protocol <- Proto
               listen-str <- ListenStr
               upstream-str <- UpStr
-              upstream-host <- UHost
-              upstream-port <- UPort
+              upstream-host <- (hd UP)
+              upstream-port <- (hd (tl UP))
               front-sock <- FrontSock
               control-sock <- CtrlSock
-              control-str <- CtrlStr
               accept-ch <- AcceptCh
               accept-iso <- AcceptIso
-              accept-mon <- AcceptMon
+              accept-mon <- (isolate.monitor AcceptIso)
               ctrl-ch <- CtrlCh
               ctrl-iso <- CtrlIso
-              ctrl-mon <- CtrlMon
+              ctrl-mon <- (if (empty? CtrlIso) [] (isolate.monitor CtrlIso))
+              rpc-ch <- RpcCh
+              rpc-sender <- (if (empty? RpcCh) [] (channel.sender RpcCh))
               event-ch <- EventCh
               event-sender <- (channel.sender EventCh)
               rules <- Rules
-              rng <- (rng-make Seed)
+              rng <- (rng-make (opt-get seed Opts 1))
+              route-counts <- (shen.dict 64)
               logger <- Logger
               start-ms <- (clock.monotonic)
               max-connections <- MaxConns
-              max-buffer <- MaxBuf
-              shutdown-grace <- GraceMs
+              max-head <- (opt-get max-head Opts 65536)
+              max-buffer <- (opt-get max-buffer Opts 262144)
+              shutdown-grace <- (opt-get shutdown-grace Opts 1000)
               connections <- []
               stopping <- false
               accepted <- 0
               completed <- 0
               failed <- 0
               rejected <- 0
+              requests <- 0
               resets <- 0
+              fallbacks <- 0
               bytes-c2u <- 0
               bytes-u2c <- 0
               peak <- 0)
-         BaseReady [["event" "listening"] ["protocol" "tcp"] ["listen" ListenStr] ["upstream" UpStr]]
-         ReadyObj [object | (if (= CtrlStr "") BaseReady (append BaseReady [["control" CtrlStr]]))]
-      (do (emit-stdout-json ReadyObj)
-          (shen-jit.on-error (freeze (tcp-supervise St)) (freeze (tcp-shutdown St))))))
+      (do (emit-ready Proto ListenStr UpStr (hd (tl Ctrl)))
+          (shen-jit.on-error (freeze (supervise St)) (freeze (sup-shutdown St))))))
 
 )

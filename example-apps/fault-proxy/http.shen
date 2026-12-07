@@ -1,13 +1,14 @@
 \\ HTTP/1.1 pass-through fault-injection proxy over lib/socket.shen, isolates and channels.
 \\ Preserves exact wire bytes on pass (including chunked encoding boundaries and trailers),
 \\ supports RFC 9112 s6.3 body framing (HEAD, 1xx, 204, 304, Content-Length, chunked, close),
-\\ keep-alive connections, stateful per-route rules in the main isolate, synthetic responses,
-\\ header/status mutations, trickle/delay/corrupt/close-after/reset-after, and raw-TCP fallback.
+\\ keep-alive connections, Expect: 100-continue, protocol upgrades (101, then bytes both ways),
+\\ stateful per-route rules in the main isolate, synthetic responses, header/status mutations,
+\\ trickle/delay/corrupt/close-after/reset-after, and raw-TCP fallback.
 
 (shen.x.namespace proxy
   (use bytes)
   (use clock)
-  (use grammar)
+  (use http)
   (use json)
   (use shen-jit)
   (use socket)
@@ -60,7 +61,7 @@
                       ok))
                 ((= Got 0)
                   (do (hbuf.eof-> HB true) eof))
-                ((tcp-again?)
+                ((again?)
                   (let Ready (socket.poll-many [[(hbuf.sock HB) (socket.readable-event)]] 50)
                     (hbuf-fill-loop HB StopRecv Scratch)))
                 (true
@@ -143,32 +144,6 @@
               Cr
               (if (< (+ Cr 1) End) (find-crlf B (+ Cr 1) End) -1)))))
 
-(define trim-ows-start
-  B At End ->
-    (if (and (< At End) (let C (shen-jit.u8 B At) (or (= C 32) (= C 9))))
-        (trim-ows-start B (+ At 1) End)
-        At))
-
-(define trim-ows-end
-  B At End ->
-    (if (and (> End At) (let C (shen-jit.u8 B (- End 1)) (or (= C 32) (= C 9))))
-        (trim-ows-end B At (- End 1))
-        End))
-
-(define token-bytes?
-  B At End -> false where (>= At End)
-  B At End -> (token-bytes-loop B At End))
-
-(define token-bytes-loop
-  _ At End -> true where (= At End)
-  B At End ->
-    (let C (shen-jit.u8 B At)
-         Ok (or (and (>= C 48) (<= C 57))
-                (and (>= C 65) (<= C 90))
-                (and (>= C 97) (<= C 122))
-                (element? C [33 35 36 37 38 39 42 43 45 46 94 95 96 124 126]))
-      (if Ok (token-bytes-loop B (+ At 1) End) false)))
-
 \\ Parse request head: returns [ok Method Target Path Version Headers] or [bad].
 (define parse-request-head
   Raw ->
@@ -178,7 +153,7 @@
           [bad]
           (let Sp1 (bytes.find Raw 0 LineEnd 32)
                Sp2 (if (< (+ Sp1 1) LineEnd) (bytes.find Raw (+ Sp1 1) LineEnd 32) LineEnd)
-            (if (or (<= Sp1 0) (>= Sp2 LineEnd) (not (token-bytes? Raw 0 Sp1)))
+            (if (or (<= Sp1 0) (>= Sp2 LineEnd) (not (http.token-range? Raw 0 Sp1)))
                 [bad]
                 (let Method (shen-jit.bytes->string Raw 0 Sp1)
                      TargetStart (+ Sp1 1)
@@ -228,14 +203,12 @@
           bad
           (if (= LineEnd At)
               (reverse Acc)
-              (let Colon (bytes.find Raw At LineEnd 58)
-                (if (or (<= Colon At) (>= Colon LineEnd) (not (token-bytes? Raw At Colon)))
+              (let Colon (http.field-colon Raw At LineEnd)
+                (if (< Colon 0)
                     bad
                     (let OrigName (shen-jit.bytes->string Raw At (- Colon At))
                          LowerName (bytes.lower OrigName)
-                         VStart (trim-ows-start Raw (+ Colon 1) LineEnd)
-                         VEnd (trim-ows-end Raw VStart LineEnd)
-                         Val (shen-jit.bytes->string Raw VStart (- VEnd VStart))
+                         Val (http.field-value Raw (+ Colon 1) LineEnd)
                       (parse-header-lines Raw (+ LineEnd 2) End
                         [[LowerName OrigName Val] | Acc]))))))))
 
@@ -297,7 +270,8 @@
 
 (define response-body-framing
   ReqMethod Status Headers ->
-    (cond ((and (>= Status 100) (< Status 200)) [interim])
+    (cond ((= Status 101) [upgrade])
+          ((and (>= Status 100) (< Status 200)) [interim])
           ((or (= ReqMethod "HEAD") (= Status 204) (= Status 304)) [none])
           ((headers-chunked? Headers) [chunked])
           (true (let CL (headers-content-length Headers)
@@ -593,7 +567,8 @@
   [http-all [M | Rest]] Method Path Headers ->
     (if (http-route-matches? M Method Path Headers)
         (http-route-matches? [http-all Rest] Method Path Headers)
-        false))
+        false)
+  Route _ _ _ -> (error "fault-proxy: ~S is not an HTTP route" Route))
 
 (define eval-http-rules
   Rules Method Path Headers TotalReq RouteCounts Rng ->
@@ -689,15 +664,32 @@
 \\ ---------------------------------------------------------------------------
 \\ Per-connection HTTP/1.1 worker isolate (with raw-TCP fallback).
 
+\\ A connection's state in its isolate. The upstream connection is made for the first request that
+\\ goes to it, and kept while the upstream keeps it.
+(defstruct hconn
+  id
+  client
+  client-hb
+  up-host
+  up-port
+  max-head
+  max-buffer
+  rpc-out
+  event-out
+  stop
+  (mutable up)
+  (mutable up-hb)
+  (mutable requests))
+
+\\ [ReqNum Plan] from the main isolate, or [] once it has stopped.
 (define ask-http-plan
-  RpcOut ConnId Method Target Path Headers ->
+  C Method Target Path Headers ->
     (let ReplyRecv (channel.new 1)
-         Sent (safe-send-chan RpcOut [http-decide ConnId Method Target Path Headers (channel.sender ReplyRecv)])
-      (if (not Sent)
-          (do (trap-error (channel.close ReplyRecv) (/. E skip)) [])
-          (let Plan (trap-error (channel.receive ReplyRecv) (/. E []))
-            (do (trap-error (channel.close ReplyRecv) (/. E skip))
-                Plan)))))
+         Sent (safe-send-chan (hconn.rpc-out C)
+                [http-decide (hconn.id C) Method Target Path Headers (channel.sender ReplyRecv)])
+         Reply (if Sent (trap-error (channel.receive ReplyRecv) (/. E [])) [])
+         _ (trap-error (channel.close ReplyRecv) (/. E skip))
+      Reply))
 
 (define build-synthetic-response
   [Status ExtraHeaders Body] Close? ->
@@ -711,164 +703,265 @@
          HeadStr (cn (join-crlf [Start | HdrLines]) "c#13;c#10;c#13;c#10;")
       (shen-jit.string->bytes (cn HeadStr Body))))
 
+\\ Ends with [conn-done ConnId Reason Reset? Fields] to the supervisor, Fields the JSON log's.
 (define http-connection-worker
-  [ConnId ClientSock UpHost UpPort MaxHead MaxBuf StartMs RpcOut EventOut StopRecv] ->
-    (let Res (trap-error
-               (http-run-connection ConnId ClientSock UpHost UpPort MaxHead MaxBuf StartMs RpcOut EventOut StopRecv)
-               (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
-                         ["error" 0 false (error-to-string E)])))
+  [ConnId ClientSock UpHost UpPort MaxHead MaxBuf RpcOut EventOut StopRecv] ->
+    (let C (:hconn
+             id <- ConnId
+             client <- ClientSock
+             client-hb <- (make-hbuf ClientSock)
+             up-host <- UpHost
+             up-port <- UpPort
+             max-head <- MaxHead
+             max-buffer <- MaxBuf
+             rpc-out <- RpcOut
+             event-out <- EventOut
+             stop <- StopRecv
+             up <- []
+             up-hb <- []
+             requests <- 0)
+         Done (trap-error
+                (let Outcome (http-run-connection C)
+                  [conn-done ConnId (hd Outcome) (hd (tl Outcome)) [["requests" (hconn.requests C)]]])
+                (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
+                          (close-upstream C)
+                          [conn-done ConnId "error" false
+                           [["requests" (hconn.requests C)] ["error" (error-to-string E)]]])))
       (do (trap-error (channel.close StopRecv) (/. E skip))
-          (safe-send-chan EventOut [http-conn-done ConnId Res])
+          (safe-send-chan EventOut Done)
           true)))
 
+\\ [Reason Reset?], with both sockets closed: a reset has closed the client's already.
 (define http-run-connection
-  ConnId ClientSock UpHost UpPort MaxHead MaxBuf StartMs RpcOut EventOut StopRecv ->
-    (do (trap-error (socket.no-delay ClientSock) (/. E skip))
-        (let ClientHB (make-hbuf ClientSock)
-             Outcome (http-exchange-loop ConnId ClientSock ClientHB [] [] UpHost UpPort MaxHead MaxBuf RpcOut EventOut StopRecv 0)
-             UpSock (hd Outcome)
-             Reason (hd (tl Outcome))
-             Reqs (hd (tl (tl Outcome)))
-             Reset? (hd (tl (tl (tl Outcome))))
-          (do (if (not Reset?) (trap-error (socket.close ClientSock) (/. E skip)) true)
-              (if (not (empty? UpSock)) (trap-error (socket.close UpSock) (/. E skip)) true)
-              [Reason Reqs Reset?]))))
+  C -> (do (trap-error (socket.no-delay (hconn.client C)) (/. E skip))
+           (let Outcome (http-exchange-loop C)
+             (do (if (hd (tl Outcome)) true (trap-error (socket.close (hconn.client C)) (/. E skip)))
+                 (close-upstream C)
+                 Outcome))))
+
+(define close-upstream
+  C -> (let Up (hconn.up C)
+         (do (hconn.up-> C [])
+             (hconn.up-hb-> C [])
+             (if (empty? Up) true (trap-error (socket.close Up) (/. E skip))))))
 
 (define http-exchange-loop
-  ConnId ClientSock ClientHB UpSock UpHB UpHost UpPort MaxHead MaxBuf RpcOut EventOut StopRecv Reqs ->
-    (let HeadRes (read-http-head ClientHB MaxHead StopRecv)
-         Tag (hd HeadRes)
-      (cond ((= Tag eof) [UpSock "closed" Reqs false])
-            ((= Tag stopped) [UpSock "stopped" Reqs false])
-            ((= Tag malformed)
-              (if (= Reqs 0)
-                  (http-raw-fallback ConnId ClientSock ClientHB UpSock UpHost UpPort MaxBuf EventOut StopRecv (hd (tl HeadRes)))
-                  [UpSock "malformed" Reqs false]))
-            (true
-              (let RawReqHead (hd (tl HeadRes))
-                   Parsed (parse-request-head RawReqHead)
-                (if (= (hd Parsed) bad)
-                    (if (= Reqs 0)
-                        (http-raw-fallback ConnId ClientSock ClientHB UpSock UpHost UpPort MaxBuf EventOut StopRecv RawReqHead)
-                        [UpSock "malformed" Reqs false])
-                    (http-handle-request ConnId ClientSock ClientHB UpSock UpHB UpHost UpPort MaxHead MaxBuf
-                      RpcOut EventOut StopRecv (+ Reqs 1) RawReqHead Parsed)))))))
+  C -> (let HeadRes (read-http-head (hconn.client-hb C) (hconn.max-head C) (hconn.stop C))
+            Tag (hd HeadRes)
+         (cases (= Tag eof) ["closed" false]
+                (= Tag stopped) ["stopped" false]
+                (= Tag malformed) (http-malformed C (hd (tl HeadRes)))
+                true (let Raw (hd (tl HeadRes))
+                          Parsed (parse-request-head Raw)
+                       (if (= (hd Parsed) bad)
+                           (http-malformed C Raw)
+                           (do (hconn.requests-> C (+ 1 (hconn.requests C)))
+                               (http-handle-request C Raw Parsed)))))))
 
-\\ Seamless fallback to raw TCP byte forwarding when non-HTTP bytes arrive on a fresh connection.
+\\ What a fresh connection sends that is not HTTP goes to the upstream as it is.
+(define http-malformed
+  C Bytes -> (if (= (hconn.requests C) 0) (http-raw-fallback C Bytes) ["malformed" false]))
+
 (define http-raw-fallback
-  ConnId ClientSock ClientHB UpSock UpHost UpPort MaxBuf EventOut StopRecv InitialBytes ->
-    (do (safe-send-chan EventOut [http-fallback ConnId (shen-jit.bytes-length InitialBytes)])
-        (let US (if (empty? UpSock)
-                    (socket.connect UpHost UpPort)
-                    UpSock)
-             _ (trap-error (socket.no-delay US) (/. E skip))
-             RestBytes (hbuf-remaining-bytes ClientHB)
-             _ (if (> (shen-jit.bytes-length InitialBytes) 0) (socket.send US InitialBytes) 0)
-             _ (if (> (shen-jit.bytes-length RestBytes) 0) (socket.send US RestBytes) 0)
-             PassPlan [0 0 0 [] [] [] "pass" []]
-             C2U (make-tcp-dir ClientSock US PassPlan MaxBuf)
-             U2C (make-tcp-dir US ClientSock PassPlan MaxBuf)
-             Scratch (shen-jit.bytes 16384)
-             _ (tcp-conn-loop ClientSock US C2U U2C Scratch StopRecv)
-          [US "fallback" 0 false])))
+  C InitialBytes ->
+    (do (safe-send-chan (hconn.event-out C)
+          [http-fallback (hconn.id C) (shen-jit.bytes-length InitialBytes)])
+        (send-some (upstream-for-request C) InitialBytes)
+        (http-tunnel C)
+        ["fallback" false]))
+
+\\ Bytes both ways as they come, after a 101 or for a client that does not speak HTTP, from what
+\\ each side's buffer holds already.
+(define http-tunnel
+  C -> (let Client (hconn.client C)
+            Up (hconn.up C)
+            Pass [0 0 0 [] [] [] "pass" []]
+            _ (send-some Up (hbuf-remaining-bytes (hconn.client-hb C)))
+            _ (send-some Client (hbuf-remaining-bytes (hconn.up-hb C)))
+         (tcp-conn-loop Client Up (make-tcp-dir Client Up Pass (hconn.max-buffer C))
+           (make-tcp-dir Up Client Pass (hconn.max-buffer C)) (shen-jit.bytes 16384) (hconn.stop C))))
+
+(define send-some
+  S B -> (if (> (shen-jit.bytes-length B) 0) (socket.send S B) 0))
+
+(define sent?
+  S B -> (trap-error (do (socket.send S B) true) (/. E false)))
+
+\\ The upstream connection for a request: the kept one while it can take another, as an upstream
+\\ closes one it has kept idle, or ends it with what it sends unasked, a 408 say. One closed as the
+\\ request leaves is not seen, and that request fails.
+(define upstream-for-request
+  C -> (let Up (hconn.up C)
+         (if (and (not (empty? Up)) (upstream-usable? Up (hconn.up-hb C)))
+             Up
+             (do (close-upstream C)
+                 (let New (socket.connect (hconn.up-host C) (hconn.up-port C))
+                      _ (trap-error (socket.no-delay New) (/. E skip))
+                      _ (hconn.up-> C New)
+                      _ (hconn.up-hb-> C (make-hbuf New))
+                   New)))))
+
+(define upstream-usable?
+  Up HB -> (and (= (hbuf-avail HB) 0)
+                (not (hbuf.eof HB))
+                (empty? (socket.poll-many [[Up (socket.readable-event)]] 0))))
 
 (define http-handle-request
-  ConnId ClientSock ClientHB UpSock UpHB UpHost UpPort MaxHead MaxBuf RpcOut EventOut StopRecv Reqs RawReqHead
-  [ok Method Target Path Version Headers] ->
-    (let Plan (ask-http-plan RpcOut ConnId Method Target Path Headers)
-      (if (empty? Plan)
-          [UpSock "stopped" Reqs false]
-          (let RespSpec (hd Plan)
-               SetStatus (hd (tl Plan))
-               SetHdrs (hd (tl (tl Plan)))
-               RemHdrs (hd (tl (tl (tl Plan))))
-               SetReqHdrs (hd (tl (tl (tl (tl Plan)))))
-               RemReqHdrs (hd (tl (tl (tl (tl (tl Plan))))))
-               DelayMs (hd (tl (tl (tl (tl (tl (tl Plan)))))))
-               TBytes (hd (tl (tl (tl (tl (tl (tl (tl Plan))))))))
-               TMs (hd (tl (tl (tl (tl (tl (tl (tl (tl Plan)))))))))
-               CloseN (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl Plan))))))))))
-               ResetN (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl Plan)))))))))))
-               Corrupts (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl Plan))))))))))))
+  C RawReqHead [ok Method Target Path Version Headers] ->
+    (let Reply (ask-http-plan C Method Target Path Headers)
+      (if (empty? Reply)
+          ["stopped" false]
+          (let ReqNum (hd Reply)
+               Plan (hd (tl Reply))
+               FW (plan-writer (hconn.client C) Plan)
                ReqFraming (request-body-framing Headers)
                ReqClose? (headers-close? Headers Version)
-               FW (make-fault-writer ClientSock DelayMs TBytes TMs CloseN ResetN Corrupts)
-            (if (not (empty? RespSpec))
-                \\ Synthetic response: drain request body locally, write synthetic response.
-                (let DrainOk (forward-req-body ClientHB ReqFraming (/. C true) StopRecv)
-                  (if (not (= DrainOk ok))
-                      [UpSock "error" Reqs false]
-                      (let SynthBytes (build-synthetic-response RespSpec ReqClose?)
-                           WOk (fw-write FW SynthBytes StopRecv)
-                           Reset? (= (fault-writer.ended FW) reset)
-                        (cond (Reset? [UpSock "reset" Reqs true])
-                              ((not WOk) [UpSock "closed" Reqs false])
-                              (ReqClose? [UpSock "closed" Reqs false])
-                              (true (http-exchange-loop ConnId ClientSock ClientHB UpSock UpHB UpHost UpPort
-                                      MaxHead MaxBuf RpcOut EventOut StopRecv Reqs))))))
-                \\ Forward to upstream (connect lazily and reuse across keep-alive).
-                (let Pair (if (empty? UpSock)
-                              (let US (socket.connect UpHost UpPort)
-                                (do (trap-error (socket.no-delay US) (/. E skip))
-                                    [US (make-hbuf US)]))
-                              [UpSock UpHB])
-                     US (hd Pair)
-                     UHB (hd (tl Pair))
-                     OutReqHead (rewrite-head RawReqHead [] SetReqHdrs RemReqHdrs (start-line-string RawReqHead) Headers)
-                     HeadSent (trap-error (do (socket.send US OutReqHead) true) (/. E false))
-                  (if (not HeadSent)
-                      [US "upstream_error" Reqs false]
-                      (let BodyRes (forward-req-body ClientHB ReqFraming
-                                     (/. C (trap-error (do (socket.send US C) true) (/. E false)))
-                                     StopRecv)
-                        (if (not (= BodyRes ok))
-                            [US "upstream_error" Reqs false]
-                            (let RespOutcome (http-forward-responses Method UHB FW SetStatus SetHdrs RemHdrs MaxHead StopRecv)
-                                 KeepAlive (hd RespOutcome)
-                                 RReason (hd (tl RespOutcome))
-                                 Reset? (= (fault-writer.ended FW) reset)
-                              (if (and KeepAlive (not ReqClose?) (not Reset?) (= (fault-writer.ended FW) none))
-                                  (http-exchange-loop ConnId ClientSock ClientHB US UHB UpHost UpPort
-                                    MaxHead MaxBuf RpcOut EventOut StopRecv Reqs)
-                                  [US RReason Reqs Reset?])))))))))))
+               Expect? (expects-continue? Headers ReqFraming (hconn.client-hb C))
+            (if (empty? (hd Plan))
+                (http-forward-request C ReqNum Method RawReqHead Headers ReqFraming ReqClose? Expect?
+                  Plan FW)
+                (http-synthetic C ReqNum (hd Plan) ReqFraming ReqClose? Expect? FW))))))
+
+(define plan-writer
+  Sock [_ _ _ _ _ _ Dl TB TM Cl Rs Cor _] -> (make-fault-writer Sock Dl TB TM Cl Rs Cor))
+
+\\ Whether the client may wait for a 100 before its body: it asked with Expect: 100-continue, and
+\\ none of the body has come.
+(define expects-continue?
+  Headers Framing ClientHB -> (and (not (= Framing [none]))
+                                   (= (hbuf-avail ClientHB) 0)
+                                   (any-contains? (header-values "expect" Headers) "100-continue")))
+
+\\ The proxy answers itself, and reads and drops the request's body; but from a client that waits
+\\ for a 100 before its body, the body is not read, and the connection ends after the answer.
+(define http-synthetic
+  C ReqNum [Status Headers Body] ReqFraming ReqClose? Expect? FW ->
+    (let Drained (if Expect?
+                     ok
+                     (forward-req-body (hconn.client-hb C) ReqFraming (/. B true) (hconn.stop C)))
+      (if (not (= Drained ok))
+          ["error" false]
+          (let Close? (or ReqClose? Expect?)
+               Ok (fw-write FW (build-synthetic-response [Status Headers Body] Close?) (hconn.stop C))
+               Reason (cases (not Ok) (writer-reason FW) Close? "closed" true "ok")
+               _ (log-response C ReqNum Status FW Reason)
+            (http-next C (not Close?) Reason FW)))))
+
+\\ The request goes to the upstream, rewritten as the plan says, and the response back through the
+\\ fault writer.
+(define http-forward-request
+  C ReqNum Method RawReqHead Headers ReqFraming ReqClose? Expect?
+  [_ SetStatus SetHdrs RemHdrs SetReqHdrs RemReqHdrs | _] FW ->
+    (let Up (upstream-for-request C)
+         Edits [SetStatus SetHdrs RemHdrs]
+         OutHead (rewrite-head RawReqHead [] SetReqHdrs RemReqHdrs (start-line-string RawReqHead) Headers)
+      (if (not (sent? Up OutHead))
+          (http-after C ReqNum FW true [close "upstream_error" []])
+          (let Early (if Expect? (await-continue C FW) continue)
+            (cases (= Early continue)
+                     (if (= (forward-req-body (hconn.client-hb C) ReqFraming (/. B (sent? Up B))
+                              (hconn.stop C))
+                            ok)
+                         (http-after C ReqNum FW ReqClose? (http-forward-responses C Method FW Edits))
+                         (http-after C ReqNum FW true [close "upstream_error" []]))
+                   \\ The upstream answered before the body, which it will not read: the connection
+                   \\ ends after the answer.
+                   (= (hd Early) final)
+                     (http-after C ReqNum FW true (http-forward-response C Method FW Edits (hd (tl Early))))
+                   true (http-after C ReqNum FW true [close (hd (tl Early)) []]))))))
+
+\\ A client that sent Expect: 100-continue may wait for a 100 before its body, so the upstream is
+\\ heard while the body is awaited: its 1xx goes to the client, and a final response that comes
+\\ first is the answer. continue when the body is to go, [final Head], or [failed Reason].
+(define await-continue
+  C FW ->
+    (let Up (hconn.up C)
+         R (socket.readable-event)
+      (cases (> (hbuf-avail (hconn.up-hb C)) 0) (continue-from-upstream C FW)
+             (chan-ready? (hconn.stop C)) [failed "stopped"]
+             true (let Ready (map (fn hd) (socket.poll-many [[(hconn.client C) R] [Up R]] 50))
+                    (cases (element? Up Ready) (continue-from-upstream C FW)
+                           (cons? Ready) continue
+                           true (await-continue C FW))))))
+
+(define continue-from-upstream
+  C FW -> (let HeadRes (read-http-head (hconn.up-hb C) (hconn.max-head C) (hconn.stop C))
+            (if (not (= (hd HeadRes) ok))
+                [failed "upstream_error"]
+                (let Raw (hd (tl HeadRes))
+                     Parsed (parse-response-head Raw)
+                     Status (if (= (hd Parsed) ok) (hd (tl (tl Parsed))) 0)
+                  (if (and (>= Status 100) (< Status 200) (not (= Status 101)))
+                      (if (fw-write FW Raw (hconn.stop C)) continue [failed (writer-reason FW)])
+                      [final Raw])))))
+
+\\ Logs the response, [Kind Reason Status], and goes on.
+(define http-after
+  C ReqNum FW Close? [Kind Reason Status] ->
+    (do (log-response C ReqNum Status FW Reason)
+        (if (= Kind upgrade)
+            (do (http-tunnel C) ["upgraded" false])
+            (http-next C (and (= Kind keep) (not Close?)) Reason FW))))
+
+\\ The next request on the connection, or how it ends.
+(define http-next
+  C KeepAlive? Reason FW ->
+    (let Ended (fault-writer.ended FW)
+      (cases (= Ended reset) ["reset" true]
+             (not (= Ended none)) [(writer-reason FW) false]
+             KeepAlive? (http-exchange-loop C)
+             true [Reason false])))
+
+(define writer-reason
+  FW -> (if (= (fault-writer.ended FW) reset) "reset" "closed"))
+
+(define log-response
+  C ReqNum Status FW Outcome
+  -> (safe-send-chan (hconn.event-out C)
+       [http-response ["conn" (hconn.id C)] ["req" ReqNum]
+        | (append (if (number? Status) [["status" Status]] [])
+                  [["bytes" (fault-writer.offset FW)] ["outcome" Outcome]])]))
 
 (define forward-req-body
   _ [none] _ _ -> ok
   HB [fixed N] SinkFn StopRecv -> (forward-fixed-body HB N SinkFn StopRecv)
   HB [chunked] SinkFn StopRecv -> (forward-chunked-body HB SinkFn StopRecv))
 
-\\ Read and forward one response (looping past any 1xx interim responses).
-\\ Returns [KeepAlive? Reason].
+\\ One response, past any 1xx before it: [Kind Reason Status], Kind keep when the connection can
+\\ take another request, close when it ends, and upgrade after a 101, when bytes go both ways as
+\\ they come. Status is the one the client sees, or [] for none.
 (define http-forward-responses
-  ReqMethod UHB FW SetStatus SetHdrs RemHdrs MaxHead StopRecv ->
-    (let HeadRes (read-http-head UHB MaxHead StopRecv)
-         Tag (hd HeadRes)
-      (if (not (= Tag ok))
-          [false "upstream_error"]
-          (let RawRespHead (hd (tl HeadRes))
-               Parsed (parse-response-head RawRespHead)
-            (if (= (hd Parsed) bad)
-                [false "upstream_malformed"]
-                (let Ver (hd (tl Parsed))
-                     Status (hd (tl (tl Parsed)))
-                     Hdrs (hd (tl (tl (tl (tl Parsed)))))
-                     Framing (response-body-framing ReqMethod Status Hdrs)
-                  (if (= (hd Framing) interim)
-                      \\ 1xx interim: forward verbatim and read the final response.
-                      (if (fw-write FW RawRespHead StopRecv)
-                          (http-forward-responses ReqMethod UHB FW SetStatus SetHdrs RemHdrs MaxHead StopRecv)
-                          [false (if (= (fault-writer.ended FW) reset) "reset" "closed")])
-                      (let OutHead (rewrite-head RawRespHead SetStatus SetHdrs RemHdrs (start-line-string RawRespHead) Hdrs)
-                           HeadOk (fw-write FW OutHead StopRecv)
-                        (if (not HeadOk)
-                            [false (if (= (fault-writer.ended FW) reset) "reset" "closed")]
-                            (let BodyOk (forward-resp-body UHB Framing (/. C (fw-write FW C StopRecv)) StopRecv)
-                                 RespClose? (or (= (hd Framing) close) (headers-close? Hdrs Ver))
-                              (cond ((= (fault-writer.ended FW) reset) [false "reset"])
-                                    ((not (= (fault-writer.ended FW) none)) [false "closed"])
-                                    ((not (= BodyOk ok)) [false "upstream_error"])
-                                    (RespClose? [false "closed"])
-                                    (true [true "ok"]))))))))))))
+  C Method FW Edits ->
+    (let HeadRes (read-http-head (hconn.up-hb C) (hconn.max-head C) (hconn.stop C))
+      (if (= (hd HeadRes) ok)
+          (http-forward-response C Method FW Edits (hd (tl HeadRes)))
+          [close "upstream_error" []])))
+
+(define http-forward-response
+  C Method FW Edits RawRespHead ->
+    (let Parsed (parse-response-head RawRespHead)
+      (if (= (hd Parsed) bad)
+          [close "upstream_malformed" []]
+          (let Status (hd (tl (tl Parsed)))
+               Framing (response-body-framing Method Status (hd (tl (tl (tl (tl Parsed))))))
+            (if (= (hd Framing) interim)
+                (if (fw-write FW RawRespHead (hconn.stop C))
+                    (http-forward-responses C Method FW Edits)
+                    [close (writer-reason FW) Status])
+                (http-forward-final C FW Edits RawRespHead Parsed Framing))))))
+
+(define http-forward-final
+  C FW [SetStatus SetHdrs RemHdrs] RawRespHead [ok Ver Status _ Hdrs] Framing ->
+    (let Stop (hconn.stop C)
+         OutStatus (if (empty? SetStatus) Status (hd SetStatus))
+         OutHead (rewrite-head RawRespHead SetStatus SetHdrs RemHdrs (start-line-string RawRespHead) Hdrs)
+      (cases (not (fw-write FW OutHead Stop)) [close (writer-reason FW) OutStatus]
+             (= (hd Framing) upgrade) [upgrade "upgraded" OutStatus]
+             true (let BodyOk (forward-resp-body (hconn.up-hb C) Framing (/. B (fw-write FW B Stop)) Stop)
+                    (cases (not (= (fault-writer.ended FW) none)) [close (writer-reason FW) OutStatus]
+                           (not (= BodyOk ok)) [close "upstream_error" OutStatus]
+                           (or (= (hd Framing) close) (headers-close? Hdrs Ver)) [close "closed" OutStatus]
+                           true [keep "ok" OutStatus])))))
 
 (define forward-resp-body
   _ [none] _ _ -> ok
@@ -877,356 +970,33 @@
   HB [close] SinkFn StopRecv -> (forward-close-body HB SinkFn StopRecv))
 
 \\ ---------------------------------------------------------------------------
-\\ Main isolate HTTP supervisor (channel.wait-any over acceptors, RPC, events, monitors).
+\\ The main isolate's part: a connection's worker, and each request's plan from the rules.
 
-(defstruct http-state
-  listen-str
-  upstream-str
-  upstream-host
-  upstream-port
-  front-sock
-  control-sock
-  control-str
-  accept-ch
-  accept-iso
-  accept-mon
-  ctrl-ch
-  ctrl-iso
-  ctrl-mon
-  rpc-ch
-  rpc-sender
-  event-ch
-  event-sender
-  rules
-  rng
-  route-counts
-  logger
-  start-ms
-  max-connections
-  max-head
-  max-buffer
-  shutdown-grace
-  (mutable connections)
-  (mutable stopping)
-  (mutable accepted)
-  (mutable completed)
-  (mutable rejected)
-  (mutable requests)
-  (mutable resets)
-  (mutable fallbacks)
-  (mutable peak))
+(define spawn-http-worker
+  St ConnId ClientSock StopRecv ->
+    (isolate.spawn http-connection-worker
+      [ConnId ClientSock (sup.upstream-host St) (sup.upstream-port St) (sup.max-head St)
+       (sup.max-buffer St) (sup.rpc-sender St) (sup.event-sender St) (channel.give StopRecv)]))
 
-(define http-status-json
-  St ->
-    [object
-      ["protocol" "http"]
-      ["listen" (http-state.listen-str St)]
-      ["upstream" (http-state.upstream-str St)]
-      ["active" (length (http-state.connections St))]
-      ["accepted" (http-state.accepted St)]
-      ["completed" (http-state.completed St)]
-      ["rejected" (http-state.rejected St)]
-      ["requests" (http-state.requests St)]
-      ["resets" (http-state.resets St)]
-      ["fallbacks" (http-state.fallbacks St)]
-      ["peak" (http-state.peak St)]])
-
-(define handle-http-control-peer
-  St Peer ->
-    (trap-error
-      (socket.closing-on-error Peer
-        (freeze (do (if (socket.readable? Peer 200)
-                        (let Line (socket.recv-string Peer 256)
-                          (respond-http-control St Peer Line))
-                        true)
-                    (socket.close Peer))))
-      (/. E true)))
-
-(define respond-http-control
-  St Peer Line ->
-    (let Http? (or (str-starts? Line "GET ") (str-starts? Line "POST "))
-      (cond ((or (str-starts? Line "stop") (str-starts? Line "POST /stop"))
-              (do (send-control-reply Peer Http? "200 OK" (encode-json-line [object ["stopping" true]]))
-                  (http-state.stopping-> St true)))
-            ((or (str-starts? Line "status") (str-starts? Line "GET /status"))
-              (send-control-reply Peer Http? "200 OK" (encode-json-line (http-status-json St))))
-            (true
-              (send-control-reply Peer Http? "400 Bad Request"
-                (encode-json-line [object ["error" "unknown command"]]))))))
-
-(define admit-http-client
-  St ClientSock ->
-    (if (>= (length (http-state.connections St)) (http-state.max-connections St))
-        (do (trap-error (socket.close ClientSock) (/. E skip))
-            (http-state.rejected-> St (+ 1 (http-state.rejected St)))
-            (log-event (http-state.logger St)
-              [object ["event" "rejected"] ["protocol" "http"] ["reason" "max_connections"]]))
-        (let ConnId (+ 1 (http-state.accepted St))
-             _ (http-state.accepted-> St ConnId)
-             StopRecv (socket.closing-on-error ClientSock (freeze (channel.new 1)))
-             StopSender (channel.sender StopRecv)
-             Iso (shen-jit.on-error
-                   (freeze (socket.closing-on-error ClientSock
-                             (freeze (isolate.spawn http-connection-worker
-                                       [ConnId ClientSock
-                                        (http-state.upstream-host St) (http-state.upstream-port St)
-                                        (http-state.max-head St) (http-state.max-buffer St)
-                                        (http-state.start-ms St)
-                                        (http-state.rpc-sender St) (http-state.event-sender St)
-                                        (channel.give StopRecv)]))))
-                   (freeze (trap-error (channel.close StopRecv) (/. E skip))))
-             Mon (isolate.monitor Iso)
-             Cs [[Iso Mon StopSender ConnId] | (http-state.connections St)]
-          (do (http-state.connections-> St Cs)
-              (if (> (length Cs) (http-state.peak St)) (http-state.peak-> St (length Cs)) true)))))
-
-(define drain-http-rpc
-  St ->
-    (if (chan-ready? (http-state.rpc-ch St))
-        (let Msg (channel.next (http-state.rpc-ch St))
-          (do (handle-http-rpc-msg St Msg)
-              (drain-http-rpc St)))
-        true))
+(define decide-http
+  St ConnId Method Target Path Headers ReplySender ->
+    (let ReqNum (+ 1 (sup.requests St))
+         _ (sup.requests-> St ReqNum)
+         Action (rule-action (sup.logger St) (sup.start-ms St)
+                  (freeze (eval-http-rules (sup.rules St) Method Path Headers ReqNum
+                            (sup.route-counts St) (sup.rng St))))
+         Plan (plan-http-action Action (sup.rng St))
+      (do (sup-log St [["event" "http_request"] ["conn" ConnId] ["req" ReqNum] ["method" Method]
+                       ["target" Target] ["action" (http-plan-label Plan)]])
+          (safe-send-chan ReplySender [ReqNum Plan]))))
 
 (define http-plan-label
-  Plan -> (hd (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl (tl Plan))))))))))))))
-
-(define handle-http-rpc-msg
-  St (with-externals [ok] [ok [http-decide ConnId Method Target Path Headers ReplySender]]) ->
-    (let ReqNum (+ 1 (http-state.requests St))
-         _ (http-state.requests-> St ReqNum)
-         Action (eval-http-rules (http-state.rules St) Method Path Headers ReqNum
-                  (http-state.route-counts St) (http-state.rng St))
-         Plan (plan-http-action Action (http-state.rng St))
-      (do (log-event (http-state.logger St)
-            [object ["event" "http_request"]
-                    ["t_ms" (- (clock.monotonic) (http-state.start-ms St))]
-                    ["conn" ConnId]
-                    ["req" ReqNum]
-                    ["method" Method]
-                    ["target" Target]
-                    ["action" (http-plan-label Plan)]])
-          (safe-send-chan ReplySender Plan)))
-  _ _ -> true)
-
-(define drain-http-accept
-  St ->
-    (if (and (not (http-state.stopping St)) (chan-ready? (http-state.accept-ch St)))
-        (let Msg (channel.next (http-state.accept-ch St))
-          (do (handle-http-accept-msg St Msg)
-              (drain-http-accept St)))
-        true))
-
-(define handle-http-accept-msg
-  St (with-externals [ok] [ok [front Peer]]) -> (admit-http-client St Peer)
-  _ _ -> true)
-
-(define drain-http-control
-  St ->
-    (if (and (not (empty? (http-state.ctrl-ch St)))
-             (not (http-state.stopping St))
-             (chan-ready? (http-state.ctrl-ch St)))
-        (let Msg (channel.next (http-state.ctrl-ch St))
-          (do (handle-http-ctrl-msg St Msg)
-              (drain-http-control St)))
-        true))
-
-(define handle-http-ctrl-msg
-  St (with-externals [ok] [ok [ctrl Peer]]) -> (handle-http-control-peer St Peer)
-  _ _ -> true)
-
-(define drain-http-events
-  St ->
-    (if (chan-ready? (http-state.event-ch St))
-        (let Msg (channel.next (http-state.event-ch St))
-          (do (handle-http-event-msg St Msg)
-              (drain-http-events St)))
-        true))
-
-(define handle-http-event-msg
-  St (with-externals [ok] [ok [http-fallback ConnId NBytes]]) ->
-    (do (http-state.fallbacks-> St (+ 1 (http-state.fallbacks St)))
-        (log-event (http-state.logger St)
-          [object ["event" "http_fallback"]
-                  ["t_ms" (- (clock.monotonic) (http-state.start-ms St))]
-                  ["conn" ConnId]
-                  ["bytes" NBytes]]))
-  St (with-externals [ok] [ok [http-conn-done ConnId [Reason Reqs Reset? | Extra]]]) ->
-    (do (if Reset? (http-state.resets-> St (+ 1 (http-state.resets St))) true)
-        (log-event (http-state.logger St)
-          [object ["event" "connection_closed"]
-                  ["protocol" "http"]
-                  ["t_ms" (- (clock.monotonic) (http-state.start-ms St))]
-                  ["conn" ConnId]
-                  ["reason" Reason]
-                  ["requests" Reqs]
-                  ["reset" Reset?]
-                  | (if (cons? Extra) [["error" (hd Extra)]] [])]))
-  _ _ -> true)
-
-(define reap-http-conns
-  St -> (http-state.connections-> St (reap-http-conn-list St (http-state.connections St) [])))
-
-(define reap-http-conn-list
-  _ [] Live -> (reverse Live)
-  St [[Iso Mon StopSender ConnId] | Rest] Live ->
-    (if (chan-ready? Mon)
-        (let _ (trap-error (channel.receive Mon) (/. E [down Iso normal]))
-          (do (trap-error (channel.close Mon) (/. E skip))
-              (trap-error (channel.close StopSender) (/. E skip))
-              (http-state.completed-> St (+ 1 (http-state.completed St)))
-              (reap-http-conn-list St Rest Live)))
-        (reap-http-conn-list St Rest [[Iso Mon StopSender ConnId] | Live])))
-
-(define http-wait-channels
-  St ->
-    (let Mons (map (/. C (hd (tl C))) (http-state.connections St))
-         Base [(http-state.rpc-ch St) (http-state.accept-ch St) (http-state.event-ch St) | Mons]
-         Ctrl (http-state.ctrl-ch St)
-      (if (empty? Ctrl) Base [Ctrl | Base])))
-
-(define http-supervise
-  St ->
-    (do (reap-http-conns St)
-        (drain-http-events St)
-        (drain-http-rpc St)
-        (drain-http-control St)
-        (drain-http-accept St)
-        (if (http-state.stopping St)
-            (http-shutdown St)
-            (do (channel.wait-any (http-wait-channels St) 100)
-                (http-supervise St)))))
-
-(define http-shutdown
-  St ->
-    (do (stop-acceptor (http-state.accept-iso St) (http-state.accept-mon St)
-                       (http-state.accept-ch St) (http-state.front-sock St))
-        (stop-acceptor (http-state.ctrl-iso St) (http-state.ctrl-mon St)
-                       (http-state.ctrl-ch St) (http-state.control-sock St))
-        (map (/. C (trap-error (channel.close (hd (tl (tl C)))) (/. E skip)))
-             (http-state.connections St))
-        (http-drain-conns St (+ (clock.monotonic) (http-state.shutdown-grace St)))
-        (drain-http-events St)
-        (trap-error (channel.close (http-state.rpc-ch St)) (/. E skip))
-        (trap-error (channel.close (http-state.event-ch St)) (/. E skip))
-        (trap-error (logger-close (http-state.logger St)) (/. E skip))
-        (http-status-json St)))
-
-(define http-drain-conns
-  St Deadline ->
-    (do (reap-http-conns St)
-        (drain-http-events St)
-        (drain-http-rpc St)
-        (if (empty? (http-state.connections St))
-            true
-            (let Now (clock.monotonic)
-              (if (>= Now Deadline)
-                  (do (map (/. C (trap-error (isolate.kill (hd C)) (/. E skip)))
-                           (http-state.connections St))
-                      (http-wait-killed St (+ Now 2000)))
-                  (let Left (- Deadline Now)
-                       Mons (map (/. C (hd (tl C))) (http-state.connections St))
-                    (do (channel.wait-any [(http-state.rpc-ch St) (http-state.event-ch St) | Mons]
-                                          (if (> Left 50) 50 Left))
-                        (http-drain-conns St Deadline))))))))
-
-(define http-wait-killed
-  St Deadline ->
-    (do (reap-http-conns St)
-        (drain-http-events St)
-        (if (or (empty? (http-state.connections St)) (>= (clock.monotonic) Deadline))
-            true
-            (let Mons (map (/. C (hd (tl C))) (http-state.connections St))
-              (do (channel.wait-any Mons 50)
-                  (http-wait-killed St Deadline))))))
+  [_ _ _ _ _ _ _ _ _ _ _ _ Label] -> Label)
 
 \\ ---------------------------------------------------------------------------
 \\ Public entry point: (proxy.http Listen Upstream Options)
 
 (define http
-  ListenSpec UpstreamSpec Options ->
-    (let Opts (merge-cli-overrides Options)
-         ListenUse (opt-get listen Opts ListenSpec)
-         UpstreamUse (opt-get upstream Opts UpstreamSpec)
-         LP (parse-host-port ListenUse)
-         UP (parse-host-port UpstreamUse)
-         LHost (hd LP) LPort (hd (tl LP))
-         UHost (hd UP) UPort (hd (tl UP))
-         Seed (opt-get seed Opts 1)
-         Rules (opt-get rules Opts [])
-         MaxConns (opt-get max-connections Opts 64)
-         MaxHead (opt-get max-head Opts 65536)
-         MaxBuf (opt-get max-buffer Opts 262144)
-         GraceMs (opt-get shutdown-grace Opts 1000)
-         CtrlSpec (opt-get control Opts [])
-         LogTarget (if (opt-get quiet Opts false) quiet (opt-get log Opts stdout))
-         _ (grammar.finish)
-         FrontSock (socket.listen LHost LPort)
-         ActualPort (socket.port FrontSock)
-         ListenStr (format-host-port LHost ActualPort)
-         UpStr (format-host-port UHost UPort)
-         CtrlSock (if (empty? CtrlSpec)
-                      []
-                      (socket.closing-on-error FrontSock
-                        (freeze (let CP (parse-host-port CtrlSpec)
-                                  (socket.listen (hd CP) (hd (tl CP)))))))
-         CtrlStr (if (empty? CtrlSock)
-                     ""
-                     (let CP (parse-host-port CtrlSpec)
-                       (format-host-port (hd CP) (socket.port CtrlSock))))
-         Logger (socket.closing-on-error FrontSock
-                  (freeze (if (empty? CtrlSock)
-                              (logger-open LogTarget)
-                              (socket.closing-on-error CtrlSock (freeze (logger-open LogTarget))))))
-         AcceptCh (channel.new 64)
-         RpcCh (channel.new (+ 16 (* 2 MaxConns)))
-         EventCh (channel.new (+ 16 (* 2 MaxConns)))
-         CtrlCh (if (empty? CtrlSock) [] (channel.new 16))
-         AcceptIso (isolate.spawn tcp-accept-worker [FrontSock front (channel.sender AcceptCh)])
-         AcceptMon (isolate.monitor AcceptIso)
-         CtrlIso (if (empty? CtrlSock)
-                     []
-                     (isolate.spawn tcp-accept-worker [CtrlSock ctrl (channel.sender CtrlCh)]))
-         CtrlMon (if (empty? CtrlIso) [] (isolate.monitor CtrlIso))
-         St (:http-state
-              listen-str <- ListenStr
-              upstream-str <- UpStr
-              upstream-host <- UHost
-              upstream-port <- UPort
-              front-sock <- FrontSock
-              control-sock <- CtrlSock
-              control-str <- CtrlStr
-              accept-ch <- AcceptCh
-              accept-iso <- AcceptIso
-              accept-mon <- AcceptMon
-              ctrl-ch <- CtrlCh
-              ctrl-iso <- CtrlIso
-              ctrl-mon <- CtrlMon
-              rpc-ch <- RpcCh
-              rpc-sender <- (channel.sender RpcCh)
-              event-ch <- EventCh
-              event-sender <- (channel.sender EventCh)
-              rules <- Rules
-              rng <- (rng-make Seed)
-              route-counts <- (shen.dict 64)
-              logger <- Logger
-              start-ms <- (clock.monotonic)
-              max-connections <- MaxConns
-              max-head <- MaxHead
-              max-buffer <- MaxBuf
-              shutdown-grace <- GraceMs
-              connections <- []
-              stopping <- false
-              accepted <- 0
-              completed <- 0
-              rejected <- 0
-              requests <- 0
-              resets <- 0
-              fallbacks <- 0
-              peak <- 0)
-         BaseReady [["event" "listening"] ["protocol" "http"] ["listen" ListenStr] ["upstream" UpStr]]
-         ReadyObj [object | (if (= CtrlStr "") BaseReady (append BaseReady [["control" CtrlStr]]))]
-      (do (emit-stdout-json ReadyObj)
-          (shen-jit.on-error (freeze (http-supervise St)) (freeze (http-shutdown St))))))
+  ListenSpec UpstreamSpec Options -> (serve-stream "http" ListenSpec UpstreamSpec Options))
 
 )

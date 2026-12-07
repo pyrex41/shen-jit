@@ -4782,6 +4782,37 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   `make test-io test-http`, which load `socket`. The Windows paths (`WSAEMSGSIZE`, `WSAECONNRESET` and
   `getpeername`, `WSAPoll`'s refusal) follow Microsoft's documentation and were not run here.
 
+### What a review of the `fault-proxy` example found (2026-12-06, Apple M3 Max, macOS arm64, against 8f6f22d6)
+
+- Each of these was reproduced against the app as it was, and each now has a case in `test.py` that failed there:
+  - a UDP session's upstream socket took datagrams from anyone, so a stranger could answer a client;
+  - with `--max-sessions 1`, a reply and a new client in one poll round hung the loop, the eviction having closed a
+    socket whose number the new session took;
+  - `--reset-after` toward the upstream closed it with a FIN and reset the client;
+  - an action a protocol cannot do, such as `duplicate` over TCP, was found at its first match, where an unmatched
+    clause asked "track ...? (y/n)" on stdin;
+  - a kept upstream connection that the upstream had closed while idle lost the next request;
+  - `Expect: 100-continue` waited for the client's timeout, as the upstream's `100` was not read before the body;
+  - a `101` left both sides waiting;
+  - `run` printed `load`'s values and run time among the JSON lines, and errors had the prefix twice.
+- A UDP session's socket is connected to the upstream, which the kernel then filters by, and which reports an ICMP
+  unreachable as a receive error. `socket.send` sends nothing for no bytes, and `sendto` with an address fails on a
+  connected socket on macOS, so an empty datagram goes out by `send` itself. The upstream is resolved once, as the
+  proxy starts.
+- The socket clients arrive on comes last in the poll list, as only it opens or closes sessions: what is ready before it
+  in the same round is a socket still open. Keeping the closed numbers in a list to skip was the other way, for a
+  case that the order rules out.
+- Rules are checked as the proxy starts, each action planned once for its protocol, so the TCP and HTTP planners
+  refuse what they cannot do, and a predicate that raises is logged and passes.
+- A control connection is read in the acceptor's isolate for TCP and HTTP, and is a socket of the poll list with a
+  200 ms deadline for UDP, where it was read in the loop that forwards. With 20 idle ones, each UDP datagram waited
+  0.8 s until they had all been read, 4.1 s in all, and an HTTP request 3.3 s; now neither waits.
+- TCP and HTTP share their supervisor, control and start-up code, and HTTP reads header fields with `http`'s own
+  helpers and no longer loads `grammar`. The Shen went from 3441 lines to 3308, with Expect, upgrades and a
+  `http_response` event for each response among what was added.
+- 2000 requests on one kept connection took 0.2 s, with 16 MB resident. The suite has 30 cases, 23 before, and
+  passes three times in a row.
+
 ### Binary framing and socket endpoints (2026-11-07, M3 Max, macOS arm64)
 
 - Added `lib/frame.shen`: a two-byte tag and four-byte payload length, both big-endian, over the

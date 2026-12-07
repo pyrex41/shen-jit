@@ -15,7 +15,6 @@
   key
   client-addr
   up-sock
-  up-addr
   (mutable last-ms))
 
 (defstruct udp-state
@@ -23,10 +22,8 @@
   upstream-str
   upstream-host
   upstream-port
-  up-bind-host
   front-sock
   control-sock
-  control-str
   rules
   rng
   logger
@@ -42,6 +39,7 @@
   (mutable queue)
   (mutable queue-len)
   (mutable holds)
+  (mutable control-peers)
   (mutable stopping)
   (mutable c2u-count)
   (mutable u2c-count)
@@ -54,25 +52,24 @@
   (mutable queue-dropped))
 
 \\ ---------------------------------------------------------------------------
-\\ Probe upstream address family once at startup so we fail fast on bad hostnames.
+\\ The upstream's address.
 
-(define probe-upstream-bind
-  Host Port ->
-    (let B (shen-jit.string->bytes Host)
-         Len (shen-jit.bytes-length B)
-         HasColon (< (bytes.find B 0 Len 58) Len)
-      (if HasColon
-          (probe-family "::" Host Port)
-          (trap-error (probe-family "0.0.0.0" Host Port)
-            (/. E (probe-family "::" Host Port))))))
+\\ The upstream's address in numbers, which each session's socket connects to. IPv4 comes first, as
+\\ an upstream often listens on IPv4 alone where a name such as localhost gives IPv6 first. It is
+\\ resolved once, so that a name with no address fails as the proxy starts.
+(define upstream-numeric
+  Host Port -> (if (has-colon? Host)
+                   (resolve-in "::1" Host Port)
+                   (trap-error (resolve-in "127.0.0.1" Host Port)
+                               (/. E (resolve-in "::1" Host Port)))))
 
-(define probe-family
-  BindHost Host Port ->
-    (let S (socket.udp-bind BindHost 0)
-      (socket.closing-on-error S
-        (freeze (do (socket.udp-resolve S Host Port)
-                    (socket.close S)
-                    BindHost)))))
+(define resolve-in
+  Loopback Host Port
+  -> (let S (socket.udp-bind Loopback 0)
+       (socket.closing-on-error S
+         (freeze (let Address (socket.udp-resolve S Host Port)
+                      _ (socket.close S)
+                   (socket.address-host Address))))))
 
 \\ ---------------------------------------------------------------------------
 \\ Session management (one dedicated ephemeral upstream UDP socket per client).
@@ -93,16 +90,13 @@
     (do (if (>= (length (udp-state.sessions St)) (udp-state.max-sessions St))
             (evict-oldest-session St)
             true)
-        (let UpSock (socket.udp-bind (udp-state.up-bind-host St) 0)
-             UpAddr (socket.closing-on-error UpSock
-                      (freeze (socket.udp-resolve UpSock
-                                (udp-state.upstream-host St)
-                                (udp-state.upstream-port St))))
+        \\ Connected, the socket takes datagrams from the upstream alone, on the address that
+        \\ reaches it.
+        (let UpSock (socket.udp-connect (udp-state.upstream-host St) (udp-state.upstream-port St))
              Sess (:udp-session
                     key <- Key
                     client-addr <- Peer
                     up-sock <- UpSock
-                    up-addr <- UpAddr
                     last-ms <- Now)
           (do (shen.dict-> (udp-state.by-key St) Key Sess)
               (shen.dict-> (udp-state.by-up St) UpSock Sess)
@@ -182,9 +176,10 @@
         (filter-queue-sock Sock Rest)
         [[DueMs S Addr Data] | (filter-queue-sock Sock Rest)]))
 
+\\ Addr is [] for a session's connected socket.
 (define safe-send-to
   St Sock Addr Payload ->
-    (trap-error (socket.send-to Sock Addr Payload)
+    (trap-error (if (empty? Addr) (send-connected Sock Payload) (socket.send-to Sock Addr Payload))
       (/. E (do (log-event (udp-state.logger St)
                   [object ["event" "send_error"]
                           ["t_ms" (- (clock.monotonic) (udp-state.start-ms St))]
@@ -251,7 +246,8 @@
                     (let N (+ 1 (udp-state.c2u-count St)) (do (udp-state.c2u-count-> St N) N))
                     (let N (+ 1 (udp-state.u2c-count St)) (do (udp-state.u2c-count-> St N) N)))
          Key (udp-session.key Sess)
-         Action (eval-rules (udp-state.rules St) Dir DirSeq Total Key Payload (udp-state.rng St))
+         Action (rule-action (udp-state.logger St) (udp-state.start-ms St)
+                  (freeze (eval-rules (udp-state.rules St) Dir DirSeq Total Key Payload (udp-state.rng St))))
          Plan (plan-action Action Payload Now (udp-state.rng St))
       (apply-udp-plan St Dir DirSeq Key DestSock DestAddr Payload Plan Now)))
 
@@ -338,45 +334,33 @@
       ["pending" (+ (udp-state.queue-len St) (length (udp-state.holds St)))]
       ["queue_dropped" (udp-state.queue-dropped St)]])
 
-(define str-starts?
-  S Prefix ->
-    (let B (shen-jit.string->bytes S)
-         P (shen-jit.string->bytes Prefix)
-      (bytes-prefix? B P)))
+\\ A control connection waits in the poll with the rest, for at most 200 ms, so that one that
+\\ sends nothing holds no traffic: [Peer Deadline].
+(define accept-control
+  St Now -> (trap-error
+              (let Peer (socket.accept (udp-state.control-sock St))
+                (udp-state.control-peers-> St [[Peer (+ Now 200)] | (udp-state.control-peers St)]))
+              (/. E true)))
 
-(define handle-control
-  St ->
-    (trap-error
-      (let Peer (socket.accept (udp-state.control-sock St))
-        (socket.closing-on-error Peer
-          (freeze (do (if (socket.readable? Peer 200)
-                          (let Line (socket.recv-string Peer 256)
-                            (respond-control St Peer Line))
-                          true)
-                      (socket.close Peer)))))
-      (/. E true)))
+(define answer-control-peer
+  St Peer -> (let Line (trap-error (socket.recv-string Peer 256) (/. E ""))
+                  _ (udp-state.control-peers-> St (remove-peer Peer (udp-state.control-peers St)))
+               (if (answer-control Peer Line (status-json St))
+                   (udp-state.stopping-> St true)
+                   true)))
 
-(define send-control-reply
-  Peer Http? StatusLine Body ->
-    (if Http?
-        (let Resp (make-string "HTTP/1.1 ~Ac#13;c#10;Content-Type: application/jsonc#13;c#10;Content-Length: ~Ac#13;c#10;Connection: closec#13;c#10;c#13;c#10;~A"
-                    StatusLine
-                    (shen-jit.bytes-length (shen-jit.string->bytes Body))
-                    Body)
-          (socket.send Peer Resp))
-        (socket.send Peer Body)))
+(define remove-peer
+  _ [] -> []
+  Peer [[P Due] | Rest] -> (if (= P Peer) Rest [[P Due] | (remove-peer Peer Rest)]))
 
-(define respond-control
-  St Peer Line ->
-    (let Http? (or (str-starts? Line "GET ") (str-starts? Line "POST "))
-      (cond ((or (str-starts? Line "stop") (str-starts? Line "POST /stop"))
-              (do (send-control-reply Peer Http? "200 OK" (encode-json-line [object ["stopping" true]]))
-                  (udp-state.stopping-> St true)))
-            ((or (str-starts? Line "status") (str-starts? Line "GET /status"))
-              (send-control-reply Peer Http? "200 OK" (encode-json-line (status-json St))))
-            (true
-              (send-control-reply Peer Http? "400 Bad Request"
-                (encode-json-line [object ["error" "unknown command"]]))))))
+(define expire-control-peers
+  St Now -> (udp-state.control-peers-> St (expire-peers (udp-state.control-peers St) Now)))
+
+(define expire-peers
+  [] _ -> []
+  [[P Due] | Rest] Now -> (if (<= Due Now)
+                              (do (trap-error (socket.close P) (/. E skip)) (expire-peers Rest Now))
+                              [[P Due] | (expire-peers Rest Now)]))
 
 \\ ---------------------------------------------------------------------------
 \\ Main poll-many event loop.
@@ -385,7 +369,11 @@
   St ->
     (let Q (udp-state.queue St)
          QDue (if (cons? Q) (hd (hd Q)) [])
-      (min-hold-due (udp-state.holds St) QDue)))
+      (min-peer-due (udp-state.control-peers St) (min-hold-due (udp-state.holds St) QDue))))
+
+(define min-peer-due
+  [] Best -> Best
+  [[_ Due] | Rest] Best -> (min-peer-due Rest (if (or (empty? Best) (< Due Best)) Due Best)))
 
 (define min-hold-due
   [] Best -> Best
@@ -402,13 +390,17 @@
                    (> Diff 250) 250
                    true Diff)))))
 
+\\ The client-facing socket comes last, as poll-many keeps the order. A new client can close the
+\\ oldest session's socket, and the new session's socket then often has its number: an entry for the
+\\ old one after it in the same round would read the new one, which has nothing yet, and wait.
 (define build-poll-list
   St ->
     (let R (socket.readable-event)
-         UpEntries (map (/. S [(udp-session.up-sock S) R]) (udp-state.sessions St))
-         WithFront [[(udp-state.front-sock St) R] | UpEntries]
          Ctrl (udp-state.control-sock St)
-      (if (empty? Ctrl) WithFront [[Ctrl R] | WithFront])))
+      (append (if (empty? Ctrl) [] [[Ctrl R]])
+              (map (/. P [(hd P) R]) (udp-state.control-peers St))
+              (map (/. S [(udp-session.up-sock S) R]) (udp-state.sessions St))
+              [[(udp-state.front-sock St) R]])))
 
 (define copy-scratch
   Scratch N -> (shen-jit.copy-bytes (shen-jit.bytes N) 0 Scratch 0 N))
@@ -421,8 +413,7 @@
            Peer (snd Got)
            Payload (copy-scratch (udp-state.scratch St) N)
            Sess (get-or-open-session St Peer Now)
-        (handle-datagram St client->upstream Sess
-          (udp-session.up-sock Sess) (udp-session.up-addr Sess) Payload Now))
+        (handle-datagram St client->upstream Sess (udp-session.up-sock Sess) [] Payload Now))
       (/. E (log-event (udp-state.logger St)
               [object ["event" "recv_error"]
                       ["t_ms" (- Now (udp-state.start-ms St))]
@@ -449,9 +440,10 @@
 (define dispatch-ready
   _ [] _ -> true
   St [[S _] | Rest] Now ->
-    (do (cond ((= S (udp-state.control-sock St)) (handle-control St))
-              ((= S (udp-state.front-sock St)) (handle-front-readable St Now))
-              (true (handle-upstream-readable St S Now)))
+    (do (cases (= S (udp-state.control-sock St)) (accept-control St Now)
+               (= S (udp-state.front-sock St)) (handle-front-readable St Now)
+               (cons? (assoc S (udp-state.control-peers St))) (answer-control-peer St S)
+               true (handle-upstream-readable St S Now))
         (if (udp-state.stopping St) true (dispatch-ready St Rest Now))))
 
 (define udp-loop
@@ -460,6 +452,7 @@
          _ (flush-due-holds St Now)
          _ (flush-due-queue St Now)
          _ (evict-idle-sessions St Now)
+         _ (expire-control-peers St Now)
       (if (udp-state.stopping St)
           (status-json St)
           (let Timeout (loop-timeout-ms St Now)
@@ -474,6 +467,7 @@
   St ->
     (do (map (/. S (trap-error (socket.close (udp-session.up-sock S)) (/. E skip)))
              (udp-state.sessions St))
+        (map (/. P (trap-error (socket.close (hd P)) (/. E skip))) (udp-state.control-peers St))
         (trap-error (socket.close (udp-state.front-sock St)) (/. E skip))
         (if (empty? (udp-state.control-sock St))
             true
@@ -484,68 +478,34 @@
 \\ ---------------------------------------------------------------------------
 \\ Public entry point: (proxy.udp Listen Upstream Options)
 
-(define opt-get
-  _ [] Default -> Default
-  Key [[K V] | _] _ -> V where (= Key K)
-  Key [_ | Rest] Default -> (opt-get Key Rest Default))
-
-(define merge-cli-overrides
-  Opts ->
-    (let Over (trap-error (value *cli-overrides*) (/. E []))
-      (append Over Opts)))
-
 (define udp
   ListenSpec UpstreamSpec Options ->
-    (let Opts (merge-cli-overrides Options)
-         ListenUse (opt-get listen Opts ListenSpec)
-         UpstreamUse (opt-get upstream Opts UpstreamSpec)
-         LP (parse-host-port ListenUse)
-         UP (parse-host-port UpstreamUse)
-         LHost (hd LP) LPort (hd (tl LP))
-         UHost (hd UP) UPort (hd (tl UP))
-         Seed (opt-get seed Opts 1)
-         Rules (opt-get rules Opts [])
-         MaxSess (opt-get max-sessions Opts 256)
-         IdleMs (opt-get idle-ms Opts 30000)
-         MaxQueue (opt-get max-queue Opts 4096)
-         ReorderHold (opt-get reorder-hold-ms Opts 200)
-         CtrlSpec (opt-get control Opts [])
-         LogTarget (if (opt-get quiet Opts false) quiet (opt-get log Opts stdout))
-         UpBindHost (probe-upstream-bind UHost UPort)
-         FrontSock (socket.udp-bind LHost LPort)
-         ActualPort (socket.port FrontSock)
-         ListenStr (format-host-port LHost ActualPort)
-         UpStr (format-host-port UHost UPort)
-         CtrlSock (if (empty? CtrlSpec)
-                      []
-                      (socket.closing-on-error FrontSock
-                        (freeze (let CP (parse-host-port CtrlSpec)
-                                  (socket.listen (hd CP) (hd (tl CP)))))))
-         CtrlStr (if (empty? CtrlSock)
-                     ""
-                     (let CP (parse-host-port CtrlSpec)
-                       (format-host-port (hd CP) (socket.port CtrlSock))))
-         Logger (socket.closing-on-error FrontSock
-                  (freeze (if (empty? CtrlSock)
-                              (logger-open LogTarget)
-                              (socket.closing-on-error CtrlSock (freeze (logger-open LogTarget))))))
+    (let Opts (proxy-options Options)
+         LP (endpoint listen Opts ListenSpec)
+         UP (endpoint upstream Opts UpstreamSpec)
+         Rules (check-rules "udp" (opt-get rules Opts []))
+         UpHost (upstream-numeric (hd UP) (hd (tl UP)))
+         FrontSock (socket.udp-bind (hd LP) (hd (tl LP)))
+         ListenStr (format-host-port (hd LP) (socket.port FrontSock))
+         UpStr (format-host-port (hd UP) (hd (tl UP)))
+         Ctrl (open-control Opts FrontSock)
+         CtrlSock (hd Ctrl)
+         Logger (open-log Opts [FrontSock CtrlSock])
          St (:udp-state
               listen-str <- ListenStr
               upstream-str <- UpStr
-              upstream-host <- UHost
-              upstream-port <- UPort
-              up-bind-host <- UpBindHost
+              upstream-host <- UpHost
+              upstream-port <- (hd (tl UP))
               front-sock <- FrontSock
               control-sock <- CtrlSock
-              control-str <- CtrlStr
               rules <- Rules
-              rng <- (rng-make Seed)
+              rng <- (rng-make (opt-get seed Opts 1))
               logger <- Logger
               start-ms <- (clock.monotonic)
-              max-sessions <- MaxSess
-              idle-ms <- IdleMs
-              max-queue <- MaxQueue
-              reorder-hold-ms <- ReorderHold
+              max-sessions <- (opt-get max-sessions Opts 256)
+              idle-ms <- (opt-get idle-ms Opts 30000)
+              max-queue <- (opt-get max-queue Opts 4096)
+              reorder-hold-ms <- (opt-get reorder-hold-ms Opts 200)
               scratch <- (shen-jit.bytes 65535)
               by-key <- (shen.dict 64)
               by-up <- (shen.dict 64)
@@ -553,6 +513,7 @@
               queue <- []
               queue-len <- 0
               holds <- []
+              control-peers <- []
               stopping <- false
               c2u-count <- 0
               u2c-count <- 0
@@ -563,9 +524,7 @@
               reordered <- 0
               mutated <- 0
               queue-dropped <- 0)
-         BaseReady [["event" "listening"] ["protocol" "udp"] ["listen" ListenStr] ["upstream" UpStr]]
-         ReadyObj [object | (if (= CtrlStr "") BaseReady (append BaseReady [["control" CtrlStr]]))]
-      (do (emit-stdout-json ReadyObj)
+      (do (emit-ready "udp" ListenStr UpStr (hd (tl Ctrl)))
           (let Result (shen-jit.on-error (freeze (udp-loop St)) (freeze (cleanup-udp St)))
             (do (cleanup-udp St) Result)))))
 

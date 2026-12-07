@@ -18,7 +18,7 @@ All notable changes to this project are documented in this file. The format is b
 - `socket.reset`, which closes a TCP connection at once with a reset, dropping what is unsent.
 - UDP in `socket`, over IPv4 and IPv6: `socket.udp-bind`, `socket.udp-connect`, `socket.send-to`, `socket.recv-from`, `socket.recv-from-into` and `socket.recv-from-string`, with peers as addresses that `socket.udp-resolve` also gives, of a socket's family, and `socket.address-host` and `socket.address-port` read.
 - `socket.poll-many`, a wait on several sockets at once, which gives those ready with their events, `socket.error-event`, `socket.hangup-event` and `socket.invalid-event` among them.
-- `example-apps/fault-proxy`, a single-binary programmable fault-injection proxy (`make fault-proxy`, `make test-fault-proxy`) for UDP datagrams, TCP byte streams and pass-through HTTP/1.1: seeded drops, delays/jitter, duplicates, pairwise reordering, trickle, half-close (`FIN`), reset (`RST`), stream/datagram byte corruption, truncation, stateful per-route HTTP rules, synthetic responses, status/header mutations, verbatim chunked pass-through and raw-TCP fallback over quick CLI flags or plain Shen scenario files, with NDJSON transcripts and a localhost control port.
+- `example-apps/fault-proxy`, a proxy that injects faults into UDP datagrams, TCP streams and HTTP/1.1 exchanges, as command-line flags or a Shen scenario's rules say: drops, delays, duplicates, reordering, trickles, resets, corrupted bytes, and synthetic or edited HTTP responses. It logs what it does as JSON lines and answers status and stop on a control port (`make fault-proxy`, `make test-fault-proxy`).
 
 ### Changed
 
