@@ -14,13 +14,13 @@
   (externals [*argv* any blocking both bytes c2u client->upstream control define-foreign idle-ms
     int32 int64 listen log max-buffer max-connections max-head max-queue max-sessions
     max-queue-bytes object pointer quiet reorder-hold-ms rules seed shutdown-grace skip
-    stdin-stop stdout u2c upstream upstream->client write])
+    stdin-stop stdout transcript transcript-body u2c upstream upstream->client write match-body])
   (shadow delete get nth put)
   (export after all always any-http chain close-after corrupt-byte delay delete
     drop duplicate every get header http http-all jitter main max-bytes method
     min-bytes nth nth-in on on-http pass path path-prefix post pred prefix prob
     put remove-header remove-req-header reorder request reset-after respond respond-with
-    set-header set-req-header set-status tcp trickle truncate udp)
+    replay set-header set-req-header set-status tcp trickle truncate udp)
 
 (define-foreign c-fflush io.file-lib "fflush" (pointer) --> int32)
 
@@ -697,6 +697,51 @@
 \\ ---------------------------------------------------------------------------
 \\ Checking rules when a proxy starts, and running them.
 
+\\ The options a protocol takes, beside those every proxy takes. Each is checked as the proxy starts,
+\\ as its rules are, for a value of the kind its flag gives.
+(define option-keys
+  "udp" -> [max-sessions idle-ms max-queue max-queue-bytes reorder-hold-ms]
+  "tcp" -> [max-connections max-buffer shutdown-grace]
+  "http" -> [max-connections max-head idle-ms shutdown-grace transcript transcript-body]
+  "replay" -> [max-connections max-head idle-ms shutdown-grace transcript transcript-body match-body])
+
+(define common-option-keys
+  -> [rules listen upstream seed control log quiet stdin-stop])
+
+(define check-options
+  _ [] -> true
+  Proto [[Key Value] | Rest] -> (do (check-option Proto Key Value) (check-options Proto Rest))
+  _ [Opt | _] -> (error "fault-proxy: an option is [Key Value], not ~S" Opt)
+  _ Opts -> (error "fault-proxy: options are a list of [Key Value], not ~S" Opts))
+
+\\ The rules and the addresses are checked where they are read.
+(define check-option
+  _ Key _ -> true where (element? Key [rules listen upstream])
+  Proto Key Value -> (check-option-value Key (option-kind Key) Value)
+    where (or (element? Key (common-option-keys)) (element? Key (option-keys Proto)))
+  Proto Key _ -> (error "fault-proxy: ~A takes no option ~S" Proto Key))
+
+(define option-kind
+  reorder-hold-ms -> (hd (tl (flag-info "--reorder-hold")))
+  Key -> (hd (tl (flag-info (cn "--" (str Key))))))
+
+(define check-option-value
+  _ [uint Max Min] V -> true where (and (integer? V) (>= V Min) (<= V Max))
+  Key [uint Max Min] V -> (error "fault-proxy: option ~A must be an integer in ~A..~A, not ~S" Key Min Max V)
+  _ text V -> true where (string? V)
+  Key text V -> (error "fault-proxy: option ~A must be a string, not ~S" Key V)
+  _ none V -> true where (boolean? V)
+  Key none V -> (error "fault-proxy: option ~A must be true or false, not ~S" Key V))
+
+\\ The flags that are options of some protocol, as the rules take the rest.
+(define options-of
+  [] -> []
+  [[Key Value] | Flags] -> [[Key Value] | (options-of Flags)]
+    where (or (element? Key (common-option-keys)) (element? Key (option-keys "udp"))
+              (element? Key (option-keys "tcp")) (element? Key (option-keys "http"))
+              (element? Key (option-keys "replay")))
+  [_ | Flags] -> (options-of Flags))
+
 \\ Proto's rules, "udp", "tcp" or "http", each checked as its constructors check it and its action
 \\ planned once, so that one the protocol cannot do fails as the proxy starts, not at its first
 \\ match. A TCP rule matches a connection and an HTTP rule a request, which have no payload.
@@ -788,13 +833,15 @@
   [[] | Rest] F -> (closing-all-on-error Rest F)
   [S | Rest] F -> (socket.closing-on-error S (freeze (closing-all-on-error Rest F))))
 
+\\ Fields says where the responses come from, as status does.
 (define emit-ready
-  Proto Listen Upstream Control
+  Proto Listen Fields Control
   -> (emit-stdout-json [object ["event" "listening"] ["protocol" Proto] ["listen" Listen]
-                               ["upstream" Upstream] | (if (= Control "") [] [["control" Control]])]))
+                               | (append Fields (if (= Control "") [] [["control" Control]]))]))
 
 \\ ---------------------------------------------------------------------------
-\\ The control endpoint: plain status or stop, or HTTP GET /status or POST /stop.
+\\ The control endpoint: plain status, stop or rewind, or HTTP GET /status, POST /stop or
+\\ POST /rewind.
 
 \\ What a control connection asks, read for at most 200 ms, or "" for nothing. All of it is read,
 \\ to the end of an HTTP head, as a close with bytes unread resets the connection, and the answer
@@ -826,18 +873,25 @@
                             (or (str-starts? "GET " Text) (str-starts? "POST " Text)) false
                             true true))
 
-\\ Answers Line on Peer with Status and closes it, giving whether Line asks to stop. A connection
-\\ that asked nothing is closed without an answer.
+\\ Answers Line on Peer with Status and closes it, giving whether Line asks to stop. Rewind, thawed
+\\ when Line asks for it, rewinds a replay and gives its reply, or [] elsewhere. A connection that
+\\ asked nothing is closed without an answer.
 (define answer-control
-  Peer Line Status
+  Peer Line Status Rewind
   -> (let Http? (or (str-starts? Line "GET ") (str-starts? Line "POST "))
           Stop? (or (str-starts? Line "stop") (str-starts? Line "POST /stop"))
           Status? (or (str-starts? Line "status") (str-starts? Line "GET /status"))
+          Rewind? (or (str-starts? Line "rewind") (str-starts? Line "POST /rewind"))
           _ (trap-error
               (cases (= Line "") skip
                      Stop? (send-control-reply Peer Http? "200 OK"
                              (encode-json-line [object ["stopping" true]]))
                      Status? (send-control-reply Peer Http? "200 OK" (encode-json-line Status))
+                     Rewind? (let Reply (thaw Rewind)
+                               (if (empty? Reply)
+                                   (send-control-reply Peer Http? "400 Bad Request"
+                                     (encode-json-line [object ["error" "only a replay rewinds"]]))
+                                   (send-control-reply Peer Http? "200 OK" (encode-json-line Reply))))
                      true (send-control-reply Peer Http? "400 Bad Request"
                             (encode-json-line [object ["error" "unknown command"]])))
               (/. E skip))
@@ -981,9 +1035,14 @@
   Path -> (let Res (io.open-file Path write)
             (logger-opened Path Res)))
 
+\\ The bytes of a transcript, for replay.
+(define transcript-read
+  _ (:ok View) -> View
+  Path (:err Err) -> (error "fault-proxy: cannot read ~A: ~A" Path (io.error-message Err)))
+
 (define logger-opened
   _ (:ok Ep) -> [file Ep]
-  Path (:err Err) -> (error "fault-proxy: cannot open log ~A: ~A" Path (io.error-message Err)))
+  Path (:err Err) -> (error "fault-proxy: cannot open ~A: ~A" Path (io.error-message Err)))
 
 (define log-event
   [quiet _] _ -> true

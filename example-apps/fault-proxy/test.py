@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent Python client/upstream oracle tests for example-apps/fault-proxy."""
 
+import base64
 import json
 import os
 import socket
@@ -490,7 +491,7 @@ def main():
         ("http: malformed non-HTTP raw-TCP fallback", test_http_raw_fallback),
         ("udp: only the upstream answers, eviction in the same round", test_udp_sources_and_same_round_eviction),
         ("tcp: reset-after toward the upstream resets it", test_tcp_reset_reaches_upstream),
-        ("cli: rules checked at start, raising predicates, one error prefix", test_rules_checked_at_start_and_errors),
+        ("cli: rules and options checked at start, raising predicates, one error prefix", test_rules_checked_at_start_and_errors),
         ("tcp: upstream connect error logged", test_tcp_connect_error_logged),
         ("udp/http: idle control clients stall nothing", test_idle_control_clients),
         ("http: upstream closing an idle kept connection", test_http_upstream_idle_close),
@@ -516,6 +517,12 @@ def main():
         ("tcp/http: a reset waits for a slow reader to take the bytes before it", test_reset_waits_for_slow_reader),
         ("udp: every, after, prob, all, max-bytes, jitter and --max-queue", test_udp_matchers_jitter_and_queue_limit),
         ("http: routes by method, header, put, delete and http-all; request headers", test_http_routes_and_request_headers),
+        ("http: --transcript records each exchange before edits and faults", test_http_transcript),
+        ("replay: a transcript's responses served again, in order, the last repeated", test_http_replay),
+        ("replay: rules' edits and faults on replayed responses, their own responses", test_replay_rules),
+        ("replay: requests with no recording go to --upstream, and to a transcript", test_replay_upstream),
+        ("replay: --match-body keys by the body's data, read before the plan", test_replay_match_body),
+        ("replay: rewind on the control port, plain and over HTTP", test_replay_rewind),
     ]
     passed = 0
     for name, fn in tests:
@@ -1243,7 +1250,11 @@ class RawHttpUpstream:
                 with self.lock:
                     self.seen.append((method, target, headers, body))
                 resp_bytes, close_after = self.router(method, target, headers, body)
-                conn.sendall(resp_bytes)
+                # A list is sent in parts, a pause between each.
+                for i, part in enumerate(resp_bytes if isinstance(resp_bytes, list) else [resp_bytes]):
+                    if i:
+                        time.sleep(0.3)
+                    conn.sendall(part)
                 if close_after or headers.get("connection", "").lower() == "close":
                     return
         except OSError:
@@ -1721,6 +1732,29 @@ def test_rules_checked_at_start_and_errors(binary):
         # Errors go to stderr, and stdout carries the JSON log alone.
         assert message in res.stderr and res.stderr.count("fault-proxy:") == 1, (rule, res.stderr)
         assert res.stdout == "", res.stdout
+
+    # Options are checked as rules are: each one the protocol takes, with a value its flag would give.
+    bad_options = [
+        ("proxy.http", "[max-head 3]", "option max-head must be an integer in 64..1048576, not 3"),
+        ("proxy.http", '[transcript-body "x"]', 'option transcript-body must be an integer in 0..16777216, not "x"'),
+        ("proxy.http", "[idle-ms -5]", "option idle-ms must be an integer in 0..86400000, not -5"),
+        ("proxy.http", "[max-conections 8]", "http takes no option max-conections"),
+        ("proxy.tcp", "[max-sessions 8]", "tcp takes no option max-sessions"),
+        ("proxy.udp", "[max-buffer 4096]", "udp takes no option max-buffer"),
+        ("proxy.udp", "[quiet 1]", "option quiet must be true or false, not 1"),
+        ("proxy.tcp", "[log 5]", "option log must be a string, not 5"),
+        ("proxy.tcp", "[seed]", "an option is [Key Value], not [seed]"),
+    ]
+    for fn, option, message in bad_options:
+        res = run_scenario(binary, f'({fn} "127.0.0.1:0" "127.0.0.1:9" [{option}])\n')
+        assert res.returncode == 2 and message in res.stderr and res.stdout == "", (option, res)
+    # And each option a protocol takes passes, at an end of its range.
+    for fn, options in (("proxy.udp", "[max-sessions 1] [idle-ms 0] [max-queue 1] [max-queue-bytes 65536] "
+                                      "[reorder-hold-ms 0] [seed 4294967295]"),
+                        ("proxy.tcp", "[max-connections 1024] [max-buffer 1024] [shutdown-grace 0] [stdin-stop false]"),
+                        ("proxy.http", "[max-connections 1] [max-head 64] [idle-ms 0] [shutdown-grace 0] "
+                                       "[transcript-body 0]")):
+        start_scenario(binary, f'({fn} "127.0.0.1:0" "127.0.0.1:9" [{options}])\n').stop()
 
     res = subprocess.run([binary, "udp", "127.0.0.1:99999", "127.0.0.1:9000"], capture_output=True, text=True,
                          timeout=5)
@@ -3081,6 +3115,549 @@ def test_http_routes_and_request_headers(binary):
     finally:
         p.kill()
         up.close()
+
+
+def test_http_transcript(binary):
+    """--transcript writes each exchange as a line: the request as the client sent it and the response
+    as the upstream or the proxy made it, before edits and faults, bodies as framed, as text where they
+    are UTF-8 and in base64 where not, and cut at --transcript-body without splitting a character."""
+    binbody = b"\xff\x00" + bytes(range(256))
+    text = "héllo wörld".encode()
+
+    def router(method, target, headers, body):
+        answer = {"/bin": binbody, "/text": text}.get(target, body)
+        return b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(answer) + answer, False
+
+    def exchange(p, requests):
+        got = []
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            for r in requests:
+                c.sendall(r)
+                got.append(read_http_message(c)[:2])
+        return got
+
+    def records(path):
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
+
+    up = RawHttpUpstream(router)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            ta, tb, tc, td_ = (os.path.join(td, n) for n in ("a", "b", "c", "d"))
+            # A response edit, and whole bodies: a chunked request, binary and text.
+            chunked = b"4\r\nbody\r\n0\r\n\r\n"
+            echo_head = b"POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+            p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet",
+                              "--set-header", "X-Fault:yes", "--transcript", ta])
+            try:
+                got = exchange(p, [echo_head + chunked, b"GET /bin HTTP/1.1\r\nHost: a\r\n\r\n",
+                                   b"GET /text HTTP/1.1\r\nHost: a\r\n\r\n"])
+                assert all(b"\r\nX-Fault: yes\r\n" in h for h, _ in got) and got[1][1] == binbody, got
+                p.stop()
+            finally:
+                p.kill()
+            rs = records(ta)
+            assert [(r["conn"], r["req"], r["action"], r["outcome"]) for r in rs] == \
+                [(1, n, "set-header", "ok") for n in (1, 2, 3)], rs
+            assert all(r["t_ms"] >= r["elapsed_ms"] >= 0 for r in rs), rs
+            echo, binr, textr = rs
+            assert echo["request"] == {"head": echo_head.decode(), "body": chunked.decode(),
+                                       "body_bytes": len(chunked)}, echo
+            assert echo["response"] == {"head": "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(chunked),
+                                        "body": chunked.decode(), "body_bytes": len(chunked)}, echo
+            assert base64.b64decode(binr["response"]["body_base64"]) == binbody and "body" not in binr["response"] \
+                and binr["response"]["body_bytes"] == len(binbody) and "body_truncated" not in binr["response"], binr
+            assert textr["response"]["body"] == text.decode(), textr
+
+            # A scenario's request edit and own response, run with a limit that cuts the 'ö' of the text.
+            scenario = os.path.join(td, "s.shen")
+            with open(scenario, "w") as f:
+                f.write(f'(proxy.http "127.0.0.1:0" "{up.addr_str}" [[rules [\n'
+                        '  (proxy.on-http (proxy.path "/fake") (proxy.always) (proxy.respond 503 "down"))\n'
+                        '  (proxy.on-http (proxy.path-prefix "/") (proxy.always)\n'
+                        '    (proxy.set-req-header "X-Added" "1"))]]])\n')
+            p = ProxyProcess([binary, "run", scenario, "--control", "127.0.0.1:0", "--quiet", "--transcript", tb,
+                              "--transcript-body", "9"])
+            try:
+                got = exchange(p, [b"GET /text HTTP/1.1\r\nHost: b\r\n\r\n",
+                                   b"POST /fake HTTP/1.1\r\nHost: b\r\nContent-Length: 3\r\n\r\nabc"])
+                assert [b for _, b in got] == [text, b"down"] and up.seen[-1][2].get("x-added") == "1", \
+                    (got, up.seen[-1])
+                p.stop()
+            finally:
+                p.kill()
+            textr, fake = records(tb)
+            assert textr["request"]["head"] == "GET /text HTTP/1.1\r\nHost: b\r\n\r\n", textr
+            assert (textr["response"]["body"], textr["response"]["body_bytes"], textr["response"]["body_truncated"]) \
+                == ("héllo w", len(text), True), textr
+            assert fake["action"] == "respond" and fake["request"]["body"] == "abc", fake
+            assert fake["response"]["head"].startswith("HTTP/1.1 503 ") and fake["response"]["body"] == "down" \
+                and fake["response"]["synthetic"] is True, fake
+
+            # A cap: the client gets 60 bytes, and the transcript what the proxy read of the upstream's.
+            p = ProxyProcess([binary, "http", "127.0.0.1:0", up.addr_str, "--control", "127.0.0.1:0", "--quiet",
+                              "--dir", "u2c", "--close-after", "60", "--transcript", tc])
+            try:
+                with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                    c.settimeout(5.0)
+                    c.sendall(b"GET /bin HTTP/1.1\r\nHost: c\r\n\r\n")
+                    got, _ = read_until_end(c)
+                assert len(got) == 60, got
+                p.stop()
+            finally:
+                p.kill()
+            [cut] = records(tc)
+            body = base64.b64decode(cut["response"]["body_base64"])
+            # A response read to its end is whole, though the cap kept part of it from the client.
+            assert cut["outcome"] == "closed" and 20 <= len(body) == cut["response"]["body_bytes"] \
+                and binbody.startswith(body) \
+                and cut["response"].get("incomplete") is (True if len(body) < len(binbody) else None), cut
+
+            # Only an HTTP proxy writes one.
+            res = run_scenario(binary, '(proxy.tcp "127.0.0.1:0" "127.0.0.1:9" [])', "--transcript", td_)
+            assert res.returncode != 0 and "tcp takes no option transcript" in res.stderr and not os.path.exists(td_), \
+                (res.returncode, res.stderr)
+    finally:
+        up.close()
+
+
+def test_http_replay(binary):
+    """replay answers each request with the next response a transcript holds for its method and target,
+    as the upstream sent it, then the last of them again, or a 404; it leaves out the proxy's own
+    responses and those cut short, and a response that ended its connection ends it again."""
+    binbody = b"\xff\x00" + bytes(range(256))
+    chunked = b"3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n"
+    count = [0]
+
+    def router(method, target, headers, body):
+        if target == "/count":
+            count[0] += 1
+            answer = b"n=%d" % count[0]
+        elif target == "/chunk":
+            return b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked, False
+        elif target == "/close":
+            return b"HTTP/1.1 200 OK\r\n\r\nuntil the end", True
+        elif target == "/connclose":
+            return b"HTTP/1.1 201 Created\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok", True
+        elif target == "/slow":
+            return [b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + b"x" * 10, b"x" * 90], False
+        else:
+            answer = {"/bin": binbody}.get(target, body)
+        return b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(answer) + answer, False
+
+    def get(target):
+        return b"GET %s HTTP/1.1\r\nHost: r\r\n\r\n" % target
+
+    def exchange(p, requests):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            got = []
+            for r in requests:
+                c.sendall(r)
+                got.append(read_http_message(c)[:2])
+            return got
+
+    def ended(p, request):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(request)
+            return read_until_end(c)
+
+    up = RawHttpUpstream(router)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            t = os.path.join(td, "t")
+            scenario = os.path.join(td, "s.shen")
+            with open(scenario, "w") as f:
+                f.write(f'(proxy.http "127.0.0.1:0" "{up.addr_str}" [[rules [\n'
+                        '  (proxy.on-http (proxy.path "/fake") (proxy.always) (proxy.respond 503 "down"))\n'
+                        '  (proxy.on-http (proxy.path "/slow") (proxy.always) (proxy.close-after 45))]]])\n')
+            p = ProxyProcess([binary, "run", scenario, "--control", "127.0.0.1:0", "--quiet", "--transcript", t])
+            try:
+                recorded = exchange(p, [get(b"/count"), get(b"/count"), get(b"/count"), get(b"/chunk"),
+                                        get(b"/bin"),
+                                        b"POST /post HTTP/1.1\r\nHost: r\r\nContent-Length: 5\r\n\r\nhello",
+                                        get(b"/fake")])
+                assert [b for _, b in recorded] == [b"n=1", b"n=2", b"n=3", chunked, binbody, b"hello", b"down"], \
+                    recorded
+                assert ended(p, get(b"/close")) == (b"HTTP/1.1 200 OK\r\n\r\nuntil the end", False)
+                assert ended(p, get(b"/connclose"))[0].endswith(b"\r\n\r\nok")
+                assert len(ended(p, get(b"/slow"))[0]) == 45
+                p.stop()
+            finally:
+                p.kill()
+
+            # The upstream is gone: what it said comes from the transcript.
+            q = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0"])
+            try:
+                info = q.ready_info
+                assert (info["protocol"], info["transcript"], info["responses"], info["skipped"],
+                        info["skipped_reasons"]) == ("replay", t, 8, 2, {"synthetic": 1, "incomplete": 1}) \
+                    and "upstream" not in info, info
+                got = exchange(q, [get(b"/count")] * 4 + [
+                    get(b"/chunk"), get(b"/bin"),
+                    b"POST /post HTTP/1.1\r\nHost: r\r\nContent-Length: 3\r\n\r\nxyz",
+                    get(b"/missing"), get(b"/fake"), get(b"/slow"), get(b"/count")])
+                assert got[:7] == recorded[:3] + [recorded[2]] + recorded[3:6], got
+                assert [h.split(b"\r\n")[0] for h, _ in got[7:10]] == [b"HTTP/1.1 404 Not Found"] * 3 \
+                    and got[7][1] == b"no recording for GET /missing\n" and got[10][1] == b"n=3", got
+                assert ended(q, get(b"/close")) == (b"HTTP/1.1 200 OK\r\n\r\nuntil the end", False)
+                assert ended(q, get(b"/connclose")) == \
+                    (b"HTTP/1.1 201 Created\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok", False)
+                status = q.control("status")
+                assert (status["requests"], status["responses"], status["completed"]) == (13, 8, 3), status
+                q.stop()
+            finally:
+                q.kill()
+            sources = [(e["target"], e["action"], e["source"]) for e in events(q, "http_request")]
+            assert sources[6:10] == [("/post", "pass", "recording"), ("/missing", "pass", "none"),
+                                     ("/fake", "pass", "none"), ("/slow", "pass", "none")], sources
+
+            # Records come as exchanges end, so a key's responses go out in the order of their requests;
+            # bodies in base64 are decoded.
+            hand = os.path.join(td, "hand")
+            with open(hand, "w", newline="\n") as f:
+                for req, field in ((2, '"body":"second"'), (1, '"body_base64":"Zmlyc3Q="')):
+                    f.write('{"req":%d,"request":{"head":"GET /o HTTP/1.1\\r\\n\\r\\n"},"response":{"head":'
+                            '"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n",%s}}\n\n'
+                            % (req, 6 if req == 2 else 5, field))
+                f.write("\r\n")
+            q = ProxyProcess([binary, "replay", "127.0.0.1:0", hand, "--control", "127.0.0.1:0", "--quiet"])
+            try:
+                assert [b for _, b in exchange(q, [get(b"/o")] * 3)] == [b"first", b"second", b"second"]
+                q.stop()
+            finally:
+                q.kill()
+
+            # Each exchange left out is counted under why: no response, one cut at the body limit, a 101.
+            kinds = os.path.join(td, "kinds")
+            with open(kinds, "w", newline="\n") as f:
+                f.write('{"req":1,"request":{"head":"GET /n HTTP/1.1\\r\\n\\r\\n"}}\n'
+                        '{"req":2,"request":{"head":"GET /t HTTP/1.1\\r\\n\\r\\n"},"response":{"head":'
+                        '"HTTP/1.1 200 OK\\r\\nContent-Length: 9\\r\\n\\r\\n","body":"abc","body_bytes":9,'
+                        '"body_truncated":true}}\n'
+                        '{"req":3,"request":{"head":"GET /u HTTP/1.1\\r\\n\\r\\n"},"response":{"head":'
+                        '"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: x\\r\\nConnection: Upgrade\\r\\n\\r\\n",'
+                        '"body":""}}\n'
+                        '{"req":4,"request":{"head":"GET /o HTTP/1.1\\r\\n\\r\\n"},"response":{"head":'
+                        '"HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\n","body":"ok"}}\n')
+            q = ProxyProcess([binary, "replay", "127.0.0.1:0", kinds, "--control", "127.0.0.1:0", "--quiet"])
+            try:
+                info = q.ready_info
+                assert (info["responses"], info["skipped"], info["skipped_reasons"]) == \
+                    (1, 3, {"no_response": 1, "body_truncated": 1, "upgrade": 1}), info
+                assert q.control("status")["skipped_reasons"] == info["skipped_reasons"]
+                q.stop()
+            finally:
+                q.kill()
+
+            # A transcript that cannot be read stops replay before it listens, naming the line.
+            with open(os.path.join(td, "bad"), "w", newline="\n") as f:
+                f.write(open(hand, newline="").read() + '{"req":3,\n')
+            for args, message in (([os.path.join(td, "none")], "cannot read " + os.path.join(td, "none")),
+                                  ([os.path.join(td, "bad")], "transcript line 6: json: byte 9: unexpected end"),
+                                  ([], "replay needs LISTEN and TRANSCRIPT")):
+                res = subprocess.run([binary, "replay", "127.0.0.1:0"] + args, capture_output=True, text=True,
+                                     timeout=10)
+                assert res.returncode != 0 and message in res.stderr and res.stdout == "", (args, res.stderr)
+    finally:
+        up.close()
+
+
+def write_transcript(path, exchanges):
+    """A transcript of (method, target, response head, response body) exchanges, in order."""
+    with open(path, "w", newline="\n") as f:
+        for n, (method, target, head, body) in enumerate(exchanges, 1):
+            f.write(json.dumps({"conn": 1, "req": n, "request": {"head": f"{method} {target} HTTP/1.1\r\nHost: r\r\n\r\n",
+                                                                "body": "", "body_bytes": 0},
+                                "response": {"head": head, "body": body, "body_bytes": len(body)}}) + "\n")
+
+
+def test_replay_rules(binary):
+    """A replay takes an HTTP proxy's rules: their edits and faults act on the response it sends, recorded or
+    not, and their own response answers in its place, leaving the recordings as they are."""
+    def ok(body):
+        return "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+
+    def get(p, target, conn=None):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET %s HTTP/1.1\r\nHost: r\r\n\r\n" % target)
+            return read_until_end(c)[0] if target == b"/cap" else read_http_message(c)[:2]
+
+    with tempfile.TemporaryDirectory() as td:
+        t = os.path.join(td, "t")
+        write_transcript(t, [("GET", "/a", ok("one"), "one"), ("GET", "/a", ok("two"), "two"),
+                             ("GET", "/cap", ok("x" * 100), "x" * 100)])
+        scenario = (f'(proxy.replay "127.0.0.1:0" "{t}" [[rules [\n'
+                    '  (proxy.on-http (proxy.get "/a") (proxy.nth 2) (proxy.respond 503 "busy"))\n'
+                    '  (proxy.on-http (proxy.get "/a") (proxy.always) (proxy.set-header "X-Replayed" "yes"))\n'
+                    '  (proxy.on-http (proxy.get "/cap") (proxy.always) (proxy.close-after 45))\n'
+                    '  (proxy.on-http (proxy.get "/none") (proxy.always) (proxy.set-status 410 "Gone"))]]])\n')
+        p = start_scenario(binary, scenario)
+        try:
+            got = [get(p, b"/a") for _ in range(4)]
+            assert [b for _, b in got] == [b"one", b"busy", b"two", b"two"], got
+            assert [b"X-Replayed: yes" in h for h, _ in got] == [True, False, True, True] \
+                and got[1][0].startswith(b"HTTP/1.1 503 "), got
+            assert get(p, b"/cap") == (ok("x" * 100).encode() + b"x" * 5)
+            head, body = get(p, b"/none")
+            assert head.startswith(b"HTTP/1.1 410 Gone\r\n") and body == b"no recording for GET /none\n", (head, body)
+            p.stop()
+        finally:
+            p.kill()
+
+        # The same through flags: the route's responses wait, the others do not.
+        p = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0", "--path", "/a",
+                          "--delay", "300", "--set-header", "X-Fault:delayed"])
+        try:
+            t0 = time.monotonic()
+            head, body = get(p, b"/a")
+            waited = time.monotonic() - t0
+            assert body == b"one" and b"X-Fault: delayed" in head and waited >= 0.28, (head, body, waited)
+            t0 = time.monotonic()
+            assert get(p, b"/none")[1] == b"no recording for GET /none\n" and time.monotonic() - t0 < 0.25
+            p.stop()
+        finally:
+            p.kill()
+        assert [(e["target"], e["action"], e["source"]) for e in events(p, "http_request")] == \
+            [("/a", "set-header+delay", "recording"), ("/none", "pass", "none")], p.lines
+        res = run_scenario(binary, f'(proxy.replay "127.0.0.1:0" "{t}" [[max-buffer 1024]])')
+        assert res.returncode != 0 and "replay takes no option max-buffer" in res.stderr, res.stderr
+
+
+def test_replay_upstream(binary):
+    """With an upstream, a replay sends it the requests it has no recording for, under the rules, and its
+    transcript records them as the upstream answered, so that it and the transcript replayed make one."""
+    def router(method, target, headers, body):
+        answer = b"live " + target.encode() + b" " + body + b" " + headers.get("x-via", "").encode()
+        return b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(answer) + answer, False
+
+    def exchange(p, requests):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            got = []
+            for r in requests:
+                c.sendall(r)
+                got.append(read_http_message(c)[1])
+            return got
+
+    requests = [b"GET /a HTTP/1.1\r\nHost: r\r\n\r\n", b"GET /b HTTP/1.1\r\nHost: r\r\n\r\n",
+                b"POST /c HTTP/1.1\r\nHost: r\r\nContent-Length: 3\r\n\r\nxyz", b"GET /a HTTP/1.1\r\nHost: r\r\n\r\n"]
+    up = RawHttpUpstream(router)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            t, t2, merged = (os.path.join(td, n) for n in ("t", "t2", "merged"))
+            write_transcript(t, [("GET", "/a", "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", "recorded")])
+            scenario = os.path.join(td, "s.shen")
+            with open(scenario, "w") as f:
+                f.write(f'(proxy.replay "127.0.0.1:0" "{t}" [[upstream "{up.addr_str}"] [rules [\n'
+                        '  (proxy.on-http (proxy.any-http) (proxy.always) (proxy.set-req-header "X-Via" "replay"))]]])\n')
+            p = ProxyProcess([binary, "run", scenario, "--control", "127.0.0.1:0", "--transcript", t2])
+            try:
+                info = p.ready_info
+                assert (info["transcript"], info["upstream"], info["responses"]) == (t, up.addr_str, 1), info
+                assert exchange(p, requests) == [b"recorded", b"live /b  replay", b"live /c xyz replay", b"recorded"]
+                assert [s[1] for s in up.seen] == ["/b", "/c"], up.seen
+                assert p.control("status")["upstream"] == up.addr_str
+                p.stop()
+            finally:
+                p.kill()
+            assert [e["source"] for e in events(p, "http_request")] == ["recording", "upstream", "upstream", "recording"]
+            with open(t2, encoding="utf-8") as f:
+                rs = [json.loads(line) for line in f]
+            assert [(r["req"], r["response"].get("synthetic")) for r in rs] == [(1, True), (2, None), (3, None), (4, True)], rs
+
+            # The two transcripts together answer all four with no upstream; the replayed lines are left out.
+            with open(merged, "w", newline="\n") as f:
+                f.write(open(t, newline="").read() + open(t2, newline="").read())
+            q = ProxyProcess([binary, "replay", "127.0.0.1:0", merged, "--control", "127.0.0.1:0", "--quiet"])
+            try:
+                assert (q.ready_info["responses"], q.ready_info["skipped"]) == (3, 2) and "upstream" not in q.ready_info, \
+                    q.ready_info
+                assert exchange(q, requests) == [b"recorded", b"live /b  replay", b"live /c xyz replay", b"recorded"]
+                q.stop()
+            finally:
+                q.kill()
+
+            res = subprocess.run([binary, "replay", "127.0.0.1:0", t, "--transcript", t], capture_output=True, text=True,
+                                 timeout=10)
+            assert res.returncode != 0 and "would write over the transcript replay reads" in res.stderr \
+                and open(t).read().count("\n") == 1, res.stderr
+    finally:
+        up.close()
+
+
+def test_replay_match_body(binary):
+    """With --match-body a replay keys a request by its body's data too, however it was chunked, read before
+    its plan as far as a byte past the longest recorded, with --max-head bytes more for chunked framing; a
+    longer body is a miss, drained or sent on whole to an upstream."""
+    def post(body, chunked=False, expect=False, sizes=None, ext=b"", trailer=b""):
+        framed = body
+        if chunked:
+            parts, at = [], 0
+            for n in sizes or [len(body)]:
+                parts.append(b"%x%s\r\n%s\r\n" % (n, ext, body[at:at + n]))
+                at += n
+            framed = b"".join(parts) + b"0\r\n" + trailer + b"\r\n"
+        head = b"POST /rpc HTTP/1.1\r\nHost: r\r\n" + (b"Transfer-Encoding: chunked\r\n" if chunked
+                                                       else b"Content-Length: %d\r\n" % len(body))
+        return head + (b"Expect: 100-continue\r\n" if expect else b"") + b"\r\n", framed
+
+    def line(n, request, resp_body, truncated=False):
+        head, framed = request
+        req = {"head": head.decode(), "body": framed[:5 if truncated else None].decode(), "body_bytes": len(framed)}
+        if truncated:
+            req["body_truncated"] = True
+        return json.dumps({"conn": 1, "req": n, "request": req,
+                           "response": {"head": "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(resp_body),
+                                        "body": resp_body, "body_bytes": len(resp_body)}}) + "\n"
+
+    def exchange(p, requests):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            got = []
+            for head, framed in requests:
+                c.sendall(head + framed)
+                got.append(read_http_message(c, "HEAD" if head.startswith(b"HEAD") else "GET")[1])
+            return got
+
+    a, b, d = b'{"m":"a"}', b'{"m":"b"}', b'{"m":"d"}'
+    get_x = (b"GET /x HTTP/1.1\r\nHost: r\r\n\r\n", b"")
+    with tempfile.TemporaryDirectory() as td:
+        t = os.path.join(td, "t")
+        with open(t, "w", newline="\n") as f:
+            f.write(line(1, post(a), "A1") + line(2, post(b), "B") + line(3, post(a), "A2") + line(4, get_x, "X")
+                    + line(5, post(b'{"m":"c"}'), "C", truncated=True) + line(6, post(d, chunked=True), "CH"))
+
+        p = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0", "--quiet", "--match-body"])
+        try:
+            assert (p.ready_info["responses"], p.ready_info["skipped"], p.ready_info["skipped_reasons"]) == \
+                (5, 1, {"request_body": 1}), p.ready_info
+            miss = b"no recording for POST /rpc with that body\n"
+            got = exchange(p, [post(b), post(a), post(a, chunked=True, sizes=[1] * 9), post(a), get_x,
+                               post(b'{"m":"zz"}'), post(b"y" * 1000),
+                               post(d, chunked=True, sizes=[3, 6], ext=b";x=1", trailer=b"T: 1\r\n"), post(d),
+                               post(b'{"m":"c"}'), get_x])
+            assert got == [b"B", b"A1", b"A2", b"A2", b"X", miss, miss, b"CH", b"CH", miss, b"X"], got
+            # A client that waits for a 100 before its body gets one, then its answer.
+            with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                c.settimeout(5.0)
+                head, framed = post(b, expect=True)
+                c.sendall(head)
+                assert c.recv(25) == b"HTTP/1.1 100 Continue\r\n\r\n"
+                c.sendall(framed)
+                assert read_http_message(c)[1] == b"B"
+            p.stop()
+        finally:
+            p.kill()
+
+        # Chunked framing past --max-head is a miss, and the body is drained.
+        p = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0", "--quiet", "--match-body",
+                          "--max-head", "1024"])
+        try:
+            got = exchange(p, [post(a, chunked=True, sizes=[1] * 9, ext=b";" + b"e" * 200), get_x])
+            assert got == [b"no recording for POST /rpc with that body\n", b"X"], got
+            p.stop()
+        finally:
+            p.kill()
+
+        # Without --match-body, the body plays no part.
+        p = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0", "--quiet"])
+        try:
+            assert (p.ready_info["responses"], p.ready_info["skipped"], p.ready_info["skipped_reasons"]) == \
+                (6, 0, {}), p.ready_info
+            assert exchange(p, [post(b), post(b)]) == [b"A1", b"B"]
+            p.stop()
+        finally:
+            p.kill()
+
+        # A miss goes to the upstream whole, what was read before the plan and the rest, and the transcript
+        # has all of it.
+        def router(method, target, headers, body):
+            lead = b"HTTP/1.1 100 Continue\r\n\r\n" if headers.get("expect") == "100-continue" else b""
+            return lead + b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%d" % (len(str(len(body))), len(body)), False
+
+        up = RawHttpUpstream(router)
+        t2 = os.path.join(td, "t2")
+        try:
+            p = ProxyProcess([binary, "replay", "127.0.0.1:0", t, "--control", "127.0.0.1:0", "--quiet", "--match-body",
+                              "--max-head", "1024", "--upstream", up.addr_str, "--transcript", t2])
+            try:
+                long_chunked = post(b"z" * 2000, chunked=True)
+                got = exchange(p, [post(b"y" * 1000), long_chunked, post(a), post(b'{"m":"q"}')])
+                assert got == [b"1000", str(len(long_chunked[1])).encode(), b"A1", b"9"], got
+                assert [s[3] for s in up.seen] == [b"y" * 1000, long_chunked[1], b'{"m":"q"}'], \
+                    [len(s[3]) for s in up.seen]
+                # A client that waited for the proxy's 100 gets no second one from the upstream, which is not
+                # asked for it.
+                with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+                    c.settimeout(5.0)
+                    head, framed = post(b"w" * 30, expect=True)
+                    c.sendall(head)
+                    assert c.recv(25) == b"HTTP/1.1 100 Continue\r\n\r\n"
+                    c.sendall(framed)
+                    rest = read_http_message(c)
+                    assert rest[0].startswith(b"HTTP/1.1 200 OK\r\n") and rest[1] == b"30", rest
+                assert "expect" not in up.seen[-1][2] and up.seen[-1][3] == b"w" * 30, up.seen[-1]
+                # An expectation the replay did not answer goes on.
+                head, framed = post(b"v" * 31)
+                got = exchange(p, [(head.replace(b"\r\n\r\n", b"\r\nExpect: x-y\r\n\r\n"), framed)])
+                assert got == [b"31"] and up.seen[-1][2].get("expect") == "x-y", (got, up.seen[-1])
+                p.stop()
+            finally:
+                p.kill()
+        finally:
+            up.close()
+        with open(t2, encoding="utf-8") as f:
+            rs = [json.loads(l) for l in f]
+        assert [r["request"]["body_bytes"] for r in rs] == [1000, len(long_chunked[1]), 9, 9, 30, 31] \
+            and rs[1]["request"]["body"] == long_chunked[1].decode(), rs
+
+
+def test_replay_rewind(binary):
+    """The control port's rewind sends each key's responses from the first again, plain or over HTTP, and logs
+    it; the rules keep their counts, and a proxy that is not a replay refuses it."""
+    def ok(body):
+        return "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body)
+
+    def get(p, target):
+        with socket.create_connection(parse_host_port(p.ready_info["listen"]), timeout=5.0) as c:
+            c.settimeout(5.0)
+            c.sendall(b"GET %s HTTP/1.1\r\nHost: r\r\n\r\n" % target)
+            return read_http_message(c)[1]
+
+    with tempfile.TemporaryDirectory() as td:
+        t = os.path.join(td, "t")
+        write_transcript(t, [("GET", "/a", ok("a1"), "a1"), ("GET", "/a", ok("a2"), "a2"),
+                             ("GET", "/b", ok("b1"), "b1")])
+        scenario = os.path.join(td, "scenario.shen")
+        with open(scenario, "w") as f:
+            f.write(f'(proxy.replay "127.0.0.1:0" "{t}" [[rules [\n'
+                    '  (proxy.on-http (proxy.get "/a") (proxy.nth 3) (proxy.respond 503 "busy"))]]])\n')
+        p = ProxyProcess([binary, "run", scenario, "--control", "127.0.0.1:0"])
+        try:
+            assert [get(p, x) for x in [b"/a", b"/a", b"/a", b"/b", b"/a"]] == [b"a1", b"a2", b"busy", b"b1", b"a2"]
+            assert p.control("rewind") == {"rewound": True}
+            assert [get(p, x) for x in [b"/a", b"/b", b"/a", b"/a"]] == [b"a1", b"b1", b"a2", b"a2"]
+            assert p.control("POST /rewind", http=True) == ("HTTP/1.1 200 OK", {"rewound": True})
+            assert get(p, b"/a") == b"a1"
+            assert len(events(p, "rewind")) == 2, p.lines
+            p.stop()
+        finally:
+            p.kill()
+
+    for args in (["http", "127.0.0.1:0", "127.0.0.1:9"], ["udp", "127.0.0.1:0", "127.0.0.1:9"]):
+        p = ProxyProcess([binary] + args + ["--control", "127.0.0.1:0", "--quiet"])
+        try:
+            assert p.control("rewind") == {"error": "only a replay rewinds"}, args
+            if args[0] == "http":
+                assert p.control("POST /rewind", http=True) == \
+                    ("HTTP/1.1 400 Bad Request", {"error": "only a replay rewinds"})
+            p.stop()
+        finally:
+            p.kill()
 
 
 if __name__ == "__main__":

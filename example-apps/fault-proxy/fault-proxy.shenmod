@@ -3,4 +3,4 @@
   (name fault-proxy)
   (requires socket clock bytes buffer json io/file http)
   (main proxy.main)
-  (sources tc- "core.shen" "udp.shen" "tcp.shen" "http.shen" "main.shen"))
+  (sources tc- "core.shen" "udp.shen" "tcp.shen" "http.shen" "replay.shen" "main.shen"))

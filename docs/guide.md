@@ -884,7 +884,9 @@ Each is in `example-apps/`, with a README and a test of its own, and in the rele
   local command-line client using the Git library.
 - [`fault-proxy`](https://github.com/tizoc/shen-jit/blob/main/example-apps/fault-proxy/README.md): a local proxy that
   injects faults into UDP datagrams, TCP streams and HTTP/1.1 requests and responses, from command-line flags or
-  the rules of a Shen scenario, logs what it does as JSON lines, and answers status and stop on a control port.
+  the rules of a Shen scenario, logs what it does as JSON lines, can write each HTTP request and response to a
+  transcript and serve those responses again without their upstream, and answers status and stop on a control
+  port.
 
 Smaller examples are in `tools/`, each on the page of the libraries it uses.
 

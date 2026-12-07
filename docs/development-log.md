@@ -5016,6 +5016,107 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   and passes here and on Windows 10, where the reset's case skips; those up to the reset's passed in Debian bullseye
   containers on Linux arm64 and x86-64 too.
 
+### `fault-proxy`'s HTTP transcripts (2026-12-07, Apple M3 Max, macOS arm64, against a224fca2)
+
+- `--transcript FILE` writes each HTTP exchange as a line of JSON when it ends, as the plan for version 1 had it,
+  where the log holds a request's method, target and action, and its response's status and byte count, alone. A
+  line holds the request as the client sent it and the response as the upstream sent it, before the rule's edits
+  and faults, so that the log says what the proxy did and the transcript what each side said, and a replay server
+  can answer from it. Heads and bodies are their bytes, bodies as framed, chunk sizes and trailers included, as
+  the proxy passes chunked bodies on without decoding them: as text where they are UTF-8, and in base64 where they
+  are not, since `json` refuses a string that is not UTF-8. A body is kept up to `--transcript-body` bytes, 64 KB
+  unless asked, as a connection holds its exchange's two bodies until it ends; a cut that would split a character
+  leaves it out, so that a text body cut short stays text. A response whose body was not read to its end has
+  `incomplete`. A body read to its end is whole though a cap kept part of it from the client: a forwarder whose sink
+  stops at the body's last bytes says `unsent`, where it said `stopped`, so that a 100-byte response that came in
+  one read under `--close-after 60` is recorded whole.
+- The connection's isolate keeps the tape and sends the record, encoded, to the supervisor, which writes it as it
+  writes the log, so that the lines of many connections never mix. Without `--transcript` a connection keeps
+  nothing: 3000 requests on a kept connection, each answered with 4 KB, took 76 to 79 µs each with this build and
+  the build before, two runs of each. With it they took 102 µs, and a body of random bytes, in base64, made a line
+  of 5.7 KB.
+- A case checks a chunked request, a binary body and a text one under a response edit, a scenario's request edit and
+  its own response under a limit that cuts a character, a cap that ends a response early, and that a TCP scenario
+  refuses a transcript. It reads the transcript as UTF-8, as Python on Windows reads a file in the locale's
+  encoding. Builds with planted bugs fail it: a response head recorded after its edits, a cut that keeps the split
+  character, base64 digits off by one from 52 on, and a body read whole marked incomplete.
+
+### `fault-proxy`'s scenario options checked at start (2026-12-07, Apple M3 Max, macOS arm64, against a224fca2)
+
+- A scenario's rules were checked as the proxy started, and its options were not, though the flags that give the
+  same values are: `[max-head 3]` sent every request on as raw TCP, `[idle-ms -5]` ended a connection after its
+  first response's head, and a misspelled key, as `[max-conections 8]`, did nothing and said nothing. Each option is
+  now checked as the proxy starts: a key its protocol takes, with a value of the kind and in the range its flag's
+  entry in `flag-info` gives, so that the flags and the options share one table. `run-cli` passes on only the flags
+  that are options, as the rest make the rules, and that only an HTTP proxy writes a transcript is that a TCP or UDP
+  proxy takes no option `transcript`. The rules case checks nine bad options and an option at an end of each range
+  for each protocol, and the build before starts with each bad one.
+
+### `fault-proxy replay` (2026-12-07, Apple M3 Max, macOS arm64, against a224fca2)
+
+- `fault-proxy replay LISTEN TRANSCRIPT` answers as the upstream a transcript recorded did, without it: each request
+  gets the next response recorded for its method and target, and the last of them again once they are used, or a
+  404. It is an HTTP proxy, whose rules plan each request as before, and `replay-answer` puts the response the
+  replay gives in the plan, with the recorded response's bytes, so that the connection's worker sends it as it sends
+  a synthetic response: the framing, keep-alive, a request body read and dropped, the log, status and stop are the
+  HTTP proxy's own, and a rule's edits and faults act on it, edits on a recorded head through `rewrite-head`, as on
+  an upstream's. `replay.shen` holds the reading of the transcript and the choice of response, in 288 lines. A
+  recorded response that ended its connection ends it again, and bytes that are not HTTP end the connection.
+- A rule's own response answers in place of the recording and leaves the recordings as they are, as the upstream
+  would not have seen the request. The log's `http_request` events have the plan's `action` and a `source`:
+  `recording`, `rule`, `upstream` or `none` for the 404. Taking the rules cost nothing measurable: 3000 requests on
+  a kept connection, with no rules, took 37.6 to 38.9 µs each, three runs, against 37.0 to 37.4 for a replay whose
+  supervisor answered from the recordings alone, within what runs of either vary by.
+- A key's responses go out in the order of their requests, from `req`, not of the lines, which come as exchanges
+  end. Left out, and counted by reason in the listening line and the status's `skipped_reasons`, are exchanges
+  without a response (`no_response`), the proxy's own responses (`synthetic`), those cut short (`incomplete`, and
+  `body_truncated`, a body longer than `--transcript-body` kept, so that a recording of large responses would
+  otherwise replay as 404s with only a count to show for it), `101`s (`upgrade`), and with `--match-body` a request
+  body the transcript does not hold whole (`request_body`). An error in a line's JSON gives the byte within the
+  line: `json` counts from the start of the bytes it reads, which are the file's, so a line that fails is read again
+  from a copy of its own.
+- With `--upstream`, a request with no recording goes there, under the rules, as an HTTP proxy sends it:
+  `replay-answer` leaves the plan without a response, so the worker forwards it, and faults on the request act on
+  it. A replay takes `--transcript` too, where the responses it replays are its own, `synthetic`, and the
+  upstream's are recorded as they came. A key that has a recording never misses, as its last response is sent again,
+  so what the upstream answered never shares a key with what was replayed, and the second transcript can follow the
+  first in one file that answers both. A `--transcript` that names the transcript being replayed is refused, as
+  opening it would empty it.
+- `--match-body` adds the body to the key, as requests that differ only in their body, as RPC over `POST` does, got
+  each other's responses in turn: its data in base64, chunks joined, their extensions and trailers left out, so a
+  chunked body and a `Content-Length` one with the same data share their recordings. The plan is asked for once the
+  request is read, so the worker reads the body first, up to a byte past the longest data recorded, the recordings'
+  `match-limit`, and for a chunked body a head's `--max-head` more, as the framing has no bound of its own, and keeps
+  what it read: the forwarder sends it after the head, and a synthetic response drains the rest. A longer body, or
+  one whose framing takes more, has no key and misses. A client that sent `Expect: 100-continue` gets the replay's
+  `100` before that read, and a miss goes to the upstream without that header, so the upstream sends no second one;
+  another expectation goes on as it came, for the upstream to refuse with a `417`. Without the flag the worker reads
+  nothing ahead. The transcript's side decodes a recorded chunked body after checking it with the forwarder's
+  scanner. 3000 `POST`s with 256-byte bodies on a kept connection, replayed from 1000
+  recordings with 1 KB responses: 37.2 to 38.7 µs each with `--match-body`, and 37.4 to 38.5 without, in
+  alternation.
+  - Rejected: a key of the body's bytes as framed, as a chunked body then matched only one sent in the same chunks,
+    which follow the writes of whatever client sent it.
+- The control port's `rewind`, or `POST /rewind`, starts every key from its first response again, as a suite of
+  tests run twice against one replay got each key's last response the second time: the recordings keep each key's
+  full list, and a second table, `left`, what is still to come of the keys that have sent one, which `rewind`
+  replaces with an empty one. The rules keep their counts and their PRNG; resetting those would be a reset of the
+  whole proxy, which a restart does. Other proxies answer `only a replay rewinds`. 3000 replayed `GET`s on a kept
+  connection took 38.0 to 40.5 µs each, against 37.1 to 42.9 without the table, in alternation.
+- A transcript of 10000 exchanges with 1 KB bodies, 13 MB, loaded in 54 to 65 ms to the listening line, three runs,
+  and 3000 requests on a kept connection took 37 µs each.
+- Cases record through a scenario and replay with the upstream gone, replay under a scenario's rules and the CLI's
+  flags, send misses to an upstream and a second transcript, match bodies however they were chunked, and rewind,
+  plainly and over HTTP. Builds with planted bugs fail them: a key's responses newest first, the last response not
+  repeated, a recorded close not ending the connection, an incomplete response kept, an error's byte counted from
+  the file's start, a rule's own response replaced by the recording, edits left off a recorded response, misses
+  answered with a 404 despite the upstream, no refusal of the transcript being replayed, the live key without the
+  body, the body read ahead not forwarded, no `100` before the read, keys from framed bytes, no room for chunked
+  framing, room without a bound, a request body that is not whole kept, the head sent on with `Expect`, any `Expect`
+  left out, a rewind that does nothing, recordings used up in the table that `rewind` keeps, a rewind on a proxy
+  that is not a replay, and a response cut short counted as the proxy's own. The suite has 58 cases, and passes
+  here and on Windows 10.
+
 ### The HTTP listener's failed accepts (2026-12-06, Apple M3 Max, macOS arm64, against 778e605b)
 
 - `http/listener` had the weakness that a second review of `fault-proxy` found in its acceptor. Both were reproduced

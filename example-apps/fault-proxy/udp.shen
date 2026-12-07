@@ -416,7 +416,7 @@
                   Rest (remove-peer Peer (udp-state.control-peers St))
                (if (control-done? More)
                    (do (udp-state.control-peers-> St Rest)
-                       (if (answer-control Peer (hd More) (status-json St))
+                       (if (answer-control Peer (hd More) (status-json St) (freeze []))
                            (udp-state.stopping-> St true)
                            true))
                    (udp-state.control-peers-> St
@@ -578,6 +578,7 @@
 (define udp
   ListenSpec UpstreamSpec Options ->
     (let Opts (proxy-options Options)
+         _ (check-options "udp" Opts)
          LP (endpoint listen Opts ListenSpec)
          UP (endpoint upstream Opts UpstreamSpec)
          Rules (check-rules "udp" (opt-get rules Opts []))
@@ -628,7 +629,7 @@
               reordered <- 0
               mutated <- 0
               queue-dropped <- 0)
-      (do (emit-ready "udp" ListenStr UpStr (hd (tl Ctrl)))
+      (do (emit-ready "udp" ListenStr [["upstream" UpStr]] (hd (tl Ctrl)))
           (let Result (shen-jit.on-error (freeze (udp-loop St)) (freeze (cleanup-udp St)))
             (do (cleanup-udp St) Result)))))
 

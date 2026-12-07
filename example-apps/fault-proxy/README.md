@@ -1,6 +1,6 @@
 # Programmable fault-injection proxy
 
-A single-binary local fault-injection proxy built over Shen/JIT's public socket, clock, JSON, and file I/O libraries (`socket`, `clock`, `bytes`, `buffer`, `json`, `io/file` and `http`, for its header syntax) with no C adapter. Covers **UDP** datagrams, **TCP** byte streams, and **HTTP/1.1** pass-through traffic.
+A single-binary local fault-injection proxy built over Shen/JIT's public socket, clock, JSON, and file I/O libraries (`socket`, `clock`, `bytes`, `buffer`, `json`, `io/file` and `http`, for its header syntax) with no C adapter. Covers **UDP** datagrams, **TCP** byte streams, and **HTTP/1.1** pass-through traffic, and serves the HTTP responses it recorded again, without their upstream.
 
 ## Building
 
@@ -37,6 +37,13 @@ HTTP/1.1 pass-through proxy:
 ```sh
 build/fault-proxy http 127.0.0.1:8080 127.0.0.1:9000 \
   --method POST --path /pay --delay 100 --set-header X-Fault:delayed --control 127.0.0.1:0
+```
+
+Replay of the responses a transcript recorded, with no upstream ([Replay](#replay)):
+
+```sh
+build/fault-proxy replay 127.0.0.1:8080 recorded.ndjson \
+  --path /pay --delay 200 --control 127.0.0.1:0
 ```
 
 Bind port `0` selects an ephemeral port and prints a JSON startup line to stdout immediately:
@@ -105,12 +112,16 @@ CLI flags for `http`:
 | `--max-connections N`, `--max-head N` | Max concurrent connections (default `64`) and head bytes (default `65536`; a request over it gets a `431`) |
 | `--idle-ms N` | Close a connection that sends no complete request head for `N` ms, `0` for never (default `60000`) |
 | `--shutdown-grace MS` | Time requests under way get to end on stop (default `1000`) |
+| `--transcript FILE` | Write each request and its response to `FILE`, a line of JSON each ([Transcript](#transcript)) |
+| `--transcript-body N` | Bytes of each body the transcript keeps (default `65536`, at most 16 MB) |
 
-Common flags (`udp`, `tcp`, `http`, and `run`):
+`replay` takes the flags of `http`, which act on the responses it sends, `--upstream HOST:PORT`, where the requests it has no recording for go in place of a `404`, and `--match-body`, which matches a request's body as well as its method and target ([Replay](#replay)).
+
+Common flags (`udp`, `tcp`, `http`, `replay` and `run`):
 
 | Flag | Meaning |
 | --- | --- |
-| `--control HOST:PORT` | TCP control endpoint (`status` / `stop` or HTTP `GET /status`, `POST /stop`) |
+| `--control HOST:PORT` | TCP control endpoint (`status` / `stop` / `rewind` or HTTP `GET /status`, `POST /stop`, `POST /rewind`; `rewind` is a replay's, [Replay](#replay)) |
 | `--log FILE` | Write per-event NDJSON to `FILE` instead of stdout |
 | `--quiet` | Suppress per-event NDJSON output (startup line still prints on stdout) |
 | `--stdin-stop` | Stop when stdin ends or reads a line `stop`, so that a proxy started by a test ends with it |
@@ -123,7 +134,7 @@ On Windows, a wait ends at a tick of the system's timer, and ticks come 15.6 ms 
 
 ## Scenario files
 
-For rules that differ by datagram, connection or request, pass a plain Shen file to `run` (see `example-udp.shen`, `example-tcp.shen`, and `example-http.shen`). Its forms are evaluated in order, so it may define functions for `proxy.pred` first, and its last starts the proxy, `(proxy.udp LISTEN UPSTREAM OPTIONS)`, `(proxy.tcp ...)` or `(proxy.http ...)`, which returns when the proxy stops:
+For rules that differ by datagram, connection or request, pass a plain Shen file to `run` (see `example-udp.shen`, `example-tcp.shen`, and `example-http.shen`). Its forms are evaluated in order, so it may define functions for `proxy.pred` first, and its last starts the proxy, `(proxy.udp LISTEN UPSTREAM OPTIONS)`, `(proxy.tcp ...)`, `(proxy.http ...)` or `(proxy.replay LISTEN TRANSCRIPT OPTIONS)`, which returns when the proxy stops:
 
 ```shen
 (proxy.http "127.0.0.1:8080" "127.0.0.1:9000"
@@ -142,7 +153,7 @@ build/fault-proxy run example-apps/fault-proxy/example-http.shen \
   --listen 127.0.0.1:0 --upstream 127.0.0.1:9000 --control 127.0.0.1:0
 ```
 
-`OPTIONS` is a list of `[Key Value]`. `run` takes `--listen`, `--upstream`, `--seed` and the common flags, which win over the file's options.
+`OPTIONS` is a list of `[Key Value]`. `run` takes `--listen`, `--upstream` (for a replay, where requests with no recording go), `--seed`, `--transcript`, `--transcript-body`, `--match-body` (for a replay) and the common flags, which win over the file's options. Options are checked as the proxy starts, as its rules are: one its protocol does not take, as a misspelled key, or a value its flag would refuse, as `[max-head 3]`, stops it with an error.
 
 | Key | For | Value |
 | --- | --- | --- |
@@ -155,6 +166,9 @@ build/fault-proxy run example-apps/fault-proxy/example-http.shen \
 | `reorder-hold-ms` | `udp` | As `--reorder-hold` |
 | `max-connections`, `max-buffer`, `shutdown-grace` | `tcp` | As the flags of those names |
 | `max-connections`, `max-head`, `idle-ms`, `shutdown-grace` | `http` | As the flags of those names |
+| `transcript`, `transcript-body` | `http` | As the flags of those names |
+| `max-connections`, `max-head`, `idle-ms`, `shutdown-grace`, `transcript`, `transcript-body` | `replay` | As for `http`; `upstream`, which is optional, is where requests with no recording go |
+| `match-body` | `replay` | `true`, as `--match-body` |
 
 A UDP or TCP rule is `(proxy.on Dir Matcher Action)`, where `Dir` is `client->upstream` or `c2u`, `upstream->client` or `u2c`, or `any` or `both`. Over UDP its matcher counts the datagrams in that direction, or in both for `any`, across the proxy's sessions, and over TCP the connections. An HTTP rule is `(proxy.on-http Route Matcher Action)`: the route says which requests it is for, and its matcher counts those.
 
@@ -194,10 +208,53 @@ Each event is a JSON object on a line, with `t_ms`, the milliseconds since the p
 | `rule_error` | A rule that raised; the traffic passed |
 | `queue_full`, `send_error`, `recv_error`, `upstream_error`, `accept_error` | What could not be delivered or received |
 
+## Transcript
+
+With `--transcript FILE`, an HTTP proxy writes each exchange to `FILE` as a line of JSON, as the exchange ends: the request as the client sent it and the response as the upstream sent it, before the rule's edits and faults. The log says what the proxy did, and the transcript what each side said. A response is read no further than its faults let it go, so after `--close-after` its body holds what had come by the cap. Interim `1xx` responses, what goes both ways after a `101`, and connections forwarded as raw TCP are left out. Only an HTTP proxy writes a transcript. A line, broken here to fit:
+
+```json
+{"t_ms":9,"conn":1,"req":5,"action":"respond","outcome":"ok","elapsed_ms":0,
+ "request":{"head":"POST /fake HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n","body":"abc","body_bytes":3},
+ "response":{"head":"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\n\r\n","body":"down",
+             "body_bytes":4,"synthetic":true}}
+```
+
+| Field | What |
+| --- | --- |
+| `t_ms` | When the exchange ended, as in the log |
+| `conn`, `req`, `action`, `outcome` | As in the request's `http_request` and `http_response` events |
+| `elapsed_ms` | How long the exchange took, from its request's head |
+| `request`, `response` | The two messages; an exchange that got no response has no `response` |
+
+| Message field | What |
+| --- | --- |
+| `head` or `head_base64` | The head's bytes: as text where they are UTF-8, and in base64 where they are not |
+| `body` or `body_base64` | The body's bytes as framed, a chunked body's sizes and trailers included, the same way |
+| `body_bytes` | How many bytes of the body the proxy read |
+| `body_truncated` | `true` when the body was cut at `--transcript-body`; a character the cut would split is left out |
+| `incomplete` | `true` for a response whose body the proxy did not read to its end, as when a fault or the client ended the exchange before the upstream had sent it all |
+| `synthetic` | `true` for a response the proxy made itself, as by `proxy.respond`, recorded as it went out |
+
+## Replay
+
+`fault-proxy replay LISTEN TRANSCRIPT` answers as the upstream a transcript recorded did, without it: each request gets the next response the transcript holds for its method and target, such as `GET /a?b=1`, in the order of their requests, and once those are used, the last of them again. A request with none goes to `--upstream`, when there is one, or gets a `404` whose body says `no recording for` its method and target. A response goes out as it was recorded, its head and body the bytes the upstream sent, and one that ended its connection, as a close-delimited body or `Connection: close` does, ends it again. A request's body is read and dropped, unless `--match-body` asks for it to be matched. Left out are exchanges without a response, the proxy's own responses (`synthetic`), those cut short (`incomplete`, or `body_truncated`, a body longer than `--transcript-body` kept, so record with one above the longest body a replay should send), and `101`s. The listening line and the status give the transcript, how many responses it kept, how many exchanges it left out and how many for each reason (`no_response`, `synthetic`, `incomplete`, `body_truncated`, `upgrade`, and with `--match-body`, `request_body`), and the upstream when there is one:
+
+```json
+{"event":"listening","protocol":"replay","listen":"127.0.0.1:54321","transcript":"recorded.ndjson","responses":8,"skipped":2,"skipped_reasons":{"synthetic":1,"body_truncated":1}}
+```
+
+The log's `http_request` events say where the response came from, as `source`: `recording`, `rule` for a rule's own response, `upstream`, or `none` for the `404`; its `http_response` events are an HTTP proxy's. A transcript that cannot be read, or a line that is not an exchange, stops the replay before it listens, with the line's number and, for JSON, the byte within the line. A replay takes an HTTP proxy's rules and flags, and their edits and faults act on the response it sends, recorded or not. A rule's own response, as `proxy.respond` gives, answers in its place and leaves the recordings as they are, as the upstream would not have seen the request: under `(proxy.nth 2)`, the second request gets the rule's response and the third the second recording. Faults on the request act on what goes to the upstream.
+
+A replay's `--transcript` records the responses it replays as its own, `synthetic`, and those of the upstream as they came. A key that has a recording never goes to the upstream, as its last response is sent again, so the two transcripts never answer the same request, and the one written after the other can follow it in one file: `cat recorded.ndjson more.ndjson > both.ndjson` makes a transcript that answers both sets of requests. `--transcript` cannot be the transcript the replay reads, which it would write over.
+
+With `--match-body`, a request's body is part of its key: a recording answers a request with the same method, target and body data, the data of a chunked body once its chunks are joined, its extensions and trailers left out, so a body matches however it was chunked, or sent with `Content-Length`. The proxy reads the body before it asks for the request's plan, as far as a byte past the longest body recorded, and for a chunked body, as many bytes again as `--max-head` allows a head for its framing; a client that sent `Expect: 100-continue` gets its `100` first, and the upstream, if the request goes there, gets the request without that header, so it sends no second one. A longer body, or one whose framing takes more, matches nothing: it goes to the upstream whole, or is read and dropped under the `404`, whose body then says `with that body`. Exchanges whose request body the transcript does not hold whole, as when it cut it at its limit (`body_truncated`), are left out, as their key is not known.
+
+The control port's `rewind`, or HTTP `POST /rewind`, starts each key's responses from the first again, as when the replay started, so a suite of tests can run again against the same replay; it answers `{"rewound":true}` and logs a `rewind` event. The rules keep their counts and their seed's sequence. A proxy that is not a replay answers `{"error":"only a replay rewinds"}`, over HTTP with a `400`.
+
 ## Testing
 
 ```sh
 make test-fault-proxy
 ```
 
-Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, every matcher and action, seeded determinism, keep-alive, pipelining and verbatim chunked pass-through, RFC 9112 framing, `Expect: 100-continue`, upgrades, upstreams that close kept connections, early and streamed responses, faults on requests, resets passed on and resets that wait for slow readers, idle limits, draining on stop, `--stdin-stop`, acceptors that outlive failed accepts, raw-TCP fallback, stateful multi-connection scenarios, rules checked at start, NDJSON logging, IPv6 loopback, and bounded heap execution.
+Builds a standalone executable and runs an independent Python client/upstream suite covering UDP, TCP, and HTTP/1.1 fault primitives, every matcher and action, seeded determinism, keep-alive, pipelining and verbatim chunked pass-through, RFC 9112 framing, `Expect: 100-continue`, upgrades, upstreams that close kept connections, early and streamed responses, faults on requests, resets passed on and resets that wait for slow readers, idle limits, draining on stop, `--stdin-stop`, acceptors that outlive failed accepts, raw-TCP fallback, stateful multi-connection scenarios, rules checked at start, NDJSON logging, transcripts and their replay, IPv6 loopback, and bounded heap execution.

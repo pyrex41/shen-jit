@@ -3,7 +3,7 @@
 \\ supports RFC 9112 s6.3 body framing (HEAD, 1xx, 204, 304, Content-Length, chunked, close),
 \\ keep-alive connections, Expect: 100-continue, protocol upgrades (101, then bytes both ways),
 \\ stateful per-route rules in the main isolate, synthetic responses, header/status mutations,
-\\ trickle/delay/corrupt/close-after/reset-after, and raw-TCP fallback.
+\\ trickle/delay/corrupt/close-after/reset-after, raw-TCP fallback, and transcripts of exchanges.
 
 (shen.x.namespace proxy
   (use bytes)
@@ -460,7 +460,8 @@
 
 \\ ---------------------------------------------------------------------------
 \\ Pass-through body forwarders (fixed, chunked, close-delimited).
-\\ SinkFn takes (Chunk) and returns true to continue, false to stop.
+\\ SinkFn takes (Chunk) and returns true to continue, false to stop. A sink that stops at the body's
+\\ last bytes gives unsent: the body was read to its end, though not all of it went on.
 
 (define forward-fixed-body
   _ 0 _ _ -> ok
@@ -470,9 +471,9 @@
              Take (if (< Rem Avail) Rem Avail)
              Chunk (shen-jit.copy-bytes (shen-jit.bytes Take) 0 (hbuf.data HB) (hbuf.pos HB) Take)
              _ (hbuf-consume HB Take)
-          (if (SinkFn Chunk)
-              (forward-fixed-body HB (- Rem Take) SinkFn StopRecv)
-              stopped))
+          (cases (SinkFn Chunk) (forward-fixed-body HB (- Rem Take) SinkFn StopRecv)
+                 (= Take Rem) unsent
+                 true stopped))
         (let Filled (hbuf-fill HB StopRecv)
           (if (= Filled ok)
               (forward-fixed-body HB Rem SinkFn StopRecv)
@@ -564,7 +565,7 @@
              Chunk (shen-jit.copy-bytes (shen-jit.bytes Count) 0 B Pos Count)
              _ (hbuf-consume HB Count)
           (cond ((= Status bad) malformed)
-                ((not (SinkFn Chunk)) stopped)
+                ((not (SinkFn Chunk)) (if (= Status done) unsent stopped))
                 ((= Status done) ok)
                 (true (forward-chunked-loop HB NextSt SinkFn StopRecv))))
         (let Filled (hbuf-fill HB StopRecv)
@@ -711,6 +712,184 @@
   _ -> "Fault")
 
 \\ ---------------------------------------------------------------------------
+\\ Transcripts, for --transcript: each exchange's request as the client sent it, and its response as
+\\ the upstream or the proxy made it, before the plan's edits and faults. Bodies are kept as framed,
+\\ up to a limit, and the record goes to the supervisor, which writes it, when the exchange ends.
+
+(defstruct tape
+  req
+  start
+  action
+  req-head
+  req-body
+  resp-body
+  (mutable resp-head)
+  (mutable synthetic)
+  (mutable resp-whole))
+
+\\ A body's first Limit bytes, the newest chunk first, and how many it had.
+(defstruct body-tape
+  limit
+  (mutable chunks)
+  (mutable kept)
+  (mutable total))
+
+(define new-body-tape
+  Limit -> (:body-tape limit <- Limit chunks <- [] kept <- 0 total <- 0))
+
+\\ A tape for a request, where the connection keeps them.
+(define tape-begin
+  C ReqNum Head Action
+  -> (let Limit (hconn.tape-limit C)
+       (hconn.tape-> C (if (empty? Limit)
+                           []
+                           (:tape req <- ReqNum start <- (clock.monotonic) action <- Action
+                                  req-head <- Head req-body <- (new-body-tape Limit)
+                                  resp-body <- (new-body-tape Limit) resp-head <- []
+                                  synthetic <- false resp-whole <- false)))))
+
+(define tape-request-body
+  C Chunk -> (let T (hconn.tape C)
+               (if (empty? T) true (body-add (tape.req-body T) Chunk))))
+
+(define tape-response-head
+  C Head -> (let T (hconn.tape C)
+              (if (empty? T) true (do (tape.resp-head-> T Head) true))))
+
+(define tape-response-body
+  C Chunk -> (let T (hconn.tape C)
+               (if (empty? T) true (body-add (tape.resp-body T) Chunk))))
+
+\\ Whether all of the response's body was read, to its end as the upstream framed it.
+(define tape-response-ended
+  C Whole? -> (let T (hconn.tape C)
+                (if (empty? T) true (do (tape.resp-whole-> T Whole?) true))))
+
+\\ The proxy's own response, its head's and its body's bytes.
+(define tape-synthetic
+  C Head Body -> (let T (hconn.tape C)
+                   (if (empty? T)
+                       true
+                       (do (tape.resp-head-> T Head)
+                           (tape.synthetic-> T true)
+                           (tape.resp-whole-> T true)
+                           (body-add (tape.resp-body T) Body)))))
+
+\\ Keeps what of Chunk the limit leaves room for, and counts all of it.
+(define body-add
+  BT Chunk -> (let Len (shen-jit.bytes-length Chunk)
+                   Kept (body-tape.kept BT)
+                   Room (- (body-tape.limit BT) Kept)
+                   Take (if (< Len Room) Len Room)
+                (do (body-tape.total-> BT (+ (body-tape.total BT) Len))
+                    (if (> Take 0)
+                        (do (body-tape.chunks-> BT [(if (= Take Len)
+                                                        Chunk
+                                                        (shen-jit.copy-bytes (shen-jit.bytes Take) 0 Chunk 0 Take))
+                                                    | (body-tape.chunks BT)])
+                            (body-tape.kept-> BT (+ Kept Take)))
+                        skip)
+                    true)))
+
+\\ Sends the exchange's record to the supervisor, with how it ended.
+(define tape-end
+  C Outcome
+  -> (let T (hconn.tape C)
+       (if (empty? T)
+           true
+           (do (hconn.tape-> C [])
+               (safe-send-chan (hconn.event-out C)
+                 [http-transcript ["conn" (hconn.id C)] ["req" (tape.req T)] ["action" (tape.action T)]
+                  ["outcome" Outcome] ["elapsed_ms" (- (clock.monotonic) (tape.start T))]
+                  ["request" (message-record (tape.req-head T) (tape.req-body T) false false)]
+                  | (if (empty? (tape.resp-head T))
+                        []
+                        [["response" (message-record (tape.resp-head T) (tape.resp-body T)
+                                       (tape.synthetic T) (not (tape.resp-whole T)))]])])))))
+
+\\ A message's head and body as JSON, as text where their bytes are UTF-8, or else in base64. A body
+\\ cut at the limit leaves out a character the cut split.
+(define message-record
+  Head BT Synthetic? Incomplete?
+  -> (let Kept (body-tape.kept BT)
+          Total (body-tape.total BT)
+          Cut? (< Kept Total)
+          Body (concat-chunks (reverse (body-tape.chunks BT)) Kept)
+       [object | (append (text-field "head" Head (shen-jit.bytes-length Head) false)
+                         (text-field "body" Body Kept Cut?)
+                         [["body_bytes" Total]]
+                         (if Cut? [["body_truncated" true]] [])
+                         (if Incomplete? [["incomplete" true]] [])
+                         (if Synthetic? [["synthetic" true]] []))]))
+
+(define text-field
+  Name B Len Cut?
+  -> (let Valid (utf8-end B 0 Len)
+       (if (or (= Valid Len) (and Cut? (> (+ Valid 4) Len)))
+           [[Name (shen-jit.bytes->string B 0 Valid)]]
+           [[(cn Name "_base64") (base64 B Len)]])))
+
+\\ Where B's UTF-8 ends before End: End, or the first byte that starts no whole character.
+(define utf8-end
+  B At End -> (let Stop (bytes.span B At End (bytes.class [[0 127]]))
+                (if (>= Stop End)
+                    End
+                    (let W (utf8-width B Stop End)
+                      (if (= W 0) Stop (utf8-end B (+ Stop W) End))))))
+
+\\ The width of the character that starts at At, from its first byte and the range its second
+\\ falls in (RFC 3629 4), or 0 for none.
+(define utf8-width
+  B At End -> (let Lead (shen-jit.u8 B At)
+                (cases (< Lead 194) 0
+                       (< Lead 224) (utf8-tail B At End 2 128 191)
+                       (= Lead 224) (utf8-tail B At End 3 160 191)
+                       (= Lead 237) (utf8-tail B At End 3 128 159)
+                       (< Lead 240) (utf8-tail B At End 3 128 191)
+                       (= Lead 240) (utf8-tail B At End 4 144 191)
+                       (< Lead 244) (utf8-tail B At End 4 128 191)
+                       (= Lead 244) (utf8-tail B At End 4 128 143)
+                       true 0)))
+
+\\ W, when all W bytes are there, the second in Lo..Hi and the rest continuations, or 0.
+(define utf8-tail
+  B At End W Lo Hi
+  -> (let Second (if (< (+ At 1) End) (shen-jit.u8 B (+ At 1)) 0)
+       (if (and (<= (+ At W) End) (>= Second Lo) (<= Second Hi) (continuations? B (+ At 2) (+ At W)))
+           W
+           0)))
+
+(define continuations?
+  B At End -> (or (>= At End)
+                  (and (= (shen-jit.bit-and (shen-jit.u8 B At) 192) 128) (continuations? B (+ At 1) End))))
+
+\\ B's first Len bytes in base64 (RFC 4648 4).
+(define base64
+  B Len -> (let Out (shen-jit.bytes (* 4 (shen-jit.quotient (+ Len 2) 3)))
+             (shen-jit.bytes->string (base64-groups B 0 Len Out 0) 0 (shen-jit.bytes-length Out))))
+
+(define base64-groups
+  _ At Len Out _ -> Out where (>= At Len)
+  B At Len Out O
+  -> (let N (- Len At)
+          W (+ (shen-jit.shift-left (shen-jit.u8 B At) 16)
+               (+ (if (> N 1) (shen-jit.shift-left (shen-jit.u8 B (+ At 1)) 8) 0)
+                  (if (> N 2) (shen-jit.u8 B (+ At 2)) 0)))
+          _ (shen-jit.u8! Out O (base64-digit (shen-jit.shift-right W 18)))
+          _ (shen-jit.u8! Out (+ O 1) (base64-digit (shen-jit.bit-and (shen-jit.shift-right W 12) 63)))
+          _ (shen-jit.u8! Out (+ O 2)
+              (if (> N 1) (base64-digit (shen-jit.bit-and (shen-jit.shift-right W 6) 63)) 61))
+          _ (shen-jit.u8! Out (+ O 3) (if (> N 2) (base64-digit (shen-jit.bit-and W 63)) 61))
+       (base64-groups B (+ At 3) Len Out (+ O 4))))
+
+(define base64-digit
+  N -> (cases (< N 26) (+ N 65)
+              (< N 52) (+ N 71)
+              (< N 62) (- N 4)
+              (= N 62) 43
+              true 47))
+
+\\ ---------------------------------------------------------------------------
 \\ Per-connection HTTP/1.1 worker isolate (with raw-TCP fallback).
 
 \\ A connection's state in its isolate. The upstream connection is made for the first request that
@@ -738,21 +917,31 @@
   (mutable out)
   (mutable req)
   (mutable scratch)
-  (mutable linger))
+  (mutable linger)
+  tape-limit
+  (mutable tape)
+  match-limit)
 
 \\ [ReqNum Plan] from the main isolate, or [] once it has stopped.
 (define ask-http-plan
-  C Method Target Path Headers ->
+  C Method Target Path Headers BodyKey ->
     (let ReplyRecv (channel.new 1)
          Sent (safe-send-chan (hconn.rpc-out C)
-                [http-decide (hconn.id C) Method Target Path Headers (channel.sender ReplyRecv)])
+                [http-decide (hconn.id C) Method Target Path Headers BodyKey (channel.sender ReplyRecv)])
          Reply (if Sent (trap-error (channel.receive ReplyRecv) (/. E [])) [])
          _ (trap-error (channel.close ReplyRecv) (/. E skip))
       Reply))
 
 \\ The proxy's own response, as edited by the plan's set-status, set-header and remove-header, with
-\\ no body for HEAD, 204 or 304.
+\\ no body for HEAD, 204 or 304, or one replayed as it was recorded: [Status Head Body], the head's
+\\ and the body's bytes.
 (define build-synthetic-response
+  _ [recorded Status Head Body _] [] [] [] _ -> [Status Head Body]
+  _ [recorded Status Head Body _] SetStatus SetHdrs RemHdrs _ ->
+    [(if (empty? SetStatus) Status (hd SetStatus))
+     (rewrite-head Head SetStatus SetHdrs RemHdrs (start-line-string Head)
+       (hd (tl (tl (tl (tl (parse-response-head Head)))))))
+     Body]
   Method [Status Extra Body] SetStatus SetHdrs RemHdrs Close? ->
     (let Out (if (empty? SetStatus) Status (hd SetStatus))
          Reason (if (empty? SetStatus) (http-reason-for Status) (hd (tl SetStatus)))
@@ -765,7 +954,8 @@
          Pairs (append (remove-pairs Base Drop) SetHdrs)
          Lines (map (/. P (make-string "~A: ~A" (hd P) (hd (tl P)))) Pairs)
          Head (cn (join-crlf [(make-string "HTTP/1.1 ~A ~A" Out Reason) | Lines]) "c#13;c#10;c#13;c#10;")
-      [Out (shen-jit.string->bytes (if (or NoBody? (= Method "HEAD")) Head (cn Head Body)))]))
+      [Out (shen-jit.string->bytes Head)
+       (if (or NoBody? (= Method "HEAD")) (shen-jit.bytes 0) BodyBytes)]))
 
 (define remove-pairs
   [] _ -> []
@@ -775,7 +965,8 @@
 
 \\ Ends with [conn-done ConnId Reason Reset? Fields] to the supervisor, Fields the JSON log's.
 (define http-connection-worker
-  [ConnId ClientSock UpHost UpPort MaxHead MaxBuf IdleMs RpcOut EventOut StopRecv DrainRecv] ->
+  [ConnId ClientSock UpHost UpPort MaxHead MaxBuf IdleMs RpcOut EventOut StopRecv DrainRecv TapeLimit
+   MatchLimit] ->
     (let C (:hconn
              id <- ConnId
              client <- ClientSock
@@ -796,12 +987,16 @@
              out <- []
              req <- []
              scratch <- (shen-jit.bytes 16384)
-             linger <- false)
+             linger <- false
+             tape-limit <- TapeLimit
+             tape <- []
+             match-limit <- MatchLimit)
          Done (trap-error
                 (let Outcome (http-run-connection C)
                   [conn-done ConnId (hd Outcome) (hd (tl Outcome)) [["requests" (hconn.requests C)]]])
                 (/. E (do (trap-error (socket.close ClientSock) (/. X skip))
                           (close-upstream C)
+                          (trap-error (tape-end C "error") (/. X skip))
                           [conn-done ConnId "error" false
                            [["requests" (hconn.requests C)] ["error" (error-to-string E)]]])))
       (do (trap-error (channel.close StopRecv) (/. E skip))
@@ -907,9 +1102,11 @@
   C client -> (hd (tl (hconn.body C)))
   _ _ -> "upstream_error")
 
-\\ What a fresh connection sends that is not HTTP goes to the upstream as it is.
+\\ What a fresh connection sends that is not HTTP goes to the upstream as it is, where there is one.
 (define http-malformed
-  C Bytes -> (if (= (hconn.requests C) 0) (http-raw-fallback C Bytes) ["malformed" false]))
+  C Bytes -> (if (and (= (hconn.requests C) 0) (not (empty? (hconn.up-host C))))
+                 (http-raw-fallback C Bytes)
+                 ["malformed" false]))
 
 \\ The proxy's answer to a request it cannot pass on, after which the connection ends: one whose
 \\ body cannot be framed, as by a Content-Length that is not one number, as no one can tell where
@@ -1073,16 +1270,20 @@
          (if (= (hd Body) fixed)
              (let Left (hd (tl Body))
                   Take (if (< Left Avail) Left Avail)
-               (do (hconn.out-> C (shen-jit.copy-bytes (shen-jit.bytes Take) 0 B Pos Take))
+                  Chunk (shen-jit.copy-bytes (shen-jit.bytes Take) 0 B Pos Take)
+               (do (tape-request-body C Chunk)
+                   (hconn.out-> C Chunk)
                    (hbuf-consume HB Take)
                    (hconn.body-> C (if (= Take Left) [] [fixed (- Left Take)]))))
              (let Res (scan-chunked-span B Pos (hbuf.len HB) (hd (tl Body)) 0)
                   Count (hd (tl Res))
                (if (= (hd Res) bad)
                    (hconn.body-> C [failed "client_malformed"])
-                   (do (hconn.out-> C (shen-jit.copy-bytes (shen-jit.bytes Count) 0 B Pos Count))
-                       (hbuf-consume HB Count)
-                       (hconn.body-> C (if (= (hd Res) done) [] [chunked (hd (tl (tl Res)))]))))))))
+                   (let Chunk (shen-jit.copy-bytes (shen-jit.bytes Count) 0 B Pos Count)
+                     (do (tape-request-body C Chunk)
+                         (hconn.out-> C Chunk)
+                         (hbuf-consume HB Count)
+                         (hconn.body-> C (if (= (hd Res) done) [] [chunked (hd (tl (tl Res)))])))))))))
 
 \\ Reads what the client has sent, without waiting.
 (define pump-recv
@@ -1126,17 +1327,92 @@
 
 (define http-handle-request
   C RawReqHead [ok Method Target Path Version Headers] ->
-    (let Reply (ask-http-plan C Method Target Path Headers)
+    (let ReqFraming (request-body-framing Headers)
+         Ahead (body-ahead C ReqFraming (expects-continue? Headers ReqFraming (hconn.client-hb C)))
+      (if (= (hd Ahead) ok)
+          (http-planned C RawReqHead Method Target Path Headers (headers-close? Headers Version) Ahead)
+          [(client-body-reason (hd Ahead)) false])))
+
+\\ The request, with what of its body was read before its plan, Pre, and what is left of it, Rest.
+(define http-planned
+  C RawReqHead Method Target Path Headers ReqClose? [_ Pre Rest BodyKey Expect?] ->
+    (let Reply (ask-http-plan C Method Target Path Headers BodyKey)
       (if (empty? Reply)
           ["stopped" false]
           (let ReqNum (hd Reply)
                Plan (hd (tl Reply))
+               _ (tape-begin C ReqNum RawReqHead (http-plan-label Plan))
+               _ (map (/. B (tape-request-body C B)) Pre)
                FW (stream-writer (hconn.client C) (response-plan Plan))
-               ReqFraming (request-body-framing Headers)
-               ReqClose? (headers-close? Headers Version)
             (if (empty? (hd Plan))
-                (http-forward-request C ReqNum Method RawReqHead Headers ReqFraming ReqClose? Plan FW)
-                (http-synthetic C ReqNum Method Headers ReqFraming ReqClose? Plan FW))))))
+                (http-forward-request C ReqNum Method RawReqHead Headers Pre Rest ReqClose? Plan FW)
+                (http-synthetic C ReqNum Method Rest Expect? ReqClose? Plan FW))))))
+
+\\ [ok Pre Rest Key Expect?]: where a replay matches bodies, the request's body read before its plan,
+\\ Pre, as far as a byte past the longest recorded, as no longer one can match, and for a chunked one,
+\\ as many bytes again as a head may have for its framing, Rest what is left of it as body-state
+\\ gives it, Key its data in base64, or [] for one not read to its end, and whether the client still
+\\ waits for a 100, which it has had; elsewhere, nothing read. [Why] when the client failed.
+(define body-ahead
+  C Framing Expect? -> [ok [] (body-state Framing) [] Expect?] where (empty? (hconn.match-limit C))
+  _ [none] _ -> [ok [] [] "" false]
+  C Framing Expect?
+  -> (let _ (if Expect?
+                (sent? (hconn.client C) (shen-jit.string->bytes "HTTP/1.1 100 Continuec#13;c#10;c#13;c#10;"))
+                skip)
+          Limit (+ (hconn.match-limit C) 1)
+          Read (read-ahead C (body-state Framing)
+                 (if (= (hd Framing) chunked) (+ Limit (hconn.max-head C)) Limit) [])
+       (if (= (hd Read) ok)
+           (let Pre (hd (tl Read))
+                Rest (hd (tl (tl Read)))
+             [ok Pre Rest (if (empty? Rest) (body-key Framing Pre) []) false])
+           Read)))
+
+\\ The key of a body read whole: its data in base64.
+(define body-key
+  Framing Pre -> (let Total (chunks-length Pre 0)
+                      Bytes (concat-chunks Pre Total)
+                      Data (if (= (hd Framing) chunked) (dechunk Bytes 0 []) Bytes)
+                   (base64 Data (shen-jit.bytes-length Data))))
+
+\\ [ok Chunks Rest] once the body has ended or Room bytes of it have come, or [Why].
+(define read-ahead
+  _ [] _ Acc -> [ok (reverse Acc) []]
+  _ Rest Room Acc -> [ok (reverse Acc) Rest] where (<= Room 0)
+  C Rest Room Acc
+  -> (let HB (hconn.client-hb C)
+       (if (> (hbuf-avail HB) 0)
+           (let Step (ahead-step HB Rest Room)
+             (if (= (hd Step) bad)
+                 [malformed]
+                 (let Chunk (hd (tl Step))
+                   (read-ahead C (hd (tl (tl Step))) (- Room (shen-jit.bytes-length Chunk)) [Chunk | Acc]))))
+           (let Filled (hbuf-fill HB (hconn.stop C))
+             (if (= Filled ok) (read-ahead C Rest Room Acc) [Filled])))))
+
+\\ [ok Chunk Rest] for what of the body HB holds, at most Room bytes, or [bad].
+(define ahead-step
+  HB [fixed Left] Room
+  -> (let Avail (hbuf-avail HB)
+          Take (cases (and (<= Left Avail) (<= Left Room)) Left (<= Avail Room) Avail true Room)
+          Chunk (shen-jit.copy-bytes (shen-jit.bytes Take) 0 (hbuf.data HB) (hbuf.pos HB) Take)
+          _ (hbuf-consume HB Take)
+       [ok Chunk (if (= Take Left) [] [fixed (- Left Take)])])
+  HB [chunked St] Room
+  -> (let Pos (hbuf.pos HB)
+          End (if (< (+ Pos Room) (hbuf.len HB)) (+ Pos Room) (hbuf.len HB))
+          Res (scan-chunked-span (hbuf.data HB) Pos End St 0)
+          Count (hd (tl Res))
+       (if (= (hd Res) bad)
+           [bad]
+           (let Chunk (shen-jit.copy-bytes (shen-jit.bytes Count) 0 (hbuf.data HB) Pos Count)
+                _ (hbuf-consume HB Count)
+             [ok Chunk (if (= (hd Res) done) [] [chunked (hd (tl (tl Res)))])]))))
+
+(define chunks-length
+  [] N -> N
+  [B | Bs] N -> (chunks-length Bs (+ N (shen-jit.bytes-length B))))
 
 (define response-plan
   [_ _ _ _ _ _ Response _ _] -> Response)
@@ -1160,20 +1436,26 @@
                                    (= (hbuf-avail ClientHB) 0)
                                    (any-contains? (header-values "expect" Headers) "100-continue")))
 
-\\ The proxy answers itself, and reads and drops the request's body; but from a client that waits
-\\ for a 100 before its body, the body is not read, and the connection ends after the answer.
+\\ The proxy answers itself, and reads and drops the rest of the request's body; but from a client
+\\ that waits for a 100 before its body, the body is not read, and the connection ends after the
+\\ answer.
 (define http-synthetic
-  C ReqNum Method Headers ReqFraming ReqClose? [Respond SetStatus SetHdrs RemHdrs | _] FW ->
-    (let Expect? (expects-continue? Headers ReqFraming (hconn.client-hb C))
-         Drained (if Expect?
+  C ReqNum Method Rest Expect? ReqClose? [Respond SetStatus SetHdrs RemHdrs | _] FW ->
+    (let Drained (if Expect?
                      ok
-                     (forward-req-body (hconn.client-hb C) ReqFraming (/. B true) (hconn.stop C)))
+                     (drain-body (hconn.client-hb C) Rest (/. B (tape-request-body C B)) (hconn.stop C)))
       (if (not (= Drained ok))
-          [(client-body-reason Drained) false]
-          (let Close? (or ReqClose? Expect?)
+          (let Reason (client-body-reason Drained)
+            (do (tape-end C Reason) [Reason false]))
+          (let Close? (or ReqClose? Expect? (recorded-close? Respond))
                _ (if Expect? (hconn.linger-> C true) skip)
                Resp (build-synthetic-response Method Respond SetStatus SetHdrs RemHdrs Close?)
-               Ok (fw-write FW (hd (tl Resp)) (hconn.stop C))
+               Head (hd (tl Resp))
+               Body (hd (tl (tl Resp)))
+               _ (tape-synthetic C Head Body)
+               Ok (fw-write FW (concat-chunks [Head Body]
+                                 (+ (shen-jit.bytes-length Head) (shen-jit.bytes-length Body)))
+                    (hconn.stop C))
                Reason (cases (not Ok) (writer-reason FW) Close? "closed" true "ok")
                _ (log-response C ReqNum (hd Resp) FW Reason)
             (http-next C (not Close?) Reason FW)))))
@@ -1181,15 +1463,20 @@
 \\ The request goes to the upstream, rewritten as the plan says, and the response back through the
 \\ fault writer, while the request goes on: an upstream that answers first, or as the body comes, is
 \\ heard. A response that ends before the request does ends the connection, as does a cap on the
-\\ request.
+\\ request. Where a replay read the body ahead, the client has had its 100, and the upstream is not
+\\ asked for another: Expect: 100-continue is left out of the head.
 (define http-forward-request
-  C ReqNum Method RawReqHead Headers ReqFraming ReqClose?
+  C ReqNum Method RawReqHead Headers Pre Rest ReqClose?
   [_ SetStatus SetHdrs RemHdrs SetReqHdrs RemReqHdrs _ Request _] FW ->
     (let Up (upstream-for-request C)
          _ (hconn.req-> C (stream-writer Up Request))
-         _ (hconn.out-> C (rewrite-head RawReqHead [] SetReqHdrs RemReqHdrs (start-line-string RawReqHead)
-                            Headers))
-         _ (hconn.body-> C (body-state ReqFraming))
+         Rem (if (and (not (empty? (hconn.match-limit C)))
+                      (any-contains? (header-values "expect" Headers) "100-continue"))
+                 ["expect" | RemReqHdrs]
+                 RemReqHdrs)
+         Head (rewrite-head RawReqHead [] SetReqHdrs Rem (start-line-string RawReqHead) Headers)
+         _ (hconn.out-> C (if (empty? Pre) Head (concat-chunks [Head | Pre] (chunks-length [Head | Pre] 0))))
+         _ (hconn.body-> C Rest)
          Res (http-forward-responses C Method FW [SetStatus SetHdrs RemHdrs])
          Unfinished (body-unfinished? C)
          _ (if Unfinished (hconn.linger-> C true) skip)
@@ -1223,15 +1510,17 @@
 
 (define log-response
   C ReqNum Status FW Outcome
-  -> (safe-send-chan (hconn.event-out C)
-       [http-response ["conn" (hconn.id C)] ["req" ReqNum]
-        | (append (if (number? Status) [["status" Status]] [])
-                  [["bytes" (fault-writer.offset FW)] ["outcome" Outcome]])]))
+  -> (do (safe-send-chan (hconn.event-out C)
+           [http-response ["conn" (hconn.id C)] ["req" ReqNum]
+            | (append (if (number? Status) [["status" Status]] [])
+                      [["bytes" (fault-writer.offset FW)] ["outcome" Outcome]])])
+         (tape-end C Outcome)))
 
-(define forward-req-body
-  _ [none] _ _ -> ok
+\\ What is left of a request's body, as body-state gives it, read and given to SinkFn.
+(define drain-body
+  _ [] _ _ -> ok
   HB [fixed N] SinkFn StopRecv -> (forward-fixed-body HB N SinkFn StopRecv)
-  HB [chunked] SinkFn StopRecv -> (forward-chunked-body HB SinkFn StopRecv))
+  HB [chunked St] SinkFn StopRecv -> (forward-chunked-loop HB St SinkFn StopRecv))
 
 \\ One response, past any 1xx before it: [Kind Reason Status], Kind keep when the connection can
 \\ take another request, close when it ends, and upgrade after a 101, when bytes go both ways as
@@ -1260,11 +1549,15 @@
 (define http-forward-final
   C FW [SetStatus SetHdrs RemHdrs] RawRespHead [ok Ver Status _ Hdrs] Framing ->
     (let Stop (hconn.stop C)
+         _ (tape-response-head C RawRespHead)
          OutStatus (if (empty? SetStatus) Status (hd SetStatus))
          OutHead (rewrite-head RawRespHead SetStatus SetHdrs RemHdrs (start-line-string RawRespHead) Hdrs)
-      (cases (not (fw-write FW OutHead Stop)) [close (writer-reason FW) OutStatus]
-             (= (hd Framing) upgrade) [upgrade "upgraded" OutStatus]
-             true (let BodyOk (forward-resp-body (hconn.up-hb C) Framing (/. B (fw-write FW B Stop)) Stop)
+      (cases (not (fw-write FW OutHead Stop))
+               (do (tape-response-ended C (= (hd Framing) none)) [close (writer-reason FW) OutStatus])
+             (= (hd Framing) upgrade) (do (tape-response-ended C true) [upgrade "upgraded" OutStatus])
+             true (let BodyOk (forward-resp-body (hconn.up-hb C) Framing
+                                (/. B (and (tape-response-body C B) (fw-write FW B Stop))) Stop)
+                       _ (tape-response-ended C (element? BodyOk [ok unsent]))
                     (cases (not (= (fault-writer.ended FW) none)) [close (writer-reason FW) OutStatus]
                            (not (= BodyOk ok)) [close (upstream-reason C BodyOk) OutStatus]
                            (or (= (hd Framing) close) (headers-close? Hdrs Ver)) [close "closed" OutStatus]
@@ -1284,19 +1577,22 @@
     (isolate.spawn http-connection-worker
       [ConnId ClientSock (sup.upstream-host St) (sup.upstream-port St) (sup.max-head St)
        (sup.max-buffer St) (sup.idle-ms St) (sup.rpc-sender St) (sup.event-sender St)
-       (channel.give StopRecv) (channel.give DrainRecv)]))
+       (channel.give StopRecv) (channel.give DrainRecv) (sup.tape-limit St)
+       (replay-match-limit (sup.replay St))]))
 
+\\ The plan from the rules, with the response a replay gives in place of the upstream's.
 (define decide-http
-  St ConnId Method Target Path Headers ReplySender ->
+  St ConnId Method Target Path Headers BodyKey ReplySender ->
     (let ReqNum (+ 1 (sup.requests St))
          _ (sup.requests-> St ReqNum)
          Action (rule-action (sup.logger St) (sup.start-ms St)
                   (freeze (eval-http-rules (sup.rules St) Method Path Headers ReqNum
                             (sup.route-counts St) (sup.rng St))))
          Plan (plan-http-action Action (sup.rng St))
+         Answer (replay-answer (sup.replay St) (not (empty? (sup.upstream-host St))) Method Target BodyKey Plan)
       (do (sup-log St [["event" "http_request"] ["conn" ConnId] ["req" ReqNum] ["method" Method]
-                       ["target" Target] ["action" (http-plan-label Plan)]])
-          (safe-send-chan ReplySender [ReqNum Plan]))))
+                       ["target" Target] ["action" (http-plan-label Plan)] | (hd Answer)])
+          (safe-send-chan ReplySender [ReqNum (hd (tl Answer))]))))
 
 (define http-plan-label
   [_ _ _ _ _ _ _ _ Label] -> Label)

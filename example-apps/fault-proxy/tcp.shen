@@ -12,7 +12,7 @@
   (import struct defstruct)
   (externals [any c2u client->upstream control down ended idle-ms killed listen log
     max-buffer max-connections max-head normal object quiet ready rules seed shutdown-grace
-    skip stdin-stop stdout timeout u2c upstream upstream->client])
+    skip stdin-stop stdout timeout transcript transcript-body u2c upstream upstream->client match-body])
 
 (define chan-ready?
   R -> (not (= (channel.wait-any [R] 0) [timeout])))
@@ -428,6 +428,9 @@
   rng
   route-counts
   logger
+  transcript
+  tape-limit
+  replay
   start-ms
   max-connections
   max-head
@@ -452,22 +455,33 @@
   St -> [object
           ["protocol" (sup.protocol St)]
           ["listen" (sup.listen-str St)]
-          ["upstream" (sup.upstream-str St)]
-          ["active" (length (sup.connections St))]
-          ["accepted" (sup.accepted St)]
-          ["completed" (sup.completed St)]
-          | (if (= (sup.protocol St) "tcp")
-                [["failed" (sup.failed St)]
-                 ["rejected" (sup.rejected St)]
-                 ["resets" (sup.resets St)]
-                 ["bytes_c2u" (sup.bytes-c2u St)]
-                 ["bytes_u2c" (sup.bytes-u2c St)]
-                 ["peak" (sup.peak St)]]
-                [["rejected" (sup.rejected St)]
-                 ["requests" (sup.requests St)]
-                 ["resets" (sup.resets St)]
-                 ["fallbacks" (sup.fallbacks St)]
-                 ["peak" (sup.peak St)]])])
+          | (append (upstream-fields St)
+                    [["active" (length (sup.connections St))]
+                     ["accepted" (sup.accepted St)]
+                     ["completed" (sup.completed St)]]
+                    (if (= (sup.protocol St) "tcp")
+                        [["failed" (sup.failed St)]
+                         ["rejected" (sup.rejected St)]
+                         ["resets" (sup.resets St)]
+                         ["bytes_c2u" (sup.bytes-c2u St)]
+                         ["bytes_u2c" (sup.bytes-u2c St)]
+                         ["peak" (sup.peak St)]]
+                        [["rejected" (sup.rejected St)]
+                         ["requests" (sup.requests St)]
+                         ["resets" (sup.resets St)]
+                         ["fallbacks" (sup.fallbacks St)]
+                         ["peak" (sup.peak St)]]))])
+
+\\ Where the responses come from: the upstream, or the transcript a replay answers from, with how
+\\ many responses it kept and how many exchanges it left out, and the upstream it has for the rest.
+(define upstream-fields
+  St -> (let R (sup.replay St)
+              Up (if (empty? (sup.upstream-str St)) [] [["upstream" (sup.upstream-str St)]])
+          (if (empty? R)
+              Up
+              [["transcript" (recordings.path R)] ["responses" (recordings.responses R)]
+               ["skipped" (recordings.skipped R)]
+               ["skipped_reasons" [object | (recordings.skipped-reasons R)]] | Up])))
 
 \\ An event in the log: Fields with the time put after the event's name.
 (define sup-log
@@ -520,7 +534,7 @@
 
 (define handle-ctrl
   St (with-externals [ok] [ok [ctrl Peer Line]]) ->
-    (if (answer-control Peer Line (sup-status St)) (sup.stopping-> St true) true)
+    (if (answer-control Peer Line (sup-status St) (freeze (rewind-replay St))) (sup.stopping-> St true) true)
   St (with-externals [ok] [ok [accept-error _ Err]]) ->
     (sup-log St [["event" "accept_error"] ["protocol" "control"] ["error" Err]])
   _ _ -> true)
@@ -538,6 +552,8 @@
         (sup-log St [["event" "http_fallback"] ["conn" ConnId] ["bytes" NBytes]]))
   St (with-externals [ok] [ok [http-response | Fields]]) ->
     (sup-log St [["event" "http_response"] | Fields])
+  St (with-externals [ok] [ok [http-transcript | Fields]]) ->
+    (log-event (sup.transcript St) [object ["t_ms" (- (clock.monotonic) (sup.start-ms St))] | Fields])
   _ _ -> true)
 
 (define json-field
@@ -546,8 +562,8 @@
   Key [_ | Rest] Default -> (json-field Key Rest Default))
 
 (define handle-rpc
-  St (with-externals [ok] [ok [http-decide ConnId Method Target Path Headers ReplySender]]) ->
-    (decide-http St ConnId Method Target Path Headers ReplySender)
+  St (with-externals [ok] [ok [http-decide ConnId Method Target Path Headers BodyKey ReplySender]]) ->
+    (decide-http St ConnId Method Target Path Headers BodyKey ReplySender)
   _ _ -> true)
 
 (define drain-connections-mail
@@ -627,6 +643,7 @@
         (if (empty? (sup.rpc-ch St)) true (trap-error (channel.close (sup.rpc-ch St)) (/. E skip)))
         (trap-error (channel.close (sup.event-ch St)) (/. E skip))
         (trap-error (logger-close (sup.logger St)) (/. E skip))
+        (trap-error (logger-close (sup.transcript St)) (/. E skip))
         (sup-status St)))
 
 \\ Waits for the connections to end, until Deadline, answering what they ask meanwhile.
@@ -651,7 +668,8 @@
                 (wait-killed St Deadline)))))
 
 \\ ---------------------------------------------------------------------------
-\\ Public entry points: (proxy.tcp Listen Upstream Options), and proxy.http in http.shen.
+\\ Public entry points: (proxy.tcp Listen Upstream Options), proxy.http in http.shen and proxy.replay
+\\ in replay.shen, which has a transcript where the others have an upstream.
 
 (define tcp
   ListenSpec UpstreamSpec Options -> (serve-stream "tcp" ListenSpec UpstreamSpec Options))
@@ -659,21 +677,35 @@
 (define serve-stream
   Proto ListenSpec UpstreamSpec Options ->
     (let Opts (proxy-options Options)
+         _ (check-options Proto Opts)
+         Replay? (= Proto "replay")
          LP (endpoint listen Opts ListenSpec)
-         UP (endpoint upstream Opts UpstreamSpec)
-         Rules (check-rules Proto (opt-get rules Opts []))
+         UP (cases (not Replay?) (endpoint upstream Opts UpstreamSpec)
+                   (empty? (opt-get upstream Opts [])) [[] []]
+                   true (endpoint upstream Opts []))
+         Rules (check-rules (if Replay? "http" Proto) (opt-get rules Opts []))
+         Replay (if Replay? (load-recordings UpstreamSpec (opt-get match-body Opts false)) [])
+         TranscriptPath (opt-get transcript Opts [])
+         _ (if (and Replay? (= TranscriptPath UpstreamSpec))
+               (error "fault-proxy: --transcript would write over the transcript replay reads")
+               skip)
          MaxConns (opt-get max-connections Opts 64)
          FrontSock (socket.listen (hd LP) (hd (tl LP)))
          ListenStr (format-host-port (hd LP) (socket.port FrontSock))
-         UpStr (format-host-port (hd UP) (hd (tl UP)))
-         UpHost (closing-all-on-error [FrontSock] (freeze (upstream-numeric (hd UP) (hd (tl UP)))))
+         UpStr (if (empty? (hd UP)) [] (format-host-port (hd UP) (hd (tl UP))))
+         UpHost (if (empty? (hd UP))
+                    []
+                    (closing-all-on-error [FrontSock] (freeze (upstream-numeric (hd UP) (hd (tl UP))))))
          Ctrl (open-control Opts FrontSock)
          CtrlSock (hd Ctrl)
          Logger (open-log Opts [FrontSock CtrlSock])
+         Transcript (if (empty? TranscriptPath)
+                        []
+                        (closing-all-on-error [FrontSock CtrlSock] (freeze (logger-open TranscriptPath))))
          Stdin (closing-all-on-error [FrontSock CtrlSock] (freeze (watch-stdin Opts)))
          AcceptCh (channel.new 64)
          EventCh (channel.new (+ 16 (* 2 MaxConns)))
-         RpcCh (if (= Proto "http") (channel.new (+ 16 (* 2 MaxConns))) [])
+         RpcCh (if (= Proto "tcp") [] (channel.new (+ 16 (* 2 MaxConns))))
          CtrlCh (if (empty? CtrlSock) [] (channel.new 16))
          AcceptIso (isolate.spawn accept-worker [FrontSock front (channel.sender AcceptCh)])
          CtrlIso (if (empty? CtrlSock) [] (isolate.spawn accept-worker [CtrlSock ctrl (channel.sender CtrlCh)]))
@@ -699,6 +731,9 @@
               rng <- (rng-make (opt-get seed Opts 1))
               route-counts <- (shen.dict 64)
               logger <- Logger
+              transcript <- Transcript
+              tape-limit <- (if (empty? Transcript) [] (opt-get transcript-body Opts 65536))
+              replay <- Replay
               start-ms <- (clock.monotonic)
               max-connections <- MaxConns
               max-head <- (opt-get max-head Opts 65536)
@@ -718,7 +753,7 @@
               bytes-c2u <- 0
               bytes-u2c <- 0
               peak <- 0)
-      (do (emit-ready Proto ListenStr UpStr (hd (tl Ctrl)))
+      (do (emit-ready Proto ListenStr (upstream-fields St) (hd (tl Ctrl)))
           (shen-jit.on-error (freeze (supervise St)) (freeze (sup-shutdown St))))))
 
 )
