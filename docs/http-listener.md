@@ -61,7 +61,10 @@ connections left, and waits for them to end.
 | `(:result.err Error)` | The listener failed; it is closed, the connections were given the shutdown grace and then killed, and Error retains cleanup failures |
 
 Running a server that has finished gives its result again. Ordinary malformed requests, handler exceptions and peer
-failures count as failed connections; they do not stop the server or make its result an error.
+failures count as failed connections; they do not stop the server or make its result an error. Nor does an accept that
+fails. A peer that goes away before its socket is set up, as macOS reports, is closed and skipped. When accept fails
+for want of descriptors or memory, the server tries again 100 ms later, or as soon as a connection ends. Only a
+listening socket that is no longer one, which no wait mends, stops the server with an error.
 
 Ctrl-C in a REPL that runs a server returns to the prompt, as a program's handlers cannot hold it back. The
 prompt kills the connections that `http.run` started, as it kills whatever an interrupted input spawned, and
@@ -90,11 +93,12 @@ head/chunk instead of copying the whole response. Producer-owned resources need 
 while they end) or `stopped`. `http.stats S` returns, in this order:
 
 ```text
-[Active Accepted Completed Failed Cancelled Peak]
+[Active Accepted Completed Failed Cancelled Peak AcceptErrors]
 ```
 
 Completed includes failures, and Cancelled counts the connections killed when the grace had passed, which
-are counted as failed too. Active can include a connection that has ended until the supervisor next looks,
+are counted as failed too. AcceptErrors counts the accepts that gave no connection: a peer gone before it was set
+up, and each try while descriptors or memory ran out. Active can include a connection that has ended until the supervisor next looks,
 within 50 ms. Statistics retain counters, not a history of requests or exception messages. Use application
 logging when the details of individual failures are needed. In a handler, `http.state`, `http.stats`
 and `http.run` raise: the copy knows only its port.
@@ -119,7 +123,8 @@ JSON requests/responses, parameterized SQL, per-request database ownership and e
 README gives launch commands, routes and the independent Python HTTP/SQLite test.
 
 `make test-http` includes concurrent and capped connections, stalled connections killed after the grace,
-graceful responses, handler arguments, handler and listener failure, typed-option, image and
+graceful responses, handler arguments, handler and listener failure, peers that reset before they are set up,
+running out of descriptors, typed-option, image and
 every-allocation GC cases, plus the counter application's database tests and persistent pipelines. Native
 cases skip explicitly on static builds. Streaming request delivery, TLS and signal handling remain separate
 work.

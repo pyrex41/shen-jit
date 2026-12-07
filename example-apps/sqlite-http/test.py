@@ -80,7 +80,7 @@ def server(executable, database):
             assert process.returncode == 0, error.decode(errors="replace")
             match = re.search(rb"^APP-STATS \[([0-9 ]+)\]$", log, re.MULTILINE)
             assert match, log[-2000:]
-            active, accepted, completed, failed, cancelled, peak = map(int, match[1].split())
+            active, accepted, completed, failed, cancelled, peak, _ = map(int, match[1].split())
             assert active == 0 and accepted == completed and 1 <= peak <= 4
             assert cancelled <= failed <= completed
             with socket.socket() as probe:

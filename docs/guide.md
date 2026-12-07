@@ -751,6 +751,7 @@ message waits in the socket until it is read.
 | `(socket.connect Host Port)` | Tries each address the name has |
 | `(socket.listen Host Port)`, `(socket.port S)` | Port 0 means any free one, and `socket.port` says which |
 | `(socket.accept Listener)` | Waits for a client, and gives its socket |
+| `(socket.peer-gone? Errno)` | Whether a failed accept's error number, which `shen-jit.errno` gives after `socket.c-accept`, means a client that went away before it was accepted, `ECONNABORTED` or `ECONNRESET`, which the next accept does not see again |
 | `(socket.send S Data)` | Sends all of a string or byte buffer |
 | `(socket.recv S N)` | Waits for data, and gives a buffer of at most N bytes. Over TCP, an empty one means the other end has finished |
 | `(socket.recv-into S B)`, `(socket.recv-string S N)` | Fills what it can of a buffer and says how much, and the same as `socket.recv` as a string |

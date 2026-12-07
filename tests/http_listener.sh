@@ -19,6 +19,11 @@ run_case() {
 run_case "$SHEN" eval "$@" -l tests/http_listener.shen
 run_case "$SHEN" eval "$@" -l tests/http_connection.shen
 run_case "$SHEN" eval "$@" -e '(tc +)' -l tests/http_listener_typed.shen
+# Out of descriptors, under a limit Windows has no equivalent of.
+if ! command -v cygpath > /dev/null; then
+    run_case sh -c 'ulimit -n 64 && exec "$0" "$@"' "$SHEN" eval -m http/listener \
+        -l tests/http_listener_descriptors.shen
+fi
 sh tests/refused.sh "$SHEN" tests/http_listener_refused.shen "$@" > "$dir/refused.out" 2>&1 || { cat "$dir/refused.out"; exit 1; }
 run_case "$SHEN" eval "$@" -l example-apps/sqlite-http/main.shen \
     -s counter-test.path "\"$dir/counters.db\"" -l tests/sqlite_http.shen

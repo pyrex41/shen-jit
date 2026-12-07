@@ -75,6 +75,7 @@
   (mutable failed)
   (mutable cancelled)
   (mutable peak)
+  (mutable accept-errors)
   (mutable error)
   (mutable grace)
   (mutable result))
@@ -114,6 +115,7 @@
       failed <- 0
       cancelled <- 0
       peak <- 0
+      accept-errors <- 0
       error <- []
       grace <- []
       result <- []))
@@ -168,13 +170,14 @@
   S ->
     (let _ (owner-check S)
       [(length (server.connections S)) (server.accepted S) (server.completed S) (server.failed S)
-       (server.cancelled S) (server.peak S)]))
+       (server.cancelled S) (server.peak S) (server.accept-errors S)]))
 
 \\ Serves until stopped, by http.stop before it or from a handler, or until the listener fails,
 \\ then closes the listener, waits for the connections, at most shutdown-grace, kills those left
 \\ and gives the result. Each turn waits at most 50 ms, on the listener while there is room for a
 \\ connection, and otherwise for one to end or to tell, so that Ctrl-C reaches a REPL that runs it,
 \\ which kills the connections it started and leaves the server listening: running it again serves.
+\\ After accept fails for want of descriptors or memory, the turn waits 100 ms for the same.
 (define run
   S -> (let _ (owner-check S)
             Result (server.result S)
@@ -205,15 +208,15 @@
            (cond ((= (server.phase S) listening)
                    (do (if (< (length (server.connections S)) (cap S))
                            (if (socket.readable? (io.socket-id (server.token S)) 50) (admit S) true)
-                           (await S))
+                           (await S 50))
                        (supervise S)))
                  ((empty? (server.connections S)) (finish S))
                  ((and (= (server.phase S) draining) (deadline.expired? (server.grace S)))
                    (do (kill-all S) (supervise S)))
-                 (true (do (await S) (supervise S))))))
+                 (true (do (await S 50) (supervise S))))))
 
 (define await
-  S -> (channel.wait-any [(server.events S) | (map (/. C (hd (tl C))) (server.connections S))] 50))
+  S Ms -> (channel.wait-any [(server.events S) | (map (/. C (hd (tl C))) (server.connections S))] Ms))
 
 (define ready?
   R -> (not (= (channel.wait-any [R] 0) [timeout])))
@@ -242,13 +245,29 @@
   S halt -> (server.stopping-> S true)
   S failed -> (server.failed-> S (+ 1 (server.failed S))))
 
+\\ A failed accept stops the server only when the listener itself is broken. A peer that went away
+\\ before it was accepted, or before it was set up, as macOS says with EINVAL from SO_NOSIGPIPE,
+\\ fails alone, and the next is taken at once: set-up has closed it. When accept fails otherwise,
+\\ out of descriptors or memory, which takes a while to change, the next try waits 100 ms, or until
+\\ a connection ends and frees what it held. Each failure is counted.
 (define admit
   S ->
     (let Peer (socket.c-accept (io.socket-id (server.token S)) [] [])
          Code (if (< Peer 0) (io.socket-code) 0)
-      (cond ((>= Peer 0) (launch S (socket.set-up Peer)))
+      (cond ((>= Peer 0) (admit-peer S (trap-error (socket.set-up Peer) (/. E -1))))
             ((io.socket-again? Code) true)
-            (true (note-error S (io.socket-error accept "HTTP listener" Code))))))
+            ((listener-broken? Code) (note-error S (io.socket-error accept "HTTP listener" Code)))
+            (true (do (accept-failed S) (if (socket.peer-gone? Code) true (await S 100)))))))
+
+(define admit-peer
+  S Peer -> (if (< Peer 0) (accept-failed S) (launch S Peer)))
+
+(define accept-failed
+  S -> (server.accept-errors-> S (+ 1 (server.accept-errors S))))
+
+\\ EBADF, EFAULT, EINVAL and ENOTSOCK: the descriptor is not a listening socket, which no wait mends.
+(define listener-broken?
+  Code -> (element? Code (socket.by-os [9 14 22 88] [9 14 22 38] [10009 10014 10022 10038])))
 
 \\ The connection's isolate owns the socket and its stop channel from its start, and the supervisor
 \\ never touches the socket. Until then a failure closes both; after, it kills the isolate, which

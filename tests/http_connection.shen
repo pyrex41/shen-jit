@@ -128,7 +128,7 @@
      EOF (socket.recv C 1)
      _ (socket.close C)
   (do (connection-test.check "stop from a handler ends the run" (:result.ok []) (freeze Result))
-      (connection-test.check "stopped after its connection" [0 1 1 0 0 1] (freeze (http.stats S)))
+      (connection-test.check "stopped after its connection" [0 1 1 0 0 1 0] (freeze (http.stats S)))
       (connection-test.check "the stopping response is written" "HTTP/1.1 200"
         (freeze (shen-jit.bytes->string Reply 0 12)))
       (connection-test.check "then the persistent connection closes" 0 (freeze (shen-jit.bytes-length EOF)))))

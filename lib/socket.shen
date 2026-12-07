@@ -12,6 +12,8 @@
 \\ socket.listen          (socket.listen Host Port), with port 0 for any free one
 \\ socket.port            the port a socket is bound to
 \\ socket.accept          (socket.accept Listener) waits for a client, and gives its socket
+\\ socket.peer-gone?      (socket.peer-gone? Errno), whether an accept failed for a client that went
+\\                        away first, which a loop of its own over socket.c-accept goes past at once
 \\ socket.send            (socket.send S Data) sends all of a string or byte buffer
 \\ socket.recv            (socket.recv S N) waits for data, and gives a buffer of at most N bytes;
 \\                        an empty one means the other end has finished (on TCP)
@@ -56,7 +58,7 @@
   (shadow close fail min port type)
   (export accept address address-host address-port address? by-os c-accept c-close c-poll c-recv
     c-send c-shutdown c-strerror close closing-on-error connect error-event hangup-event
-    invalid-event lib listen no-delay poll-many pollfd port readable-event readable? recv
+    invalid-event lib listen no-delay peer-gone? poll-many pollfd port readable-event readable? recv
     recv-from recv-from-into recv-from-string recv-into recv-string reset send send-flags send-to
     set-up shutdown type udp-bind udp-connect udp-resolve windows? writable-event)
 
@@ -432,6 +434,11 @@
                                            (accept Listener))
                        true (fail "accept"))))
 
+\\ ECONNABORTED and ECONNRESET, with which Windows and the BSDs fail an accept for a client that
+\\ went away before it was accepted. The next accept does not see it again.
+(define peer-gone?
+  Errno -> (element? Errno (by-os [103 104] [53 54] [10053 10054])))
+
 \\ ---------------------------------------------------------------------------
 \\ Data.
 
@@ -700,6 +707,7 @@
 (declare shutdown [number --> boolean])
 (declare no-delay [number --> boolean])
 (declare readable? [number --> [number --> boolean]])
+(declare peer-gone? [number --> boolean])
 (declare readable-event [--> number])
 (declare writable-event [--> number])
 (declare error-event [--> number])

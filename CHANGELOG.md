@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format is b
 - `socket.reset`, which closes a TCP connection at once with a reset, dropping what is unsent.
 - UDP in `socket`, over IPv4 and IPv6: `socket.udp-bind`, `socket.udp-connect`, `socket.send-to`, `socket.recv-from`, `socket.recv-from-into` and `socket.recv-from-string`, with peers as addresses that `socket.udp-resolve` also gives, of a socket's family, and `socket.address-host` and `socket.address-port` read.
 - `socket.poll-many`, a wait on several sockets at once, which gives those ready with their events, `socket.error-event`, `socket.hangup-event` and `socket.invalid-event` among them.
+- `socket.peer-gone?`, whether a failed accept's error number means a client that went away before it was accepted, `ECONNABORTED` or `ECONNRESET`, which a loop of its own over `socket.c-accept` goes past at once, as the HTTP listener does.
 - `example-apps/fault-proxy`, a proxy that injects faults into UDP datagrams, TCP streams and HTTP/1.1 exchanges, as command-line flags or a Shen scenario's rules say: drops, delays, duplicates, reordering, trickles, resets, corrupted bytes, and synthetic or edited HTTP responses. It logs what it does as JSON lines and answers status and stop on a control port (`make fault-proxy`, `make test-fault-proxy`).
 
 ### Changed
@@ -32,6 +33,7 @@ All notable changes to this project are documented in this file. The format is b
 - `deadline` and `clock` no longer load `io`, which they do not use. Each library's descriptor names every module whose functions or types it uses, where some named only a module that loads it.
 - `datalog` loads `parallel`, whose `parallel.map` runs a program's parts in isolates: a part that raises raises its own error after `parallel.map: `, where it was `datalog: a part ended without its database: ` and the isolate wrote the error too.
 - Reading code in a namespace or package takes less time, as `shen.sysfunc?` and `shen.internal?` look for each symbol in a dictionary of the shen package's external symbols and of the namespace's exports, where they searched the lists: loading `datalog` takes about a fifth less time, and loading other libraries 4 to 16% less.
+- `http.stats` gives seven counts, the last the accepts that gave no connection.
 
 ### Removed
 
@@ -59,6 +61,7 @@ All notable changes to this project are documented in this file. The format is b
 - A repository whose `objects/info/alternates` names a directory that is gone opens, as in Git, with a warning on standard error; `git.open-repo` refused it.
 - A layout's field of 24, 40, 48 or 56 bits that is given a value too large or negative says so with the value and the field, as a field of bits does, where it showed what was left after a shift, such as 65536 for 16777216; `buffer.u32-be->` says what the other stores do, where its error was `shen-jit.bswap32`'s.
 - The guide says that a namespace names a library's types and functions by their qualified names, such as `buffer.view` and `buffer.length`, only after `(use buffer)`: without it they are the namespace's own. It said those names worked directly.
+- An HTTP server goes on serving when an accept fails, where it stopped with an error and closed its listener. On macOS a peer that resets before its socket is set up made it fail, and so, anywhere, did running out of descriptors. Such a peer is now closed and skipped, and an accept that fails for want of descriptors or memory is tried again 100 ms later, or as soon as a connection ends.
 
 ## [0.15] - 2026-12-04
 

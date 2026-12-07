@@ -4813,6 +4813,36 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
 - 2000 requests on one kept connection took 0.2 s, with 16 MB resident. The suite has 30 cases, 23 before, and
   passes three times in a row.
 
+### The HTTP listener's failed accepts (2026-12-06, Apple M3 Max, macOS arm64, against 778e605b)
+
+- `http/listener` had the weakness that a second review of `fault-proxy` found in its acceptor. Both were reproduced
+  with a server on the listener and a Python client:
+  - 30 peers that connect with `SO_LINGER` {1, 0} and close at once: the first that the supervisor accepted failed
+    `socket.set-up` with `socket: setsockopt: Invalid argument`, which left `admit` and stopped the run with that
+    error, its listener closed, so the next request was refused;
+  - under `ulimit -n 64` with `max-connections` 200, the 62nd connection's accept failed with `EMFILE`, which went
+    to `note-error` and stopped the run in the same way.
+- A peer whose set-up fails is closed, as `socket.set-up` does, and skipped at once. An accept that fails with
+  `ECONNABORTED` or `ECONNRESET`, a peer gone before it was accepted, as Windows and the BSDs report, does the same;
+  `socket.peer-gone?` gives that test of an accept's errno, so that other loops over `socket.c-accept` share it.
+  `EBADF`, `EFAULT`, `EINVAL` and `ENOTSOCK` mean the descriptor is not a listening socket: these alone still stop
+  the server with the error, as nothing in the listener closes or replaces it while it runs. Any other failure, such
+  as running out of descriptors or memory, waits 100 ms on the connections' monitors and the events channel, so that
+  a connection that ends, freeing its descriptor, ends the wait. `http.stats` counts all of these in a seventh
+  field. Nothing is printed: a library has no log.
+- On macOS an accept that fails with `EMFILE` has already taken the connection off the queue, and drops it: a client
+  waiting in the backlog sees its connection close. Linux keeps it. The test's client connects only once it has
+  freed the descriptors, as one waiting in the backlog would never be answered on macOS.
+- Measured after the fix: the 30 resets are skipped and the next request is served, with 30 in the new count; out of
+  descriptors, 10 failed accepts in the second the client held them, then requests served. A run that skips 60
+  resets and serves one request takes 52 ms, most of it the 50 ms turn before the stop is seen.
+- Left as it was: `launch` failing to make its stop channel or spawn the connection's isolate still stops the
+  server, as with the listener's own failure. Neither was seen to fail here.
+- `make test-http` has a case of 60 resets, which fails before the fix and also checks that they take less than
+  3 s, as a wait after each would take 6 s, and one in `tests/http_listener_descriptors.shen`, run under
+  `ulimit -n 64` except on Windows, which fails before the fix. The suite takes 9.4 s. `tests/socket.shen` checks
+  `socket.peer-gone?`'s codes and its typed call.
+
 ### Binary framing and socket endpoints (2026-11-07, M3 Max, macOS arm64)
 
 - Added `lib/frame.shen`: a two-byte tag and four-byte payload length, both big-endian, over the

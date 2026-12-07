@@ -95,6 +95,15 @@
                     [(shen-jit.bytes->string B 9 3) (shen-jit.bytes->string B (+ At 4) (- N (+ At 4)))])
                   (true (listener-test.split B N (+ At 1)))))
 
+(define listener-test.but-peak
+  [Active Accepted Completed Failed Cancelled _ AcceptErrors] ->
+    [Active Accepted Completed Failed Cancelled AcceptErrors])
+
+\\ N connections to Port, each reset as soon as it is made.
+(define listener-test.resets
+  _ 0 -> true
+  Port N -> (do (socket.reset (socket.connect "127.0.0.1" Port)) (listener-test.resets Port (- N 1))))
+
 \\ Runs S while a client takes Steps, and gives [Result Stats Replies] once the client has ended.
 (define listener-test.serve
   S Steps -> (let R (channel.new 1)
@@ -126,7 +135,7 @@
   (do (listener-test.check "empty listener stops" (:result.ok []) (freeze Result))
       (listener-test.check "without making its events channel" [] (freeze (http.server.events S)))
       (listener-test.check "stopped state" stopped (freeze (http.state S)))
-      (listener-test.check "empty statistics" [0 0 0 0 0 0] (freeze (http.stats S)))
+      (listener-test.check "empty statistics" [0 0 0 0 0 0 0] (freeze (http.stats S)))
       (listener-test.check "run again gives it too" (:result.ok []) (freeze (http.run S)))
       (listener-test.check "listener port is closed" true
         (freeze (listener-test.raises? (freeze (listener-test.client S)))))))
@@ -136,20 +145,34 @@
 (let Run (listener-test.serve (listener-test.listen [[shutdown-grace 0]]) [[stall "/stop"]])
   (do (listener-test.check "a stalled connection stops nothing" (:result.ok []) (freeze (hd Run)))
       (listener-test.check "the next is served meanwhile" [[["200" "ok"] []]] (freeze (nth 3 Run)))
-      (listener-test.check "the stalled one is killed" [0 2 2 1 1 2] (freeze (nth 2 Run)))))
+      (listener-test.check "the stalled one is killed" [0 2 2 1 1 2 0] (freeze (nth 2 Run)))))
 
 \\ At most max-connections at once: the next waits until the stalled one times out, with a 408.
 (let Run (listener-test.serve (listener-test.listen [[max-connections 1] [head-timeout 300]])
            [[stall "/stop"]])
   (do (listener-test.check "a full listener waits" [[["200" "ok"] ["408" ""]]] (freeze (nth 3 Run)))
-      (listener-test.check "one connection at a time" [0 2 2 1 0 1] (freeze (nth 2 Run)))))
+      (listener-test.check "one connection at a time" [0 2 2 1 0 1 0] (freeze (nth 2 Run)))))
 
 (let Run (listener-test.serve (listener-test.listen []) [[get "/fail"] [get "/ok"] [get "/stop"]])
   (do (listener-test.check "handler failure does not stop admission" [["500" ""] ["200" "ok"] ["200" "ok"]]
         (freeze (nth 3 Run)))
       (listener-test.check "server survives a failed connection" (:result.ok []) (freeze (hd Run)))
-      (listener-test.check "request failure is counted separately" [0 3 3 1 0]
-        (freeze (reverse (tl (reverse (nth 2 Run))))))))
+      (listener-test.check "request failure is counted separately" [0 3 3 1 0 0]
+        (freeze (listener-test.but-peak (nth 2 Run))))))
+
+\\ Peers that reset while they wait in the backlog stop nothing: macOS cannot set them up, as
+\\ SO_NOSIGPIPE fails on them, and each is closed and skipped at once, not after a wait, which would
+\\ take 6 s for these. The request behind them is served.
+(let S (listener-test.listen [])
+     _ (listener-test.resets (http.port S) 60)
+     C (listener-test.client S)
+     _ (socket.send C "GET /stop HTTP/1.1c#13;c#10;Host: localhostc#13;c#10;Connection: closec#13;c#10;c#13;c#10;")
+     Start (clock.monotonic)
+     Result (http.run S)
+     Took (- (clock.monotonic) Start)
+  (do (listener-test.check "peers that reset stop nothing" (:result.ok []) (freeze Result))
+      (listener-test.check "the request behind them is served" ["200" "ok"] (freeze (listener-test.read C)))
+      (listener-test.check "without a wait for each" true (freeze (< Took 3000)))))
 
 (let S (http.listen "127.0.0.1" 0 [listener-test.tagged "tagged"] [])
      Run (listener-test.serve S [[get "/tag"] [get "/port"] [get "/stats"] [get "/deep"] [get "/stop"]])

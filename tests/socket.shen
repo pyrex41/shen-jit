@@ -503,6 +503,13 @@
         (freeze (if (= Ready [timeout]) Ready (let Down (channel.receive M) [(hd Down) (hd (tl (tl Down)))]))))
       (socket.close U)))
 
+\\ An accept that failed for a client gone before it, and not one out of descriptors or one that
+\\ would wait.
+(socket-test.check "a client gone before its accept" [true true false false]
+  (freeze (map (/. E (socket.peer-gone? E))
+               [(socket.by-os 103 53 10053) (socket.by-os 104 54 10054)
+                (socket.by-os 24 24 10024) (socket.by-os 11 35 10035)])))
+
 (tc +)
 
 (define socket-test.typed-poll
@@ -512,8 +519,13 @@
           _ (socket.close S)
        (length Ready)))
 
+(define socket-test.typed-gone
+  {number --> boolean}
+  Errno -> (socket.peer-gone? Errno))
+
 (tc -)
 
 (socket-test.check "typed poll-many" 1 (freeze (socket-test.typed-poll)))
+(socket-test.check "typed peer-gone?" false (freeze (socket-test.typed-gone 0)))
 
 (output "~A passed, ~A failed~%" (value socket-test.*passed*) (value socket-test.*failed*))
