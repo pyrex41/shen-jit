@@ -44,8 +44,8 @@ The managed policy works without the FFI, including static builds:
 This returns 10. Clock injection also makes boundary and progress tests independent of scheduling.
 `clock.monotonic` uses POSIX `clock_gettime(CLOCK_MONOTONIC)` on supported 64-bit Linux/macOS platforms,
 converting the timespec to integer milliseconds. Windows uses
-[GetTickCount64](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64),
-whose timer resolution is normally 10–16 ms. Millisecond units do not promise millisecond resolution.
+[QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter),
+as `get-time` does there, divided by its frequency. Each reads to the millisecond.
 Suspend accounting follows the selected host clock. Wall-clock adjustments do not define these budgets. OS scheduling can delay
 observation of expiry; a deadline is not a hard real-time completion guarantee.
 

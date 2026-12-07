@@ -4751,6 +4751,28 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   read stopped by an exception remembered progress 0, and keeps what it had read. And a deadline that expired
   during a producer's callback took the place of the producer's error, which stays beside it now.
 
+### `clock.monotonic` on Windows from the performance counter (2026-12-07, Windows 10 on a Ryzen 5 5600X, against `GetTickCount64`)
+
+- `fault-proxy`'s `test_duplicate` failed once on Windows: three copies of a datagram, due 0, 20 and 40 ms after it
+  came, spanned 19.3 ms. Repeated 150 times, 40 runs sent the third copy with the second, about 20 ms after the
+  first. A log of each send's clock reading showed why: `clock.monotonic` read 0 at the datagram, and 47 after a
+  poll of 20 ms by the performance counter, so both copies were due. It read `GetTickCount64`, which is updated at
+  the system's clock tick, put off while the system idles: sampled against the performance counter for 2 s, it
+  ran 0 to 31 ms behind in a busy loop and 0 to 16 ms with sleeps between reads, so a deadline could expire that
+  much early.
+- It now reads `QueryPerformanceCounter` and `QueryPerformanceFrequency`, as `get-time` already did there, in whole
+  milliseconds as on POSIX: two calls through the FFI in place of one, 97 to 101 ns a reading against 24 ns for
+  `GetTickCount64` alone, nothing beside the tens of microseconds a request takes through `fault-proxy`. The 150
+  runs then sent no copy early, each at 1.2, 20.2 to 20.7 and 40.3 to 40.7 ms. `docs/deadlines.md` had said the
+  tick count's resolution was 10 to 16 ms, which this lag exceeded.
+- A wait still ends at a tick: through `fault-proxy`, a 20 ms UDP delay took 15.9 to 34.0 ms with the old clock,
+  median 31.8 of 60, and 23.7 to 33.0 with the new, median 32.4, in alternation, 6 rounds. None now comes early.
+- The Tree-sitter adapter's timeout, `now_ms` in `lib/tree-sitter.c`, read `GetTickCount64` as well, and reads the
+  performance counter now. Its `_WIN32_WINNT`, there only so that old MinGW headers declared `GetTickCount64`, went
+  with it. Its suite passes on macOS; Windows has no Tree-sitter library to link, so there it compiled with MSYS2's
+  gcc 16 under `-Wall -Wextra -Werror`, and `now_ms` alone measured a 250 ms `Sleep` as 254 to 266 ms, its seconds
+  those since boot.
+
 ### UDP and waits on several sockets in `socket` (2026-12-06, Apple M3 Max, macOS arm64)
 
 - `lib/socket.shen` sends and receives datagrams over the FFI, as it does TCP, with no C of its own. A peer is

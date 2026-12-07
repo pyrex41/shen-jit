@@ -1,9 +1,6 @@
 /* Complete-input Tree-sitter snapshots. No parser, tree, node or query escapes this call. */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE 1
-#if defined(_WIN32) && !defined(_WIN32_WINNT)
-#define _WIN32_WINNT 0x0600
-#endif
 #include "shen.h"
 #include <tree_sitter/api.h>
 #include <stdbool.h>
@@ -63,10 +60,16 @@ static bool fail(Work *w, int domain, uint32_t code, uint32_t offset, const char
     return false;
 }
 
+/* GetTickCount64 waits for the system's clock tick, which an idle system puts off: it was seen 31 ms
+   behind the performance counter, so a short budget could expire early. */
 static uint64_t now_ms(void)
 {
 #ifdef _WIN32
-    return GetTickCount64();
+    LARGE_INTEGER count, frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    return (uint64_t)(count.QuadPart / frequency.QuadPart) * 1000
+           + (uint64_t)(count.QuadPart % frequency.QuadPart) * 1000 / (uint64_t)frequency.QuadPart;
 #else
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t))
