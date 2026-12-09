@@ -8694,7 +8694,7 @@ What the review of the libraries found done two ways where one would do, each ma
   below `net/dhcp` and routes its broadcasts before an address is set, once each with a comment; and IPv4
   reassembly, whose slots expire after 30 s, as IPv6's do after 60, without IPv6's `expire` and its ICMPv6 Time
   Exceeded, which RFC 8200 asks for and RFC 1122 only advises for IPv4, a feature rather than a fold. Three more
-  change the stack's API, so they went to the owner, who took all three, below: `udp.` and `tcp.` without the
+  change the stack's API, so they waited for a decision, which took all three, below: `udp.` and `tcp.` without the
   `net-` of the other net modules; `net-interface.udp-send`, `udp-recv-into` and `udp-dropped` acting on the
   first binding where `udp-send6` names its port; and `net-dns.poll` taking the time where DHCP's `poll` and
   Ethernet's `pump` read the device's clock and take a budget.
