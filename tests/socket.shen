@@ -243,6 +243,15 @@
   S Chunk N -> (let Sent (socket.c-send S Chunk (shen-jit.bytes-length Chunk) (socket.send-flags))
                  (if (> Sent 0) (socket-test.fill S Chunk (+ N Sent)) N)))
 
+\\ Fills S, then gives [Sent Held]. macOS grows the peer's receive buffer as time passes, so that
+\\ under GC stress it took all a fill had left: S fills again while none is held, up to Tries times.
+(define socket-test.held
+  S Chunk Sent Tries -> (let More (socket-test.fill S Chunk Sent)
+                             Held (socket.unacknowledged S)
+                          (if (or (socket.windows?) (> Held 0) (= Tries 0))
+                              [More Held]
+                              (socket-test.held S Chunk More (- Tries 1)))))
+
 (define socket-test.drain
   _ _ 0 -> true
   C B N -> (socket-test.drain C B (- N (socket.recv-into C B))))
@@ -255,8 +264,9 @@
 (let L (socket-test.listener)
      C (socket.connect "127.0.0.1" (socket.port L))
      S (socket.accept L)
-     Sent (socket-test.fill S (shen-jit.bytes 65536) 0)
-     Held (socket.unacknowledged S)
+     Filled (socket-test.held S (shen-jit.bytes 65536) 0 20)
+     Sent (hd Filled)
+     Held (hd (tl Filled))
      _ (socket-test.drain C (shen-jit.bytes 65536) Sent)
   (do (socket-test.check "bytes unacknowledged while the peer does not read" true
         (freeze (if (socket.windows?) (= Held []) (> Held 0))))
