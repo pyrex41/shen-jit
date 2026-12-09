@@ -2523,9 +2523,15 @@ def test_trickle_across_chunks(binary):
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             first = conn.recv(4096)
             out = head + body if first.startswith(b"GET ") else body
-            for i in range(0, len(out), 60):
+            # Each write is due 10 ms after the one before it, from the first, however long a
+            # sleep took: macOS stretches sleeps in a throttled process, as on CI's runner, where
+            # sleeps of 10 ms after each write made this upstream slower than the trickle.
+            start = time.monotonic()
+            for n, i in enumerate(range(0, len(out), 60)):
                 conn.sendall(out[i:i + 60])
-                time.sleep(0.010)
+                pause = start + (n + 1) * 0.010 - time.monotonic()
+                if pause > 0:
+                    time.sleep(pause)
             time.sleep(0.5)
         except OSError:
             pass

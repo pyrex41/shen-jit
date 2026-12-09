@@ -5133,6 +5133,12 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
 - Left alone: `channel.wait-any` itself. Its timeout could keep its time only with a descriptor for each isolate to
   poll, which senders would write to, as a pipe, for a program on a throttled macOS whose isolates wait on channels
   by the clock. Waits that a message ends, as the supervisor's, lose nothing.
+- The test itself was slow there too: CI then failed the same case over TCP, at 1.23 s for 0.72 due. Its upstream
+  wrote 60 bytes, then slept 10 ms, and Python's `time.sleep` is `nanosleep`, which the runner stretches as it did
+  the proxy's waits: 26 such sleeps took 0.283 s here, and 2.399 s under `taskpolicy -b`. The upstream was then
+  slower than the trickle, and the proxy passed its bytes at its pace, over both protocols, as in an earlier run, at
+  1.22 s over HTTP. Each write is now due 10 ms after the one before, from the first, however long a sleep took. With
+  the whole suite under `taskpolicy -b`, the case failed at 2.52 and 2.53 s before, and all 58 cases passed after.
 
 ### The HTTP listener's failed accepts (2026-12-06, Apple M3 Max, macOS arm64, against 778e605b)
 
