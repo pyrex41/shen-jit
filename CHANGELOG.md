@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.16] - 2026-12-09
+
 ### Added
 
 - `regex`, linear-time regular expressions over byte views and strings, written as RE2-style strings, SRE lists or typed constructors: a bounded DFA where it fits, and a Thompson NFA simulation for word and line assertions, captures and larger patterns.
@@ -1015,7 +1017,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - Initial release
 
-[Unreleased]: https://github.com/tizoc/shen-jit/compare/v0.15...HEAD
+[Unreleased]: https://github.com/tizoc/shen-jit/compare/v0.16...HEAD
+[0.16]: https://github.com/tizoc/shen-jit/compare/v0.15...v0.16
 [0.15]: https://github.com/tizoc/shen-jit/compare/v0.14...v0.15
 [0.14]: https://github.com/tizoc/shen-jit/compare/v0.13...v0.14
 [0.13]: https://github.com/tizoc/shen-jit/compare/v0.12...v0.13
