@@ -5117,6 +5117,23 @@ Eight nonempty object fields still took 13,049 inferences after guarding the emp
   that is not a replay, and a response cut short counted as the proxy's own. The suite has 58 cases, and passes
   here and on Windows 10.
 
+### `fault-proxy`'s waits on a throttled macOS (2026-12-09, Apple M3 Max, macOS arm64, against aac2a4fa)
+
+- CI's macOS runner failed the trickle across chunks over HTTP, at 1.40 to 1.54 s where 0.74 was due, while TCP kept
+  its rate beside it. HTTP's writer waited for its next interval in `channel.wait-any`, a timed wait on a condition,
+  and TCP's loop in `poll`. macOS stretches the first where it throttles a process, as `taskpolicy -b` does here, and
+  as CI's runner evidently does: averaged over 20 waits of 50 ms, `pthread_cond_timedwait` took 139.5 ms,
+  `pthread_cond_timedwait_relative_np` 137.5 and `nanosleep` 136.7, while `poll` with no descriptors took 50.8, and
+  at normal priority 53.8, 54.0, 53.1 and 50.9. A wait 50 ms late begins the trickle's next interval anew, so the
+  rate halves. The latency tier, `taskpolicy -l`, changes none of them.
+- `wait-unless` in `tcp.shen` waits in `poll` on POSIX, in slices of 50 ms that look at the stop channel, and in
+  `channel.wait-any` on Windows, where `WSAPoll` refuses no descriptors and the wait kept its rate. HTTP's writer
+  and TCP's loop, where it has no socket to poll, wait there. With only the proxy under `taskpolicy -b`, the
+  trickle across chunks took 2.11 to 2.18 s over HTTP before, for 0.74 due, and 0.756 after; TCP 0.754 both times.
+- Left alone: `channel.wait-any` itself. Its timeout could keep its time only with a descriptor for each isolate to
+  poll, which senders would write to, as a pipe, for a program on a throttled macOS whose isolates wait on channels
+  by the clock. Waits that a message ends, as the supervisor's, lose nothing.
+
 ### The HTTP listener's failed accepts (2026-12-06, Apple M3 Max, macOS arm64, against 778e605b)
 
 - `http/listener` had the weakness that a second review of `fault-proxy` found in its acceptor. Both were reproduced

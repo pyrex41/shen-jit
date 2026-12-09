@@ -383,10 +383,7 @@
   (mutable ready-at))
 
 (define fw-sleep
-  StopRecv Ms ->
-    (if (<= Ms 0)
-        (not (chan-ready? StopRecv))
-        (= (channel.wait-any [StopRecv] Ms) [timeout])))
+  StopRecv Ms -> (wait-unless StopRecv Ms))
 
 (define fw-send-raw
   Sock Chunk Start Len ->

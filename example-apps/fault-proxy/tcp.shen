@@ -17,6 +17,22 @@
 (define chan-ready?
   R -> (not (= (channel.wait-any [R] 0) [timeout])))
 
+\\ Waits Ms milliseconds, unless R is ready before, and gives whether it waited them all. A trickle
+\\ or a delay waits here. macOS stretches a timed wait on a condition, as channel.wait-any does, or
+\\ nanosleep, where it throttles the process, as CI's runner does: 50 ms took 140 under taskpolicy -b.
+\\ A poll's timeout it keeps, so POSIX polls no descriptors, in slices that look at R, while Windows,
+\\ whose WSAPoll refuses no descriptors, keeps the wait.
+(define wait-unless
+  R Ms -> (wait-unless-until R (+ (clock.monotonic) Ms)))
+
+(define wait-unless-until
+  R Until -> (let Left (- Until (clock.monotonic))
+               (cases (<= Left 0) (not (chan-ready? R))
+                      (socket.windows?) (= (channel.wait-any [R] Left) [timeout])
+                      (chan-ready? R) false
+                      true (do (socket.c-poll (shen-jit.bytes 0) 0 (if (< Left 50) Left 50))
+                               (wait-unless-until R Until)))))
+
 (define safe-send-chan
   Sender Msg ->
     (trap-error (do (channel.send Sender Msg) true) (/. E false)))
@@ -333,7 +349,7 @@
                             (let Entries (tcp-poll-entries ClientSock UpSock C2U U2C)
                                  Timeout (tcp-worker-timeout C2U U2C Now)
                               (if (empty? Entries)
-                                  (do (if (> Timeout 0) (channel.wait-any [StopRecv] Timeout) true)
+                                  (do (if (> Timeout 0) (wait-unless StopRecv Timeout) true)
                                       (tcp-conn-loop ClientSock UpSock C2U U2C Scratch StopRecv))
                                   (let Ready (socket.poll-many Entries Timeout)
                                        After (clock.monotonic)
