@@ -34,7 +34,7 @@
        shen-jit.shift-left shen-jit.shift-right shen-jit.rotate32
        shen-jit.decimal shen-jit.s32 shen-jit.s64 shen-jit.f32 shen-jit.f64
        shen-jit.pointer-sized shen-jit.pointer-guard shen-jit.set-arity shen-jit.apply
-       shen-jit.quotient shen-jit.remainder]]
+       shen-jit.quotient shen-jit.remainder shen-jit.set-tl]]
    [3 [address-> shen-jit.struct-ref shen-jit.dict-put shen-jit.absvector3 shen-jit.deref
        shen-jit.u8! shen-jit.u16! shen-jit.u32! shen-jit.bytes->string
        shen-jit.bytes->pointer shen-jit.pointer->bytes
@@ -176,6 +176,13 @@
       where (and (deref-atom? A Scope) (shallow-deref? = Scope))
   Scope [= A [shen.deref X B]] -> (norm Scope [= A [shen.lazyderef X B]])
       where (and (deref-atom? A Scope) (shallow-deref? = Scope))
+  \\ (shen.lazyderef X B) on a known atom or cons: neither can be a pvar.
+  Scope [shen.lazyderef X B] -> (norm Scope X)
+      where (and (not (element? shen.lazyderef Scope)) (shen-jit.sealed? shen.lazyderef)
+                 (pure? B Scope) (deref-atom? X Scope))
+  Scope [shen.lazyderef [cons H T] B] -> (norm Scope [cons H T])
+      where (and (not (element? shen.lazyderef Scope)) (not (element? cons Scope))
+                 (shen-jit.sealed? shen.lazyderef) (pure? B Scope))
   \\ A constant test, as inline-loop leaves one: its branch.
   Scope [if true X _] -> (norm Scope X)
   Scope [if false _ Y] -> (norm Scope Y)
@@ -197,6 +204,7 @@
       where (shen-jit.symbol? X)
   Scope [freeze X] -> [freeze (norm Scope X)]
   Scope [do X Y] -> [do (norm Scope X) (norm Scope Y)]
+  Scope [thaw [freeze E]] -> (norm Scope E) where (not (element? freeze Scope))
   Scope [thaw X] -> [apply (norm Scope X)]
   Scope [type X _] -> (norm Scope X)
   Scope [trap-error X [lambda E H]] -> [trap (norm Scope X) E

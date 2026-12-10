@@ -145,6 +145,7 @@ const Primitive primitive_table[] = {
     {"shen-jit.printer", 1, NULL},
     {"shen-jit.reserve-pvars", 3, NULL},
     {"shen-jit.gc-pvars", 3, NULL},
+    {"shen-jit.set-tl", 2, NULL},
 };
 
 const size_t primitive_count = sizeof primitive_table / sizeof primitive_table[0];
@@ -1819,6 +1820,11 @@ V sj_primitive(VM *vm, size_t index)
     }
     case P_HD: return is_pair(a) ? ptr(a)[0] : sj_raise_value(vm, "hd: ~S is not a pair", a);
     case P_TL: return is_pair(a) ? ptr(a)[1] : sj_raise_value(vm, "tl: ~S is not a pair", a);
+    case P_SET_TL:
+        if (!is_pair(a))
+            return sj_raise_value(vm, "shen-jit.set-tl: ~S is not a pair", a);
+        ptr(a)[1] = b;
+        return b;
     case P_CONSP: return boolean(is_pair(a));
     case P_STRINGP: return boolean(is_type(a, T_STRING));
     case P_ABSVECTOR:

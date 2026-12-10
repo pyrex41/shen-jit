@@ -2885,6 +2885,18 @@ static void emit_prim(Emit *e, const uint32_t *p)
         put_result(e, dst, SLJIT_MEM1(r), (sljit_sw)(prim == P_HD ? 0 : sizeof(V)) - TAG_PAIR);
         break;
     }
+    case P_SET_TL: {
+        sljit_s32 r = operand_reg(e, arg[0]);
+        sljit_s32 tmp = r == SLJIT_R1 ? SLJIT_R2 : SLJIT_R1;
+        if (!(arg[0] < 64 && (e->pairs >> arg[0]) & 1)) {
+            slow = slow_path(e, SLOW_PRIM, tag_cmp(c, SLJIT_NOT_EQUAL, tmp, 0, r, 0, TAG_PAIR));
+            slow->catch_label = quiet_catch(e);
+        }
+        sljit_emit_op1(c, SLJIT_MOV, tmp, 0, operand_kind(e, arg[1]), operand_offset(e, arg[1]));
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(r), (sljit_sw)sizeof(V) - TAG_PAIR, tmp, 0);
+        put_result(e, dst, tmp, 0);
+        break;
+    }
     case P_CONSP:
     case P_FIXNUMP:
     case P_SYMBOLP:

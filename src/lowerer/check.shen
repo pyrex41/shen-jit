@@ -277,10 +277,9 @@
        "(code f 1 7 ()
           ((move 6 2) (call-sealed 3 4 foo 1) (move 5 2) (call-sealed 2 3 foo 1)
            (tail-call 0 bar 1)) ())"]
-      \\ thaw of a freeze.
+      \\ thaw of a freeze beta-reduces directly without allocating a closure.
       ["(defun f (X) (thaw (freeze (foo X))))" []
-       "(code f 1 5 () ((closure 4 0 2) (tail-call-value 3 0))
-          ((code freeze 0 3 () ((capture 2 0) (tail-call 0 foo 1)) ())))"]
+       "(code f 1 3 () ((tail-call 0 foo 1)) ())"]
       \\ A dynamic call with two arguments is ((X Y) 3): one call when X takes
       \\ both at once, else one argument at a time.
       ["(defun f (X Y) (X Y 3))" []

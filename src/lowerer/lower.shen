@@ -32,6 +32,7 @@
 
 (shen.x.namespace shen-jit.lower
   (use shen-jit)
+  (externals [call const prim var])
 
 (define toplevel
   [defun | Rest] Sealed -> (shen-jit.lower.defun [defun | Rest] Sealed)
@@ -58,7 +59,7 @@
               Registers (set *registers* (registers-for? Annotated Typed))
               Body (untyped Params Typed)
               Shared (share Body)
-              Code (defun-code F Params (freeze (norm Params Shared))
+              Code (defun-code F Params (freeze (trmc F Params (norm Params Shared)))
                                               Sealed Kinds)
            [defun F (append Code [(inline-of F Params Body Sealed Code Kinds)])])))
 
@@ -166,4 +167,103 @@
 (define shen-jit.lower.fresh
   Prefix -> (let N (+ (value *fresh*) 1)
                  Count (set *fresh* N)
-              (concat Prefix N))))
+              (concat Prefix N)))
+
+\\ Tail-recursion modulo cons: a self-recursive function whose tail position
+\\ constructs (cons H (F Args...)) peels the first cons cell (so empty/base
+\\ cases allocate nothing and total allocations stay exact) and runs the rest
+\\ in a local inlined loop that patches each cell's tail with shen-jit.set-tl.
+(define trmc
+  F Params Body
+  -> (if (and (cons? Params)
+              (= (trmc-count F (length Params) Body) 1)
+              (trmc-leaf? F (length Params) Body))
+         (trmc-first F Params (length Params) Body Body)
+         Body))
+
+(define trmc-leaf?
+  F N [if C X Y] -> (and (trmc-pure? C) (trmc-leaf? F N X) (trmc-leaf? F N Y))
+  F N [let _ V Body] -> (and (trmc-pure? V) (trmc-leaf? F N Body))
+  F N [do X Y] -> (and (trmc-pure? X) (trmc-leaf? F N Y))
+  F N [prim cons [H [call F Args]]] -> (and (= (length Args) N) (trmc-pure? H) (trmc-pure-list? Args))
+  F N [call F Args] -> (and (= (length Args) N) (trmc-pure-list? Args))
+  _ _ E -> (trmc-pure? E))
+
+(define trmc-pure?
+  [const _] -> true
+  [var _] -> true
+  [prim _ Args] -> (trmc-pure-list? Args)
+  [if C X Y] -> (and (trmc-pure? C) (trmc-pure? X) (trmc-pure? Y))
+  [and X Y] -> (and (trmc-pure? X) (trmc-pure? Y))
+  [or X Y] -> (and (trmc-pure? X) (trmc-pure? Y))
+  [let _ V Body] -> (and (trmc-pure? V) (trmc-pure? Body))
+  [do X Y] -> (and (trmc-pure? X) (trmc-pure? Y))
+  _ -> false)
+
+(define trmc-pure-list?
+  [] -> true
+  [X | Xs] -> (and (trmc-pure? X) (trmc-pure-list? Xs)))
+
+(define trmc-count
+  F N [if _ X Y] -> (+ (trmc-count F N X) (trmc-count F N Y))
+  F N [let _ _ Body] -> (trmc-count F N Body)
+  F N [do _ Y] -> (trmc-count F N Y)
+  F N [prim cons [_ [call F Args]]] -> (if (= (length Args) N) 1 0)
+  _ _ _ -> 0)
+
+(define trmc-first
+  F Params N Full [if C X Y]
+  -> [if C (trmc-first F Params N Full X) (trmc-first F Params N Full Y)]
+  F Params N Full [let X V Body]
+  -> [let X V (trmc-first F Params N Full Body)]
+  F Params N Full [do X Y]
+  -> [do X (trmc-first F Params N Full Y)]
+  F Params N Full [prim cons [H [call F Args]]]
+  -> (let Head (shen-jit.lower.fresh trmc-head)
+          Tail (shen-jit.lower.fresh trmc-tail)
+          Loop (shen-jit.lower.fresh trmc-loop)
+          LoopParams (append Params [Tail])
+          Kinds (map (/. P shen-jit.lower.value) LoopParams)
+          Kept (map (/. P false) LoopParams)
+       [let Head [prim cons [H [const []]]]
+            (trmc-bind Params Args
+                       [let Tail [var Head]
+                            [let shen-jit.lower.loop
+                                 [const [Loop Kinds [] LoopParams Kept]]
+                                 (trmc-rewrite F N Loop Head Tail Full)]])])
+      where (= (length Args) N)
+  _ _ _ _ E -> E)
+
+(define trmc-bind
+  [] [] Body -> Body
+  [P | Ps] [A | As] Body -> (let Tmp (shen-jit.lower.fresh trmc-arg)
+                              [let Tmp A (trmc-bind-h Ps As [P | []] [Tmp | []] Body)]))
+
+(define trmc-bind-h
+  [] [] Ps Tmps Body -> (trmc-rebind (reverse Ps) (reverse Tmps) Body)
+  [P | Ps] [A | As] AccP AccT Body -> (let Tmp (shen-jit.lower.fresh trmc-arg)
+                                        [let Tmp A (trmc-bind-h Ps As [P | AccP] [Tmp | AccT] Body)]))
+
+(define trmc-rebind
+  [] [] Body -> Body
+  [P | Ps] [T | Ts] Body -> [let P [var T] (trmc-rebind Ps Ts Body)])
+
+(define trmc-rewrite
+  F N Loop Head Tail [if C X Y]
+  -> [if C (trmc-rewrite F N Loop Head Tail X) (trmc-rewrite F N Loop Head Tail Y)]
+  F N Loop Head Tail [let X V Body]
+  -> [let X V (trmc-rewrite F N Loop Head Tail Body)]
+  F N Loop Head Tail [do X Y]
+  -> [do X (trmc-rewrite F N Loop Head Tail Y)]
+  F N Loop _ Tail [prim cons [H [call F Args]]]
+  -> (let Cell (shen-jit.lower.fresh trmc-cell)
+       [let Cell [prim cons [H [const []]]]
+            [do [prim shen-jit.set-tl [[var Tail] [var Cell]]]
+                [call Loop (append Args [[var Cell]])]]])
+      where (= (length Args) N)
+  F N Loop _ Tail [call F Args]
+  -> [call Loop (append Args [[var Tail]])]
+      where (= (length Args) N)
+  _ _ _ Head Tail E
+  -> [do [prim shen-jit.set-tl [[var Tail] E]]
+         [var Head]]))
