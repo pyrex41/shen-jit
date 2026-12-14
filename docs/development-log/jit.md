@@ -433,10 +433,12 @@ Lowering rules, the collector and the kernel port have their own sections.
   per bytecode offset for the duration of a compilation. This costs
   seven more bytes per bytecode word. Record new marks at the other
   end of the work stack to undo them on failure. The native tests
-  exercise rollback and slots 3 and 35 at a shared return. A temporary
-  build compared every decision with a fresh walk from bd593ee while
-  building the standard library and running all 35 THORN problems.
-  The decisions agreed.
+  exercise rollback and slots 3 and 35 at a shared return, switching
+  back to slot 3, a loop, a handler read and a 256-instruction tail.
+  A temporary build compared every decision with a fresh walk from
+  bd593ee while building the standard library and running all 35 THORN
+  queries. The decisions agreed. Repeating the comparison during the
+  expanded native suite gave 325 passes and no disagreement.
 
   Eight alternating pairs with stlib from the kernel THORN directory,
   loading tests/thorn-setup.shen and printing get-time run. Median

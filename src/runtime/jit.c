@@ -3811,7 +3811,8 @@ static bool writes_slot(const uint32_t *p, uint32_t s)
 
 /* Whether slot s is written before it is read on every path from the two
    successors of a jump-if-false, or from after alone when target is NONE.
-   It visits each instruction once, so the walk ends, also round a loop. */
+   Visit each instruction at most once per walk, stopping at offsets
+   already proved dead for s by a successful walk of this function. */
 static bool dead_after(Emit *e, size_t after, uint32_t target, uint32_t s)
 {
     const uint32_t *w = e->words;

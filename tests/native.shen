@@ -289,6 +289,45 @@
                       [label 0] [return 35]] []])
             (F [1]))))
 
+\\ Return to slot 3 after proving slot 35 dead at the same join.
+(native-test.check "return to an earlier slot group" false
+  (freeze (let F (shen-jit.install-code
+                   [code native-test.groups 1 36 []
+                     [[prim 3 cons? 2] [jump-if-false 3 0]
+                      [prim 35 cons? 2] [jump-if-false 35 0]
+                      [prim 3 number? 2] [jump-if-false 3 0]
+                      [label 0] [return 3]] []])
+            (F [1]))))
+
+\\ A cycle ends at a test which overwrites its own previous result.
+(native-test.check "shared loop exit" []
+  (freeze (let F (shen-jit.install-code
+                   [code native-test.cycle 1 4 []
+                     [[loop 0] [prim 3 cons? 2] [jump-if-false 3 1]
+                      [prim 2 tl 2] [again 0] [label 1] [return 2]] []])
+            (F [1 2]))))
+
+\\ Only the exceptional successor reads the result of the test.
+(native-test.check "test result read by handler" false
+  (freeze (let F (shen-jit.install-code
+                   [code native-test.handler-live 1 5 [true]
+                     [[const 3 0] [prim 3 number? 2] [jump-if-false 3 0]
+                      [return 2] [label 0] [push-handler 1] [prim 4 hd 2]
+                      [pop-handler] [return 4] [label 1] [return 3]] []])
+            (F symbol))))
+
+\\ Exercise the shared work buffer far beyond the first few offsets.
+(define native-test.long-tail
+  0 -> [[return 3]]
+  N -> [[const 4 0] | (native-test.long-tail (- N 1))])
+
+(native-test.check "long rollback" false
+  (freeze (let Body [[prim 3 cons? 2] [jump-if-false 3 0]
+                     [prim 3 number? 2] [jump-if-false 3 0]
+                     [label 0] | (native-test.long-tail 256)]
+               F (shen-jit.install-code [code native-test.long 1 5 [true] Body []])
+            (F [1]))))
+
 \\ A code object written by hand, with what the builder does not write: an entry
 \\ for two arguments at once, which also takes a jump from code that knows slot 2
 \\ holds a pair. The label must not assume that when entered with two arguments.
