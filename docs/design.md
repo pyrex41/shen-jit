@@ -143,6 +143,15 @@ so identity tests still see the new body. The loader always makes a fresh closur
 point to the same code object, self jumps and inline guards stay valid. The next change of code still
 patches those sites, including the jumps in old closures.
 
+When fusing a test with its branch, the JIT walks both successors to
+check that the result slot cannot be read before it is overwritten.
+A successful walk proves this at every visited instruction. Later walks
+in the same function can stop at any of those instructions for that slot.
+Each bytecode offset holds a mask of 32 slots and a tag identifying the
+group of slots. Changing the group discards the old mask. Pending work
+and newly marked offsets grow from opposite ends of the same buffer.
+A failed walk clears just its new marks.
+
 ### Prolog clauses
 
 The unifier keeps the first variable it binds as the tail of its trail, so a single binding needs

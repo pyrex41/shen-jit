@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- The JIT reuses checks for unused test results when compiling branches in the same function.
+
 ## [0.18] - 2026-12-14
 
 ### Added

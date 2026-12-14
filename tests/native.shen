@@ -269,6 +269,26 @@
                (shen-jit.bit-and (* (shen-jit.bit-xor H (shen-jit.u8 B I)) 16777619) 4294967295)))
 (native-test.check "a hash" 3826002220 (freeze (native-test.fnv (shen-jit.string->bytes "a") 0 1 2166136261)))
 
+\\ Both branches target the same return. A failed walk from the first
+\\ test must leave the second test's result live at the join.
+(native-test.check "shared live test slot" false
+  (freeze (let F (shen-jit.install-code
+                   [code native-test.live 1 4 []
+                     [[prim 3 cons? 2] [jump-if-false 3 0]
+                      [prim 3 number? 2] [jump-if-false 3 0]
+                      [label 0] [return 3]] []])
+            (F [1]))))
+
+\\ Slot 3 is dead at the join. Slot 35 has the same low five bits but
+\\ the return reads it, so the second branch must store its result.
+(native-test.check "distinct live test slot" false
+  (freeze (let F (shen-jit.install-code
+                   [code native-test.high 1 36 [true]
+                     [[const 35 0] [prim 3 cons? 2] [jump-if-false 3 0]
+                      [prim 35 number? 2] [jump-if-false 35 0]
+                      [label 0] [return 35]] []])
+            (F [1]))))
+
 \\ A code object written by hand, with what the builder does not write: an entry
 \\ for two arguments at once, which also takes a jump from code that knows slot 2
 \\ holds a pair. The label must not assume that when entered with two arguments.

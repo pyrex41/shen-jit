@@ -653,7 +653,7 @@ typedef struct {
     const size_t *label_pos; /* each label's offset in the bytecode */
     /* Scratch buffers shared by dead_after's walks of this code. */
     size_t *todo;
-    unsigned char *seen;
+    uint64_t *seen;
     /* The handlers pushed by this code that are active here, innermost
        last: each one's label, with NONE for one that reads the exception. */
     uint32_t *handlers;
@@ -3817,23 +3817,40 @@ static bool dead_after(Emit *e, size_t after, uint32_t target, uint32_t s)
     const uint32_t *w = e->words;
     const size_t *label_pos = e->label_pos;
     size_t n = e->nwords, *todo = e->todo, ntodo = 0;
-    unsigned char *seen = e->seen;
+    uint64_t *seen = e->seen;
+    /* A successful walk proves s dead at every visited instruction.
+       Keep one group of 32 slot bits per offset, tagged by the high
+       bits of s. Record tentative marks at the far end of todo so
+       a failed walk can undo them without clearing other slots. */
+    size_t saved = n + 2;
+    uint64_t group = (uint64_t)(s / 32) << 32;
+    uint64_t bit = UINT64_C(1) << (s % 32);
     bool dead = seen && todo;
     if (dead) {
-        memset(seen, 0, n);
         todo[ntodo++] = after;
         if (target != NONE)
             todo[ntodo++] = label_pos[target];
     }
     while (dead && ntodo) {
         size_t i = todo[--ntodo];
-        if (i >= n || seen[i])
+        if (i >= n)
             continue;
-        seen[i] = 1;
+        if ((seen[i] >> 32) != (group >> 32))
+            seen[i] = group;
+        if (seen[i] & bit)
+            continue;
+        todo[--saved] = i;
+        seen[i] |= bit;
         const uint32_t *p = w + i;
         if (reads_slot(p, s))
             dead = false;
         else if (!writes_slot(p, s)) {
+            /* Each visited instruction enqueues at most its length
+               in successors. Allow two initial entries as well. */
+            if (saved - ntodo < 2) {
+                dead = false;
+                break;
+            }
             size_t next = i + insn_length(p);
             switch (p[0]) {
             case OP_RETURN: case OP_TAIL_CALL: case OP_TAIL_CALL_SEALED: case OP_TAIL_CALL_VALUE:
@@ -3850,10 +3867,11 @@ static bool dead_after(Emit *e, size_t after, uint32_t target, uint32_t s)
                 if (raw_kinds(p[0]) && strchr(raw_kinds(p[0]), 'l'))
                     todo[ntodo++] = label_pos[p[3]];
             }
-            if (ntodo > n)
-                dead = false; /* the stack is full, so assume the worst */
         }
     }
+    if (!dead)
+        while (saved < n + 2)
+            seen[todo[saved++]] &= ~bit;
     return dead;
 }
 

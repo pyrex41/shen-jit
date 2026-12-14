@@ -428,6 +428,31 @@ Lowering rules, the collector and the kernel port have their own sections.
 
 ## Compile time and code memory
 
+- **Reuse successful liveness walks** (2026-12-14, busy Apple M5,
+  macOS arm64, against bd593ee). Cache one group of 32 slot bits
+  per bytecode offset for the duration of a compilation. This costs
+  seven more bytes per bytecode word. Record new marks at the other
+  end of the work stack to undo them on failure. The native tests
+  exercise rollback and slots 3 and 35 at a shared return. A temporary
+  build compared every decision with a fresh walk from bd593ee while
+  building the standard library and running all 35 THORN problems.
+  The decisions agreed.
+
+  Eight alternating pairs with stlib from the kernel THORN directory,
+  loading tests/thorn-setup.shen and printing get-time run. Median
+  CPU to that point went from 37.50 to 34.88 ms, process instructions
+  from 478.71 to 460.93 million and peak RSS from 40.35 to 40.19 MB.
+  Including Problems/schubert.shen gave 185.81 to 184.73 ms, 2860.96
+  to 2838.27 million instructions and 50.68 to 50.46 MB. The small
+  whole-proof timing difference is within noise.
+
+  Four alternating rounds of the independent workloads with
+  /usr/bin/time -l, median process instructions in millions. Kernel
+  tests went from 2452 to 2407, extensions 321 to 309 and contracts
+  190 to 184. THORN Set, L, Schubert and EC went from 3160, 2960,
+  2861 and 3502 to 3126, 2953, 2837 and 3462. The largest median
+  peak RSS increase was 0.13 MB at startup.
+
 **Identical definitions and native code reuse** (2026-12-14).
 Tried three changes in disposable builds on an M3 Max running macOS
 and a Ryzen 5 5600X running Linux in Hyper-V, against the runtime with
