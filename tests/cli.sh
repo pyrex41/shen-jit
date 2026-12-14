@@ -1373,6 +1373,9 @@ check interrupt-kills-what-it-spawned "$dir/chanwait.out" "(6-) (fn after-map)"
 printf '(define count-down N -> (if (= N 0) done (count-down (- N 1))))\n(count-down 5)\n' > "$dir/early.shen"
 printf '(count-down 100000000000000)\n(+ 1 2)\n' > "$dir/early.in"
 for seal in "" --seal; do
+    # Clear the previous prompt and interrupt before the background
+    # redirection can race wait_for and interrupts_to.
+    : > "$dir/early.out"
     "$SHEN" $seal eval -l "$dir/early.shen" -r < "$dir/early.in" > "$dir/early.out" 2>&1 &
     pid=$!
     wait_for "(0-) " "$dir/early.out"
