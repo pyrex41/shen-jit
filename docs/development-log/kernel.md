@@ -292,6 +292,21 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Measure larger THORN databases and keep direct dispatch**
+  (2026-12-15, Apple M5 macOS arm64, kernel 43.9, `c55aaf5` against
+  stock 0.20). Seven randomized rounds through the Shen-TPTP driver
+  at depth 7, with caching off and the executable already built, gave
+  median paired process speedups of 1.63× and 2.39× on AGT005+1 and
+  +2 and 1.47× on CSR060+1. On AGT005+2 peak memory fell from 2044
+  to 237 MiB. The 365-inference query itself took 5.96 ms against
+  5.49 ms. In a separate seven pairs the first query cost 2% more
+  and the next twenty together cost 11.7% less. Collecting before
+  the first query did not remove the difference. Disabling direct
+  dispatch cut native code for `thorn.running-F` from 22,644 to
+  2,376 bytes but gave no clear first-query gain in seven noisy
+  triples. In one build-only trial CSR060+3 (8,005 axioms) fit
+  in 1,867 MiB while stock crossed the 4 GiB watchdog limit.
+
 - **Rename THORN rule variables in one traversal** (2026-12-15,
   Apple M5 macOS arm64, kernel 43.9). The Shen-TPTP compilation study
   suggested looking at repeated substitutions in the generated Prolog
