@@ -185,6 +185,11 @@ discard cached lambda forms. When computed dispatch first asks `fn` to
 recreate a missing form, it records that form for subsequent checks.
 A form supplied by a theorem constructor never becomes the reference.
 
+A query can also name a predicate absent from the database. THORN
+tries that name only against hypotheses. It never becomes a dispatch
+target. A name recorded before a tautology was discarded still counts
+as a database predicate and needs a validated definition.
+
 For eligible queries one pass tries same-sign hypotheses in
 order and remembers the first opposite-sign loop. Only after exhausting
 the hypotheses can that loop cut the search. The pass charges pending

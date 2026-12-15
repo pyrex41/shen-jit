@@ -292,6 +292,31 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Allow hypothesis-only names in THORN queries** (2026-12-15,
+  Apple M5 macOS arm64, kernel 43.9, compared with `dd30b8e`).
+  A predicate absent from the database goes through the hypothesis
+  clause of iterative deepening. Keep the other predicates eligible
+  for specialization. Still require validated definitions and arities
+  for all recorded names, including those in discarded tautologies.
+  Keep axiom validation separate.
+
+  On SYN548+1 two names occur only in the query. In 21 randomized
+  rounds at depth four the prototype took 9.91 ms inside search
+  against 13.97 ms previously and 12.26 ms stock, all at 953,880
+  inferences. Only two of the 25 external problems changed eligibility.
+  Across 22 complete cases search saved 2.1% against the previous
+  revision. The prototype called the kernel's undefined predicate
+  check. The final guard reads the same predicate list directly.
+
+  Of 100 additional inputs screened for query-only symbols, 52 became
+  eligible. Take the first three per domain where available. At depth
+  three and two seconds per process, four of the six timed out on
+  all three engines in seven rounds. SYN550+1 at 48,604,949 inferences
+  saved 30.4% in search against the previous revision and 26.3%
+  against stock. KRS168+1 proved in 1,276 inferences with no clear
+  gain against the previous revision. Do not generalize those timings
+  to the incomplete cases.
+
 - **Share the rewrite fallback across THORN predicates** (2026-12-15,
   Apple M5 macOS arm64, kernel 43.9, against `e34afb6`). Leave the
   depth cut before argument construction. Pass the list of subterms

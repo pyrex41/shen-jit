@@ -176,6 +176,15 @@ def check_hypotheses(prover, baseline, root, stock):
     (bench.walk [[p true a c] [p true d b]] true)
     (bench.walk [[p true a c] [p true d b]] false)"""
     loop = "(set thorn.*depth* 2) (kb-> [[[p a] v [q a]] [[~ [q a]] v [~ [p a]]]]) (<-kb [p a])"
+    # An unrecorded name resolves against hypotheses. It is never a
+    # computed call, even next to a compiled predicate in the same goal.
+    mixed = "[[absent a] => [[p a] & [absent a]]]"
+    guard = f"""(if (and (thorn.scan.eligible? {mixed})
+                         (not (thorn.scan.eligible? [p a b]))
+                         (not (thorn.scan.eligible? [call a]))
+                         (not (thorn.scan.eligible? [a = b]))
+                         (not (thorn.scan.axiom? [absent a] [p q])))
+                     ok (error "wrong predicate eligibility"))"""
     traces = []
     path = root / "hypotheses.shen"
     path.write_text(probe)
@@ -187,6 +196,15 @@ def check_hypotheses(prover, baseline, root, stock):
         if not thorn_ok(["98 inferences", "[p a] is unproved"])(out) or (cwd / "proof-1").read_bytes():
             raise SystemExit("opposite-sign loop changed")
         (cwd / "proof-1").unlink()
+        extra = [] if cwd == stock else ["-e", guard]
+        out = subprocess.check_output([*cmd, *AUDIT, "-e", "(kb-> [[p a] [q b]])",
+                                       *extra, "-e", f"(<-kb {mixed})"], cwd=cwd, text=True, timeout=30)
+        proof = (cwd / "proof-1").read_bytes()
+        (cwd / "proof-1").unlink()
+        if cwd == stock:
+            reference = proof
+        if not thorn_ok(["137 inferences"])(out) or not proof or proof != reference:
+            raise SystemExit("hypothesis-only predicate changed the proof")
     if len(traces[0]) != 9 or traces[0] != traces[1]:
         raise SystemExit(f"hypothesis continuation changed: {traces}")
 

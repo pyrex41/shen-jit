@@ -822,19 +822,28 @@
   [X | Y] -> (and (thorn.scan.term? X) (thorn.scan.term? Y))
   X -> (or (and (value thorn.scan.rewrite) (string? X)) (thorn.memo.term? X)))
 
-\\ Permit nested equations in axioms only. A query still has to use
-\\ the validated predicate list, which excludes the equality symbol.
+\\ Mark the axiom list with = so only axioms can contain equations.
 (define thorn.scan.axiom?
   [X = Y] _ -> (and (value thorn.scan.rewrite) (thorn.scan.term? [X Y])
                     (not (variable? (thorn.rw.root X))) (not (variable? (thorn.rw.root Y))))
   P Fs -> (thorn.scan.form? P [= | Fs]))
 
+(define thorn.scan.name?
+  F -> (and (symbol? F) (not (variable? F)) (not (element? F [call return is when all exists ~ = :]))))
+
+\\ A name absent from the database takes the hypothesis clause in
+\\ iterative-deepening. It cannot dispatch to a compiled predicate.
+\\ Exclude recorded names even when their clauses were discarded.
 (define thorn.scan.form?
   [X = Y] Fs -> (and (element? = Fs) (value thorn.scan.rewrite) (thorn.scan.term? [X Y]))
   [Q V P] Fs -> (and (symbol? V) (thorn.scan.form? P Fs)) where (element? Q [all exists])
   [~ P] Fs -> (thorn.scan.form? P Fs)
   [P Op Q] Fs -> (and (thorn.scan.form? P Fs) (thorn.scan.form? Q Fs)) where (element? Op [& v => <=>])
-  [F | Ts] Fs -> (and (element? F Fs) (cons? Ts) (= (arity F) (+ 9 (length Ts))) (thorn.scan.term? Ts))
+  [F | Ts] Fs -> (and (cons? Ts)
+                       (if (element? F Fs) (= (arity F) (+ 9 (length Ts)))
+                           (and (not (element? = Fs)) (thorn.scan.name? F)
+                                (not (element? F (value thorn.*predicates*))) (> (length Ts) 0)))
+                       (thorn.scan.term? Ts))
   _ _ -> false)
 
 (define thorn.scan.mode?
@@ -849,7 +858,7 @@
 \\ THORN records predicate names before discarding tautologies. A name
 \\ can be in the database's predicate list without a compiled definition.
 (define thorn.scan.safe?
-  F -> (and (symbol? F) (not (variable? F)) (not (element? F [call return is when all exists ~ = :]))
+  F -> (and (thorn.scan.name? F)
             (> (arity F) 9)
             (= 1 (occurrences thorn.scan.start (trap-error (ps F) (/. E []))))))
 
