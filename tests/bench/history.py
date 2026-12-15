@@ -59,7 +59,7 @@ PLATFORMS = ('linux-arm64', 'linux-arm64-static', 'linux-x86_64', 'linux-x86_64-
 # series. A change to how this file measures needs one too, which --full starts.
 HARNESS = ('tests/bench/releases.py', 'tests/bench/rusage.c', 'tests/bench/independent.py',
            'tests/bench/numeric-typed.shenmod', 'tests/bench/numeric-typed.shen',
-           'tests/bench/numeric-typed-run.shen', 'tests/thorn-setup.shen', 'tests/thorn.expected')
+           'tests/bench/numeric-typed-run.shen', 'tools/thorn-setup.shen', 'tests/thorn.expected')
 COUNTERS = (('collections', r'(\d+) collections'), ('peak_heap_kb', r'peak occupied heap (\d+) KB'),
             ('native_code_kb', r'native code generated: (\d+) KB'),
             ('code_objects', r'(\d+) code objects compiled'))
