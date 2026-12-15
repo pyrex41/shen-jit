@@ -778,7 +778,7 @@
             Names (value thorn.memo.predicates)
             _ (if (and (> (value thorn.memo.capacity) 0) (or (= Names auto) (element? F Names)))
                   (thorn.scan.code F Args [] Args) skip)
-         [F (fn F) | (shen-jit.function F)]))
+         [F (arity F) (fn F) | (shen-jit.function F)]))
 
 (define thorn.scan.term?
   [] -> true
@@ -867,10 +867,10 @@
                    (eval-kl (protect [defun <-kb [P] [thorn.memo.query P]]))) skip))
 
 (define thorn.scan.current?
-  [F Form | Entry] ->
+  [F N Form | Entry] ->
     \\ A closed image omits lambda forms. An absent form makes fn
     \\ dispatch to F, just as the direct call does.
-    (and (shen-jit.same? Entry (shen-jit.function F))
+    (and (= N (arity F)) (shen-jit.same? Entry (shen-jit.function F))
          (let Current (trap-error (get F shen.lambda-form (value *property-vector*)) (/. E []))
            (or (= [] Current) (shen-jit.same? Form Current)))))
 
@@ -997,6 +997,28 @@
   [] -> done
   [Query | Rest] -> (do (output "~S~%" (<-kb (thaw Query))) (thorn.program.run Rest)))
 
+\\ Closed images discard lambda forms. Record the replacement only
+\\ when kernel dispatch itself creates it. A theorem constructor can
+\\ inspect the property or install its own form before the first call.
+(define thorn.program.remember
+  F Form [F N _ | Entry] -> [F N Form | Entry]
+  _ _ Other -> Other)
+
+(define thorn.program.lookup
+  F -> (fn F) where (<= (arity F) 9)
+  F -> (let Current (trap-error (get F shen.lambda-form (value *property-vector*)) (/. E []))
+         (if (= Current [])
+             (let Form (fn F)
+                  _ (set thorn.scan.entries
+                       (map (thorn.program.remember F Form) (value thorn.scan.entries)))
+               Form)
+             Current)))
+
+(define thorn.program.prepare
+  -> (if (and (cons? (value thorn.scan.entries))
+              (shen-jit.same? (value thorn.scan.original) (shen-jit.function thorn.running-F)))
+         (eval-kl (subst thorn.program.lookup fn (ps thorn.running-F))) skip))
+
 (define thorn.program.main
   -> (thorn.program.run (value thorn.program.queries)))
 
@@ -1006,7 +1028,7 @@
 (define thorn.program.dispatch
   \\ Tautologies can leave names without definitions in *predicates*.
   F -> [] where (trap-error (do (shen-jit.function F) false) (/. E true))
-  F -> [[thorn.scan.current? F] [thorn.running-F F] [thorn.memo.eligible? F] [thorn.scan.eligible? F]
+  F -> [[thorn.program.lookup F] [thorn.scan.current? F] [thorn.running-F F] [thorn.memo.eligible? F] [thorn.scan.eligible? F]
         [thorn.scan.form? F] [thorn.memo.query F] [<-kb F] [thorn.program.run F]])
 
 (define thorn.program.readable?
@@ -1020,8 +1042,9 @@
       (cases (thorn.program.readable? Target) (error "setup created the output file")
              (not Closed) (shen-jit.save-executable Target thorn.program.main)
              (not (value thorn.memo.loaded)) (error "closed THORN programs require a database")
-             true (shen-jit.save-closed Target thorn.program.main
-                     [[] (mapcan (fn thorn.program.dispatch) (value thorn.*predicates*))])))
+             true (do (thorn.program.prepare)
+                      (shen-jit.save-closed Target thorn.program.main
+                        [[] (mapcan (fn thorn.program.dispatch) (value thorn.*predicates*))]))))
     where (and (not (= Source Target)) (not (thorn.program.readable? Target))
                (not (value thorn.memo.loaded)) (not (value shen.*tc*)))
   _ _ _ -> (error "expected a fresh untyped prover and a new output file"))

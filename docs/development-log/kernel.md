@@ -292,6 +292,25 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Keep closed THORN queries eligible after dispatch through fn**
+  (2026-12-15, busy Apple M5 macOS arm64, kernel 43.8). Closed images
+  discard lambda forms. Above 16 predicates the first search uses
+  `fn` and creates a new form, which the next query mistook for a user
+  replacement. Eager restoration (841c785) changed a goal inspecting
+  the property from proved in 36 inferences to unproved in 301. Rejected
+  it. Record a new form only when computed dispatch needs it, and check
+  arity as well as definition and form. The same goal again takes 36
+  inferences. On non-Horn stress plus 17 facts, repeating the second goal
+  four times at depth 10 with `--closed --cache`, 15 alternating pairs
+  against packaged `b0ac637` gave 10.03 vs 2.68 ms median CPU for queries
+  two through four together (4.28× median paired speedup). All 120
+  queries charged 155,703 inferences each. On 17 closed default fact
+  queries over 17 predicates, the earlier version won 8 of 11 pairs
+  for both a repeated goal (2.36 vs 2.63 ms total inner time) and
+  distinct goals (3.55 vs 3.89 ms). The guard scans all entries on
+  each eligible query and refreshes the list once per newly used name.
+  The old guard could quit early after the first query.
+
 - **Keep the THORN hypothesis scan and sign checks** (2026-12-15,
   Apple M5 macOS arm64, kernel 43.8, packaged `b0ac637`). In two
   exploratory pairs on non-Horn stress, skipping a clause early when

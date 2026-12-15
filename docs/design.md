@@ -170,10 +170,12 @@ lowering preserves the order in which Shen allocates generated names.
 
 With at most 16 validated predicates the top-level goal can call one
 directly at each depth. Larger databases keep the computed call so the
-JIT need not compile a long chain of tests on first use. The query checks the definition and its curried form.
-A change to either sends the goal through the original computed call.
-A closed executable discards cached lambda forms and can recreate them
-from the predicate definitions.
+JIT need not compile a long chain of tests on first use. The query checks
+each predicate's definition, arity and curried form. A change to any of
+them sends the goal through the original computed call. Closed executables
+discard cached lambda forms. When computed dispatch first asks `fn` to
+recreate a missing form, it records that form for subsequent checks.
+A form supplied by a theorem constructor never becomes the reference.
 
 For eligible queries one pass tries same-sign hypotheses in
 order and remembers the first opposite-sign loop. Only after exhausting

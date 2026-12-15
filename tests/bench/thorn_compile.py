@@ -201,6 +201,25 @@ def check_dispatch(prover, baseline, root, stock):
                                   (thorn.scan.eligible? [rel16 a]))
                               ok (error "wrong large database dispatch"))"""]
     subprocess.run([prover, "eval", *fallback], cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=30)
+    # The kernel dispatches large databases through fn. Closed images
+    # recreate its curried form on demand, so exercise a second query.
+    source = root / "large.shen"
+    exe = root / ("large" + prover.suffix)
+    source.write_text(large + """
+        (<-kb (if (trap-error (do (get rel16 shen.lambda-form (value *property-vector*)) true)
+                              (/. E false))
+                  (error "premature lambda form") [rel16 a]))
+        (<-kb (if (thorn.scan.eligible? [rel16 a]) [rel16 a]
+                  (error "lost closed dispatch after first query")))
+        (<-kb (do (put rel16 shen.lambda-form (fn hd) (value *property-vector*))
+                  (if (thorn.scan.eligible? [rel16 a])
+                      (error "ignored replaced form") [rel15 a])))""")
+    subprocess.run([prover, "script", REPO / "tools/thorn-compile.shen", "--closed", source, exe],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=30)
+    subprocess.run([exe], cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=30)
+    subprocess.run([prover, "eval", "-e", db, "-e", "(update-lambda-table r 11)",
+                    "-e", '(if (thorn.scan.eligible? [q a]) (error "changed arity") ok)'],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=30)
     changed = "(put q shen.lambda-form (fn hd) (value *property-vector*))"
     replaced = "(kb-> [[r b] [all x [[r x] => [q x]]]])"
     for edit, goal in [("", "[q a]"), ("", "[pair a b]"), ("", "[triple a b a]"),
