@@ -292,6 +292,428 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Share THORN predicate entry and fact proof code** (2026-12-15, Apple
+  M5 macOS arm64, development builds from `fa2b07d` against stock with
+  the same kernel). Generate the fallback from the kernel's clauses.
+  Keep proof replay on that path. Share after lowering, since sharing
+  earlier changed the number of fresh names allocated between compiling
+  Schubert's database and its query. Match curried continuations when
+  checking the proof slots. Without this step all 17 batch checks in
+  the non-Horn stress problem disappeared.
+
+  In 21 randomized pairs per input, a version with shared entry code
+  saved 4.5% inside Groups, 5.3% on Paths7 and 7.7% on Paths9. Lineage
+  cost 1.6% more. Inlining the entry code instead cost 8.0% on Lineage.
+  In seven pairs the shared version saved 50.4% of whole-process CPU on
+  non-Horn stress and 50.7% on Horn stress. These trials preceded the
+  limit on dispatcher size and the narrower hook on the compiler's map.
+
+  Reject a suspended continuation for the remaining clauses. It added
+  5.5% to retired instructions on non-Horn stress in a single comparison
+  against the inline version. Bypassing an impossible hypothesis clause
+  also proved fragile. Treating a bound proof variable as free gave 37
+  inferences instead of 36 for one successful fact. Keep iterative
+  deepening unchanged.
+
+  Compiling a direct call per predicate on first use scales poorly.
+  With one binary fact per predicate and queries at the beginning,
+  middle and end, seven paired runs cost 15% more first-batch CPU at
+  64 predicates and 66% more at 192. Limiting direct calls to at most
+  16 predicates saved 8% and 16% respectively in the same runs.
+
+- **Prune after literal and structured matches** (2026-12-15, Apple M5
+  macOS arm64, seven randomized rounds against `81e4c98` and stock).
+  Check the proof slot inside frozen matches as well as lambdas and
+  group agreeing literal heads. Both reuse the existing depth, lock and
+  ticket checks. Looking only inside continuations saved 7.8% on Horn
+  stress and 2.8% on non-Horn in three exploratory pairs. Grouping
+  literals alone saved 4.5% on non-Horn and cost 0.2% on Horn.
+
+  Together they saved 8.4% and 5.7% CPU and 5.0% and 5.6% retired
+  instructions on the two stresses against `81e4c98`. Paired median
+  savings against stock were 51.45% (50.68–53.44%) and 50.55%
+  (49.16–51.81%). EC saved 1.7% against the previous prover. L,
+  Schubert, Meaning, Groups, Units and Aliases were within 1.1% by
+  paired median. All 79 memory limits from 2 to 80 matched the stock
+  exhaustion trace at depth five on both stresses in three modes.
+
+- **Preserve Prolog exhaustion in THORN** (2026-12-15, Apple M5 macOS
+  arm64, against `895a297` and stock). At depth five on Horn stress,
+  9 of 79 vector sizes from 2 to 80 changed the inference count by
+  default, 14 with automatic or aggressive caching. Leave the timeout
+  and child cuts to the original code without a free slot. A 30-slot
+  search still took 663 inferences instead of 297 with caching. Include
+  the next free slot in both keys so an earlier failure cannot hide
+  exhaustion. Rewriting also needs six free slots. On `[p [f d]]`
+  with 13 slots it charged 648 instead of 49.
+
+  Three automatic-cache trials before the rewrite guard compared this
+  key with recording the slot alongside the cost and accepting a hit
+  with at least as much room. Horn stress took 1.46 and 1.44 seconds
+  of median user CPU respectively, against 1.44 before either change.
+  Non-Horn stress took 61 and 52 ms against 37. Meaning took 308 and
+  301 ms against 258. Keep the simpler key. The depth-six conditional
+  equation still took 8,456 inferences but lost its hit. Depth eight
+  retains a hit at 37,961. Earlier timings and hit counts predate this fix.
+
+- **Load the THORN optimizer afresh for one problem** (2026-12-15,
+  busy Apple M5 macOS arm64, `ffe2fe0` against stock at `387743b`).
+  Load setup, optimizer and source in one process without saving an
+  image. Seven randomized pairs per file saved 9.3% CPU at the median
+  of the eight-file geometric means. Groups cost 35% more and Dreadbury
+  40% more. Each retired over 40% more instructions. The last Meaning
+  runs overlapped another experiment. Keep the reusable image.
+
+  In a separate seven-pair Groups diagnostic, the first 500 batches
+  cost 23% more with the saved prover and 25% more with saved stock.
+  Reusing a proof stream still left a 21% penalty in another run.
+  Timing 30,000 pairs of unproved queries together without file or
+  output operations gave changes from −12.3% to +2.9%. The cause of
+  the original slowdown remains uncertain. Extending the general
+  scanner to Horn databases still left a 14% median penalty on Groups
+  with nine unrelated definitions compiled first.
+
+  Two three-pair stress trials against the prepared prover kept all
+  clock reads. Inlining the deadline comparison saved 1.1% and 0.6%
+  of instructions on Horn and non-Horn. Horn CPU changes ranged from
+  −14% to +22%. Calling the port primitives for temporary variables
+  directly instead of through the Prolog helpers gave no consistent
+  instruction saving on Horn. Neither trial justified a change.
+
+- **Measure the prepared THORN prover** (2026-12-15, busy Apple M5
+  macOS arm64, `ffe2fe0` against `387743b`). Seven alternating rounds
+  included one image build and a separate process per bundled file.
+  Splitting the build equally saved 37.5% CPU by geometric mean at the
+  median round. Charging every file a whole build instead would add
+  3.8%. Seven randomized rounds with a prepared image saved 44.4%
+  end to end and 31.9% inside the search timers by geometric mean of
+  paired median ratios. Horn and non-Horn stress saved 46.4% and 48.1%.
+  With automatic caching on both revisions they saved 11.9% and 10.1%
+  against `e2e8557`. The default saved 46.7% on Tarski dreammachine.
+
+  A local integration with `4219458` and its kernel saved 35.6% with
+  shared preparation, 30.6% in search and 47.4% and 46.8% on the two
+  stresses. Each host agreed with its own stock reference on 11,000
+  generated inputs in four modes. The two runs used different seeds.
+  Neither host reached twice stock speed on either stress by default.
+
+  Keep the short-query costs visible. In seven pairs of 500 warm Groups
+  query batches on the original host, the internal timer rose from
+  12.4 to 14.9 microseconds per batch at the median. Preloading stock
+  alone took 15.2. Shifting the code by nine definitions left a similar
+  loss. Running the source in a fresh process still saved 55.4%.
+
+  Reject three experiments. Binding a fresh hypothesis variable directly
+  saved 2.3% on Horn stress but cost 4.3% on EC and 5.7% on L in three
+  paired rounds. Using the general scan for every Horn predicate cut
+  a link and alias problem from 3.59 to 2.20 seconds, but raised Horn
+  stress from 4.97 to 5.36 seconds. Disabling the timeout check saved
+  18.4% and 9.7% on the stresses in seven pairs but changed the semantics
+  of a finite deadline.
+
+- **Separate search eligibility from the equation index** (2026-12-15,
+  busy Apple M5 macOS arm64). Tarski dreammachine exposed a difference
+  in heap growth during database compilation. Before any query, stock
+  reached 44,416 KiB, preloaded stock 33,730 and `b35bd3b` 32,768.
+  Leave the runtime alone. Conditional equations exclude the shortcut
+  based on a complete list of equation facts, but the depth and
+  hypothesis checks remain applicable. Count equality occurrences when
+  installing the index and decline that shortcut if any are unaccounted
+  for. Without this guard a single disjunction at depth two charged 86
+  inferences instead of 90.
+
+  In seven randomized rounds against stock `387743b` on the same
+  standard library host, the prototype saved 46.9% median paired CPU
+  (37.2–51.1%) and 42.5% retired instructions on this file. Automatic
+  failure caching saved 99.3% CPU. Median CPU was 19.60 s stock,
+  10.18 s default and 0.140 s cached. Tarski informed this change and
+  is no longer independent evidence. The exploratory equation generator
+  matched stock on 600 problems including 153 with aggressive hits.
+
+- **Share depth pruning and walk hypotheses once** (2026-12-15, busy
+  Apple M5 macOS arm64). In seven randomized comparisons against
+  `f9d3e2f`, median paired child CPU fell 8.6% on Horn stress and
+  11.3% on Meaning but rose 9.6% on Schubert. Relative to stock
+  (`387743b`), savings were 47.5%, 70.6% and 31.3% respectively.
+  Reusing the depth test for Horn rules and replacing separate
+  hypothesis scans removed 37 lines from the prover.
+
+  An earlier attempt to resume the prefix after checking depth moved
+  generated names. Its corrected version reduced non-Horn stress from
+  5.61 to 5.08 s in exploratory runs. A single walk with deferred
+  accounting did better (5.77 to 4.57 s in a separate comparison).
+  Charging a recursive clause after the first loop gave 99 inferences
+  instead of 98. A continuation locking the quiet display clause left
+  the lock closed with 9 instead of 13 inferences. Keep both regressions
+  and compare bindings and lock state directly with stock.
+
+- **Qualify the THORN query guard** (2026-12-15, busy Apple M5 macOS
+  arm64, `91cd911` against stock at `387743b`, same standard library
+  host). In seven alternating rounds build one optional image and run
+  the eight source files in separate processes. Median total child CPU
+  fell 55.9%. Splitting preparation equally between those files, the
+  median round used 35.4% less CPU by geometric mean. Charging each file
+  the entire preparation instead would cost 10.1% more by this measure.
+
+  In a separate seven-round randomized rotation with the image already
+  built, the geometric mean of median paired search-time ratios was
+  0.677 across all eight problems. Child CPU for Horn and non-Horn
+  stress fell 40.7% and 35.1% respectively with caching off. This did
+  not settle all regressions. Tarski dreammachine cost 4.5% more CPU
+  in a rotation, 2.1% more in a second alternating run. In a profile,
+  stock grew its semispace to 44,119 KiB and collected 2,163 times,
+  the prepared prover stayed at 32,768 KiB and collected 2,988 times.
+
+  The expanded differential driver ran 8,000 seeds from 230000, 2,000
+  from 789321 and 500 from 990000. All 13,124 queries agreed with stock
+  in default, explicit zero, automatic and aggressive modes. The last
+  two reported hits on 1,538 and 1,833 inputs. These runs included
+  10,458 distinct source texts. Both proof audits passed.
+
+- **Guard THORN scans before building arguments** (2026-12-15, busy
+  Apple M5 macOS arm64, compared with 847484d). With an ineligible
+  database the non-Horn prefix could still construct the argument list,
+  read the clock and attempt a scan. Move the query check into generated
+  code ahead of the call. On the Tarski dreammachine file this reduced
+  instructions from 355.4 to 347.6 G and 355.0 to 350.5 G in two
+  alternating pairs. CPU seconds were 28.08 to 26.42 and 27.23 to
+  27.54, inconclusive. A throwing scan now goes unused on the discarded
+  predicate example. Previously the audit exposed the exception.
+
+  **Not taken** in the same comparison, moving a Horn child cut before
+  construction of the frozen continuation. Three alternating runs
+  reduced median instructions on EC by 1.1%, L by 2.5% and Horn stress
+  by 4.2%. Median CPU ms went from 151 to 181 on EC, 152 to 140 on L
+  and 6342 to 5758 on stress. No consistent time gain on the kernel
+  problems under that load.
+
+- **Separate THORN specialization from failure reuse** (2026-12-15,
+  Apple M5 macOS arm64 under load, against the stock standard library
+  host on the same build). The old zero-capacity guard removed dormant
+  checks but also kept validated queries from skipping work. Instead
+  let the query guard enable rule shortcuts without installing lookup
+  wrappers or allocating a table. Explicit zero capacity uses the
+  original database compiler, so the unspecialized path remains testable.
+
+  In a single exploratory run, removing the wrappers from automatic
+  mode while keeping its rule expansion and empty dictionary took
+  4.53 CPU seconds on the Horn stress case against 8.08 stock and
+  8.76 at 792f8ab. On the non-Horn case it took 6.44 against 10.18
+  and 8.66. Automatic caching took 1.92 and 0.073 respectively.
+  These runs include source loading with a prepared prover and exclude
+  building that prover. They motivated the change, not a speed guarantee.
+  The differential check now covers binary relations, aliasing, equality,
+  quantifiers and replacement databases as well as unary searches.
+
+- **Check THORN compilation and proof comparisons** (2026-12-15, Apple M5,
+  macOS arm64, compared with `e2e8557`). Closed builds used to declare
+  dispatch targets for names left over from discarded tautologies. Skip
+  names without a function binding. The discarded-`q` example now leaves
+  `[p a]` unproved with an empty proof and 565 inferences in full and
+  closed executables, with caching off and on. Reject nested queries in
+  the deferred suffix and check again for a readable output after setup
+  so the executable cannot overwrite a file the problem just wrote.
+
+  The proof checker used to accept a shift from a literal `c1` to `c2`.
+  Require exact bytes for fixtures with ambiguous names. Verified this
+  with six proofs using the constants `c1`, `c2`, `f1`, `f2`, `x1` and
+  `x2`. Both audits passed the 38 bundled queries in applicable modes.
+
+  A separate generator compared seeds 0–9,999 at depths 3–7 against a
+  saved stock prover. All 10,000 matched the verdict, inference count,
+  unproved goal and exact proof bytes in default, automatic and aggressive
+  modes. Automatic caching hit in 1,122 cases and aggressive caching in
+  1,394. The driver at `792f8ab` in `tests/bench/thorn_differential.py`
+  reproduces the same 10,000 inputs. This sample covers small unary predicates and
+  ground queries, without equality rewriting.
+
+
+- **Omit Horn cache checks at zero capacity** (2026-12-15, Apple M5,
+  macOS arm64). On the single-predicate Horn case from PR 28, the
+  default expansion at `e2e8557` emitted one call to `thorn.memo.skip?`
+  and 13 references to the cache in `p`. Gate `thorn.memo.share` on
+  positive capacity so the default emits none. Automatic caching retains
+  both counts. In three rotating runs, median child CPU was 7.451 s
+  stock, 7.865 s before and 7.593 s after. All left `[p b]` unproved
+  after 429,736,103 inferences with an empty proof. The case now runs
+  alongside the non-Horn database under `--search-stress`.
+
+- **Keep speculative THORN scans with the opt-in cache** (2026-12-14,
+  Apple M5 macOS arm64, stock and PR head `6e03943`). A generated
+  non-Horn database from the PR review exposed an uncached search
+  slowdown. The old image took about 8.0 s of child CPU against 7.2–7.4 s
+  for stock. Instrumented separately, the prefix scan ran 23,131,922
+  times and fell back on 23,118,138 calls (99.94%). It checked hypotheses
+  before returning to the ordinary hypothesis and loop clauses.
+  Removing dormant cache guards and unused argument lists alone took
+  7.76 s in one run. Keep the inlined depth cut in the default expansion
+  and emit the speculative scan and rule guards only after cache opt-in.
+  In three alternating CPU runs, medians were 7.286 s stock and 7.142 s
+  with the new default. All four verdicts and counts matched, including
+  544,553,995 and 138,178,613 inferences for the two long queries.
+  The workload runs under `thorn_compile.py --search-stress --cpu`.
+  An exploratory source run of Steamroller took 124 ms stock, 89 ms with
+  the old default and 107 ms with depth-only expansion.
+
+  Non-Horn cache installation now checks for predicates that THORN
+  recorded before discarding tautologies. If one has no compiled
+  definition, the database loads and runs without a cache. The review
+  fixture gives 565 inferences and an empty proof in stock, automatic
+  cache mode and aggressive cache mode.
+
+- **Make THORN failure caching opt-in** (2026-12-14, Apple M5 macOS
+  arm64, following PR #28 review). Keep rule specialization and prepared
+  executables available by default. Tizoc's five alternating rounds on
+  macOS arm64 measured median closed-launch CPU ms of 46.7 without caching
+  and 13.9 with it for Steamroller, against 162.6 with stock THORN. For
+  Meaning the medians were 658.4, 231.1 and 2541.2 respectively. The
+  earlier specialized measurements below used caching. Add `--cache`
+  to the benchmark command to select that mode with the new image.
+
+  The audit compares each mode with stock and allows an independent offset
+  per generated name prefix. On the seventh Tarski dreammachine proof,
+  the original specialized source prover shifted `c` by 1735 and `f`
+  by 1734. It agreed on all seven inference counts. A synthetic Horn
+  predicate closes the lock before returning false without invoking its
+  continuation. The miss leaves the table empty. Deleting the return-time
+  guard stores one entry.
+
+- **Recheck the corrected prover** (2026-12-14, busy Apple M5 macOS
+  arm64, 7634a6b against the standard library host on bd593ee).
+  All 38 queries matched in the audit. Four rotating rounds with
+  `python3 -B tests/bench/thorn_compile.py --cpu --rounds 4` gave
+  the following median fresh process CPU ms, excluding preparation.
+  The specialized source column includes automatic failure caching.
+
+  | Problem | Stock | Specialized source | Full | Closed |
+  | --- | ---: | ---: | ---: | ---: |
+  | pelletier | 42.6 | 16.51 | 15.94 | — |
+  | set | 176.99 | 145.5 | 26.33 | 21.57 |
+  | L | 134.03 | 42.66 | 13.85 | 11.93 |
+  | schubert | 140.29 | 60.65 | 16.63 | 14.71 |
+  | ec | 225.16 | 52.13 | 40.05 | 29.44 |
+  | groups | 43.85 | 19.01 | 7.56 | 5.23 |
+  | dreadbury | 48.53 | 27.63 | 7.46 | 4.39 |
+  | meaning | 2242.05 | 295.39 | 215.27 | 213.88 |
+
+- **Preserve the child depth cut in the Horn shortcut** (2026-12-14,
+  busy Apple M5 macOS arm64, against 8b59aee). THORN's depth clause
+  cuts in both paths. Share the timeout ticket and child lock update.
+  With failure caching on and off EC took 4,144,451 logical inferences
+  with stride two and Schubert took 5,088,693 on the non-Horn path.
+  Check both paths activate and compare fresh proofs. Also check
+  diagnostics, aliases of the input and a deferred cases macro.
+  The 38-query audit matched. Earlier measurements below predate this
+  correction. The specialized source column includes failure caching.
+
+- **Measure the standalone THORN branch against 46a4083** (2026-12-14,
+  busy Apple M5 macOS arm64, 2b27280 on bd593ee). Built stlib from a
+  git archive of 46a4083 using the same kernel and bootstrap. Its
+  check-generated passed. Run tests/bench/thorn_compile.py with
+  `--baseline PATH` to that stlib, first with `--audit` and then with
+  `--cpu --rounds 4`. All 38 query results matched in supported modes.
+  Median child CPU ms per fresh process, excluding preparation. The
+  last two columns are single measurements for the closed build.
+
+  | Problem | 46a4083 | Specialized reading source | Full | Closed | Build ms | Bytes |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | pelletier | 53.52 | 18.85 | 16.35 | — | — | — |
+  | set | 268.17 | 170.96 | 36.06 | 27.1 | 201.8 | 1083736 |
+  | L | 171.5 | 56.25 | 18.44 | 17.12 | 63.67 | 714096 |
+  | schubert | 168.5 | 65.2 | 17.02 | 13.46 | 101.84 | 862432 |
+  | ec | 179.07 | 39.27 | 27.21 | 24.43 | 31.19 | 643620 |
+  | groups | 44.88 | 15.55 | 6.69 | 4.91 | 18.4 | 629796 |
+  | dreadbury | 44.14 | 21.79 | 6.58 | 4.04 | 30.2 | 715308 |
+  | meaning | 2315.91 | 304.02 | 223.26 | 211.62 | 115.86 | 1024660 |
+
+  Equal-weight geometric mean speedups were 3.03× reading source
+  and 7.16× full across eight files. Closed reached 9.99× across
+  seven, excluding Pelletier which has no database. These compare
+  complete configurations, including the runtime revision change.
+  Separate single launches with /usr/bin/time -l gave 2.978 to 0.182
+  billion retired instructions and 49.2 to 21.2 MiB maximum RSS for
+  Schubert, 41.336 to 3.748 billion and 56.0 to 43.1 MiB for Meaning
+  (46a4083 to closed). Set had the largest RSS reduction, 202.5 to
+  26.9 MiB. Each run checked counts, unproved goals and final proof.
+
+  Keep the automatic minimum remaining depth. Sweep 0 through 10
+  with `(thorn.memo.configure N auto auto)` before loading Meaning,
+  ec, L, Set and Schubert. On Meaning, depth 0 saved 62.8 million
+  logical inferences on the final query against 56.9 million at 4,
+  but raised probes from 8,288 to 218,467. Whole-file instructions
+  rose from 5.74 to 11.11 billion. Depth 3 took 5.77 billion and 5
+  took 6.99. For ec the automatic 6 took 0.61 billion against 0.95
+  at 0. None of the five justified changing the default.
+
+- **Expose exceptions in the THORN proof audit** (2026-12-14, busy Apple
+  M5 macOS arm64, against b41538d). The extra problem meaning2.shen
+  exposed an ambiguity. The ordinary and specialized provers could both
+  catch an error and report an unproved goal. In temporary audit images
+  only, replace the single outer trap in `<-kb` with an eager function.
+  Both processes then exited with an error on meaning2.shen. All 38
+  queries in the comparison suite still matched, including the three
+  in the separate meaning.shen file. Timed runs are unchanged.
+
+- **Compare every THORN proof and separate preloading from specialization**
+  (2026-12-14, busy Apple M5 macOS arm64, 06ccecb on bd593ee).
+  The ordinary file holds only the last query's output. In a separate
+  --audit run, substitute numbered output paths into the installed
+  <-kb definition before loading the database. Compare all 38 query
+  files in the stock, specialized and full modes and 22 in closed mode
+  (Pelletier has no database). Preserve empty files for unproved goals.
+  Appending one line to the first of Pelletier's 16 files in the stock
+  run failed the comparison while the last file remained unchanged.
+
+  A separate four-round rotation on the same runtime measured median
+  process instructions in billions with /usr/bin/time -l. All modes
+  read the problem from source. Save plain THORN immediately after
+  tools/thorn-setup.shen for the second column of measurements.
+  For the third, run shen-jit-thorn with (thorn.memo.configure auto
+  auto 0) before loading the file. This keeps rule specialization but
+  disables failure caching. The last column uses default options.
+
+  | Problem | Stock | Plain preloaded | Specialized, cache off | Specialized, cache on |
+  | --- | ---: | ---: | ---: | ---: |
+  | Schubert | 2.855 | 2.489 | 1.809 | 1.169 |
+  | Meaning | 41.945 | 41.610 | 13.659 | 5.741 |
+
+  Each run checked inference counts, unproved goals and the final
+  proof against stock. Peak RSS medians stayed within 1.3 MB across
+  the four modes on each problem. Preloading alone removed less than
+  one percent of Meaning's instructions.
+
+- **Prepare THORN in Shen on the ordinary runtime** (2026-12-14,
+  busy Apple M5 macOS arm64, bd593ee). Save the standard library,
+  test setup and an optional database compiler. Use ordinary macro
+  expansion and evaluation. Compare with the same stlib loading
+  the prover and problem each time. No JIT or kernel changes.
+
+  After make thorn-image, run python3 -B tests/bench/thorn_compile.py
+  --cpu --rounds 4. Median process CPU ms across four rotating rounds.
+  Full and closed programs run the searches at each launch. The last
+  two columns are separate single measurements for the closed build.
+
+  | Problem | Stock | Specialized source | Full | Closed | Build | First launch |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Schubert | 158.16 | 69.29 | 17.02 | 13.83 | 79.91 | 15.36 |
+  | Meaning | 2326.12 | 322.19 | 219.31 | 202.12 | 121.71 | 204.76 |
+  | Set | 191.11 | 143.70 | 25.42 | 23.73 | 146.03 | 20.10 |
+  | Groups | 39.32 | 16.81 | 7.33 | 4.37 | 19.81 | 4.74 |
+
+  Across all eight files, including Pelletier, L, EC and Dreadbury,
+  the equal-weight geometric mean speedup was 2.78 for specialized source
+  and 6.74 for full programs. Pelletier lacks a predicate database.
+  The closed builder rejects it. Preparing the shared prover is extra.
+  Schubert's closed executable was 862,432 bytes and Meaning's was
+  1,024,660. Both retain the test timeout of 1,000,000 seconds.
+
+  The driver checks counts and unproved goals, then the final proof
+  allowing a uniform shift of generated names relative to stock.
+  Requiring a nonempty final proof unconditionally failed on System L,
+  where the last goal is unproved and THORN truncates the file.
+  Separate development checks compared both signs, depth cutoffs,
+  backtracking, cache settings and equality rewrites at five bounds.
+
 - **`shen-jit.deref` follows a chain inline** (2026-11-07, A/B against the build before). Past one step it called C, which THORN `ec` did 1.08 million times a run. Three lines more. Ryzen 5 5600X cycles, median of 9: `ec` 0.970, L 0.989, schubert 1.004, set 1.003, kernel suite 1.000, where each run's spread is 1% to 3%. Apple M3 Max, 11 rounds: `ec` 0.98, L 0.993 to 0.997, schubert and set about 1.00.
 
 Prolog `tak` is not evidence for runtime changes: it needlessly allocates big vectors, and a kernel hook could fix

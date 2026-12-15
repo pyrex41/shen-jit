@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- An optional experimental THORN prover can compile a problem to a standalone executable. Build it with `make thorn-image` from a source checkout. It specializes eligible Horn and non-Horn searches by default, including Horn databases with multiple predicates. Failure caching is opt-in.
+
 ## [0.20] - 2026-12-15
 
 ### Changed

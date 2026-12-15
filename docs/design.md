@@ -150,6 +150,79 @@ no pair. The lowerer reserves consecutive clause variables together and releases
 the body returns `false`. Shape tests and equality with a literal atom read only the outer value of
 a dereferenced term, and leave what is below it as it is.
 
+### Optional THORN prover
+
+The separate prover saves a copy of THORN's database compiler with hooks
+at rule expansion and when Shen lowers a predicate to KLambda. The default specializes depth cuts, hypothesis scans
+and groups of rules with matching heads. A query-local flag enables the
+shortcuts that depend on validated predicate bindings, rule shapes and
+search settings. Only a positive cache capacity installs failure lookup
+wrappers. Explicit zero capacity selects the original compiler. The hooks preserve rule order and
+charge the original logical inferences for work they skip. Unrecognised
+forms retain their ordinary expansion. A second database uses the original
+compiler and disables reuse.
+
+The general compiler shares the initial timeout, depth, complexity,
+hypothesis and loop clauses across predicates. It builds their fallback
+from the kernel's clause constructors. It also shares proof matching
+for Horn facts with the same generated binding sequence. Sharing after
+lowering preserves the order in which Shen allocates generated names.
+
+With at most 16 validated predicates the top-level goal can call one
+directly at each depth. Larger databases keep the computed call so the
+JIT need not compile a long chain of tests on first use. The query checks the definition and its curried form.
+A change to either sends the goal through the original computed call.
+A closed executable discards cached lambda forms and can recreate them
+from the predicate definitions.
+
+For eligible queries one pass tries same-sign hypotheses in
+order and remembers the first opposite-sign loop. Only after exhausting
+the hypotheses can that loop cut the search. The pass charges pending
+hypothesis inferences before calling a continuation and defers loop
+inferences until the loop test would run. A continuation that locks
+the quiet display clause falls back to the ordinary loop test after
+that clause unlocks. Horn rules share the depth test that precedes
+construction of a continuation for an already exhausted branch.
+
+When a rule head matches a literal, both a direct match and binding a
+free argument lead to the same frozen continuation. A structured head
+instead passes its matched parts to a lambda. Inside either continuation
+the compiler checks the proof allocation and the first child’s depth
+before skipping the branch. Consecutive rules with the same literal
+can share the check. An argument mismatch, an aliased proof variable
+or too little space for the skipped allocations keeps the ordinary path.
+
+The rewrite shortcut needs a complete index of the outer constructors
+on both sides of every equation. Each top-level equation fact contributes
+two entries. If the database contains any further equality occurrences,
+rules can derive equations the index cannot predict. Those searches still
+use the depth and hypothesis checks, but ordinary THORN handles rewriting
+within the depth limit. The shortcut also needs room for four proof
+variables, the other side of the equation and the equality timeout
+variable. When fewer than six slots remain it runs the original clauses.
+
+With failure caching enabled explicitly, the prover can store a failure
+for an eligible pure predicate in a query-local dictionary. The search
+must exhaust its alternatives with the lock open and without calling the
+continuation. Both the initial Horn checks and the child depth cut
+need a temporary variable. When no slot remains, the original clauses
+report exhaustion at the correct inference count. A cached failure
+can also hide exhaustion if a later call has less room. The key therefore
+includes the next free variable offset as well as remaining depth,
+the signed goal and, for non-Horn searches, ordered hypotheses. It
+numbers free variables by first occurrence across the key. At query
+entry the prover checks the predicate bindings and search settings. A
+discarded tautology can leave a predicate without a compiled definition.
+A database with such a predicate skips cache installation.
+It releases the dictionary on return or error. Successful answers
+always run the original continuation.
+
+The standalone compiler freezes the arguments of trailing queries before
+saving. A closed build declares only database predicates with a function
+binding as dispatch targets for the prover. This omits names left over
+from discarded tautologies. This declaration does not cover arbitrary calls
+inside a user-defined theorem constructor.
+
 ## Managed struct source extension
 
 `src/port/struct.shen` registers `defstruct` with the kernel's source reader before ordinary macro

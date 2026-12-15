@@ -26,6 +26,102 @@ save itself, which is all `make stlib` does. To add a library or a program of yo
 shen-jit script tools/stlib.shen stlib.kl shen-jit-stlib
 ```
 
+## Compiling a THORN problem
+
+From a source checkout, `make thorn-image` saves an experimental prover
+with the standard library and THORN already loaded. It leaves the normal
+executable unchanged. Use a fresh process for each trusted problem.
+THORN writes the last proof to `prf.txt` in the working directory.
+Generated names in the proof can differ from the ordinary prover’s
+by a constant offset per prefix because specialization also generates fresh names.
+
+```sh
+make thorn-image
+root=$PWD
+out=$(mktemp -d)
+problem="$root/.deps/kernel/lib/thorn/Problems/schubert.shen"
+(cd "$out" && "$root/build/shen-jit-thorn" eval -l "$problem")
+```
+
+For repeated runs, prepare the database once. The compiler runs the setup
+forms and saves the queries as code. Each launch runs the proof searches.
+For Schubert’s Steamroller, check for 5,088,693 inferences and a true result.
+
+```sh
+build/shen-jit-thorn script tools/thorn-compile.shen --closed "$problem" "$out/steamroller"
+(cd "$out" && ./steamroller)
+```
+
+Use an untyped file ending in one or more top-level `(<-kb Goal)` forms.
+Queries interleaved with setup or inside other forms are unsupported.
+Choose a new output path. The builder checks for a readable file before
+running setup and again before saving, including aliases of the input.
+These checks cannot prevent a concurrent change to the path.
+The closed builder needs a fixed database.
+Use a full build by omitting `--closed` if the problem has no database
+or the query needs runtime evaluation. The closed builder also rejects
+theorem constructors that make arbitrary calls by computed name. The [usual saving restrictions](#saving-a-program)
+apply. Preparing an executable can cost more than a single source run.
+
+This tool assumes standard THORN helpers, a single database, no nested
+searches and ample Prolog memory. Like the kernel test harness it sets
+the timeout to 1,000,000 seconds. Use the ordinary prover if deadlines,
+resource exhaustion or custom search callbacks affect the result.
+
+By default the prover specializes depth checks, hypothesis scans and
+rule groups where the generated clauses match. This includes Horn databases
+with several predicates or arguments. It allocates no failure
+table. To opt in to reuse of
+exhausted failures within a query, configure caching before the database
+loads. For a standalone build, pass `--cache` to the compiler.
+
+```sh
+(cd "$out" && "$root/build/shen-jit-thorn" eval \
+  -e '(thorn.memo.configure auto auto auto)' -l "$problem")
+build/shen-jit-thorn script tools/thorn-compile.shen --cache --closed \
+  "$problem" "$out/steamroller-cached"
+```
+
+The configuration arguments are minimum remaining depth, whether to probe
+late in non-Horn searches, and maximum entries. Use nonnegative integers
+for depth and size, a Boolean for late probes, or `auto` for the automatic
+setting. Explicitly setting capacity to zero selects the original
+database compiler in the prepared image for comparison. To restrict non-Horn caching
+to a list of predicate names, configure `(thorn.memo.only [eats])` before
+loading the database.
+
+Run `make test-thorn-image` to compare the supplied problems with the standard
+library host. A separate audit changes the proof filename in temporary
+provers so every query leaves its own file. It also lets errors escape
+from `<-kb` so a failed search cannot hide an exception. It compares each file with
+the ordinary prover's output. For the bundled problems it allows one offset
+per generated name prefix. If a problem mentions a name like `c1`, `f2`
+or `x3`, the comparison requires identical bytes.
+Use `python3 -B tests/bench/thorn_compile.py --audit` to audit the default
+and add `--cache` to audit with failure caching enabled.
+
+For a separate differential check, run
+`python3 -B tests/bench/thorn_differential.py --count 100 --jobs 2`.
+The generator mixes unary and binary relations, quantified and ground
+goals, recursion, equality, repeated queries and database replacement.
+It compares each result, inference count, unproved goal and proof with
+stock using the same generated-name check as the audit. It runs the
+default prover, explicit zero capacity and two cache settings. Replay a failure using
+`--start SEED --count 1`. Each worker runs one prover at a time.
+
+For four rotating rounds on Unix, run
+`python3 -B tests/bench/thorn_compile.py --cpu --rounds 4`. Add `--cache`
+to measure with failure caching enabled. Build time,
+first launch and median fresh process CPU times are separate. Timed
+runs leave THORN's usual output path alone and compare only the final
+proof. Both runs check inference counts and unproved goals for every query.
+
+The search benchmark runs separately from the fast tests.
+Run `python3 -B tests/bench/thorn_compile.py --search-stress --cpu --rounds 3`
+to compare the default prover with stock. It times a non-Horn database and
+a single-predicate Horn database separately, checking all five unproved
+goals, their inference counts and their empty proof files.
+
 ## Building an executable
 
 Build a module that declares a `main` entry point with `shen-jit build app/app.shenmod -o hello`.

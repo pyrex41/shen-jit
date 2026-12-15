@@ -703,6 +703,26 @@ test-stlib: $(BUILD)/shen-jit-stlib
 	cd $(BUILD) && SHEN_JIT_GC_STRESS=$(GC_STRESS) ./shen-jit-stlib script ../tests/stlib.shen | \
 	  tail -1 | awk '{ print } END { exit !/ 0 failed/ }'
 
+# Optional prover for trusted THORN problems, with the test suite timeout.
+.PHONY: thorn-image test-thorn-image
+thorn-image: $(BUILD)/shen-jit-thorn
+
+$(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/thorn-memo.shen \
+                         $(KERNEL_DIR)/lib/thorn/datatypes.shen $(KERNEL_DIR)/lib/thorn/THORN20.shen
+	cd "$(KERNEL_DIR)/lib/thorn" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
+	  -l "$(abspath tools/thorn-memo.shen)" -e '(thorn.memo.enable)' \
+	  -e '(shen-jit.save-executable "$(abspath $@).tmp" [])' > /dev/null
+	mv "$@.tmp" "$@"
+	$(call AS_EXE,$@)
+
+test-thorn-image: $(BUILD)/shen-jit-thorn
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
+	  --baseline "$(BUILD)/shen-jit-stlib" --rounds 1
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
+	  --baseline "$(BUILD)/shen-jit-stlib" --audit
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
+	  --baseline "$(BUILD)/shen-jit-stlib" --audit --cache
+
 # What a prover computes, against counts that Shen/Scheme gives too (tests/thorn.sh).
 test-thorn: $(BUILD)/shen-jit-stlib
 	sh tests/thorn.sh $(abspath $(BUILD)/shen-jit-stlib) $(KERNEL_DIR)
