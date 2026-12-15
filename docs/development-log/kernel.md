@@ -292,6 +292,43 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Rename THORN rule variables in one traversal** (2026-12-15,
+  Apple M5 macOS arm64, kernel 43.9). The Shen-TPTP compilation study
+  suggested looking at repeated substitutions in the generated Prolog
+  rules. Skipping renaming entirely can change the names in proofs.
+  Instead use one environment and allocate names in kernel order.
+  Compare the entire lowered definition and the final name counter
+  with the kernel. An instrumented build agreed on the eight bundled
+  files and nine additional files. Keep the existing check for an
+  already shared prefix. Removing it at zero capacity made a unary
+  Horn fact and rule enter the debugger on a second split.
+
+  Ran stock, `11a04c2` and this change in randomized order for seven
+  rounds at depth four, with a two-second process budget. Took one
+  problem per domain from Shen-TPTP's small standalone FOF inputs
+  with one conjecture and 1–32 premises. Of 25 problems, ALG030+1
+  and LCL657+1.010 always timed out and ITP004+1 timed out once on
+  stock. On the 22 complete problems the geometric mean of paired
+  median CPU ratios gave 12.30% less database build time, 7.98%
+  less process CPU and 0.27% less search time than `11a04c2`.
+  Against stock the build still cost 5.45% more, search saved 1.06%
+  and the whole process saved 31.54%. The prepared executable grew
+  by 12,192 bytes to 4,070,156. The parser and driver were the same
+  for each run. A bounded failure to prove counts as a completed
+  search, with its status and inference count checked.
+
+- **Keep the general THORN proof replay path** (2026-12-15, Apple M5
+  macOS arm64, kernel 43.9, against `11a04c2`). A string-labelled proof
+  cannot unify with the hypothesis label. With no hypotheses the
+  timeout, depth and loop clauses together cost three inferences.
+  Bypassing the other work saved 7.2% inside Lists in 13 pairs,
+  but on a separate seven-round run of the above panel, 23 complete
+  problems saved only 0.09% process CPU and cost 0.02% more in search.
+  The extra branch was not worth keeping. A single fallback in the
+  dispatcher saved 0.6% inside Lists in 13 pairs. Extending the unary
+  first-child depth check to all arities cost 1.2% there. Neither
+  change showed a consistent gain across the short workloads.
+
 - **Keep closed THORN queries eligible after dispatch through fn**
   (2026-12-15, busy Apple M5 macOS arm64, kernel 43.8). Closed images
   discard lambda forms. Above 16 predicates the first search uses

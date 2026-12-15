@@ -162,6 +162,14 @@ charge the original logical inferences for work they skip. Unrecognised
 forms retain their ordinary expansion. A second database uses the original
 compiler and disables reuse.
 
+The Prolog expansion normally gives a single rule whose arguments are
+distinct variables. When it has the generated lock binding, no protected
+forms and no free variables, the private compiler renames parameters
+and nested binders in one traversal. It generates names in kernel order.
+A lambda extends the environment for its body. A let evaluates its value
+in the outer environment before the new binding takes effect. Other
+definitions go through the kernel's ordinary lowering.
+
 The general compiler shares the initial timeout, depth, complexity,
 hypothesis and loop clauses across predicates. It builds their fallback
 from the kernel's clause constructors. It also shares proof matching

@@ -191,6 +191,45 @@ def check_hypotheses(prover, baseline, root, stock):
         raise SystemExit(f"hypothesis continuation changed: {traces}")
 
 
+def check_lowering(prover, root):
+    # A single Horn predicate can already have the shared prefix even
+    # at zero capacity. A second split on that prefix enters the debugger.
+    out = subprocess.check_output(
+        [prover, "eval", "-e", "(kb-> [[p a] [all x [[p x] => [p b]]]])"],
+        cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, text=True, timeout=30)
+    if out.strip() != "compiled":
+        raise SystemExit(f"unexpected single-predicate compiler output: {out}")
+    # Compare the complete definition and the *next* generated name. The
+    # latter can become a Skolem constant in a later query.
+    probe = """(set bench.lower (shen-jit.function thorn.scan.lower))
+    (set bench.renamer (shen-jit.function thorn.scan.rename))
+    (set bench.renamed false)
+    (define thorn.scan.rename
+      X Env -> (do (set bench.renamed true) ((value bench.renamer) X Env)))
+    (set bench.checked 0)
+    (define thorn.scan.lower
+      X -> (let Start (value shen.*gensym*)
+                Actual ((value bench.lower) X)
+                End (value shen.*gensym*)
+                _ (set shen.*gensym* Start)
+                Expected (shen.shen->kl-h X)
+             (if (and (= Actual Expected) (= End (value shen.*gensym*)))
+                 (do (set bench.checked (+ 1 (value bench.checked))) Actual)
+                 (error "different THORN lowering"))))
+    (kb-> [[edge a b] [all x [all y [[edge x y] => [path x y]]]]
+           [all x [all y [all z [[[edge x z] & [path z y]] => [path x y]]]]]])
+    (if (and (value bench.renamed) (>= (value bench.checked) 2))
+        ok (error "missed generated rules"))
+    (thorn.scan.lower (protect [define bench.shadow X B L K C ->
+        [let K [+ K 1] [let X [lambda Y [C X Y]] [lambda K [X K]]]]]))
+    (set bench.renamed false)
+    (thorn.scan.lower (protect [define bench.literal B L K C ->
+        [let K [+ K 1] [protect Y]]]))
+    (if (value bench.renamed) (error "renamed protected variable") ok)"""
+    subprocess.run([prover, "eval", "-e", probe], cwd=root, check=True,
+                   stdout=subprocess.DEVNULL, timeout=30)
+
+
 def check_dispatch(prover, baseline, root, stock):
     # Both the definition and its curried lambda form can change after kb->.
     # A second database must never use the first one's direct calls.
@@ -557,6 +596,7 @@ def main():
             check_literal_heads(prover, args.baseline.resolve(), root, stock)
             check_lock_guard(prover, root)
             check_hypotheses(prover, args.baseline.resolve(), root, stock)
+            check_lowering(prover, root)
             check_dispatch(prover, args.baseline.resolve(), root, stock)
             check_discarded_predicate(prover, args.baseline.resolve(), root, stock)
             check_equation_rule(prover, args.baseline.resolve(), root, stock)

@@ -643,12 +643,44 @@
              (trap-error (thorn.memo.share D) (/. E D))
              true D)))
 
+\\ The Prolog compiler emits one variable-only rule with a fresh lock
+\\ key. Rename arguments and nested binders in one walk instead of a
+\\ substitution per variable. Allocate V, Z and W in kernel order so
+\\ later queries see exactly the same generated symbols. A let binds
+\\ its name only in its body, even when it shadows the incoming key.
+(define thorn.scan.rename
+  [lambda X Body] Env -> (let Y (gensym (protect Z))
+                           [lambda Y (thorn.scan.rename Body [[X | Y] | Env])])
+  [let X Value Body] Env -> (let Y (gensym (protect W))
+                             [let Y (thorn.scan.rename Value Env)
+                                    (thorn.scan.rename Body [[X | Y] | Env])])
+  [X | Xs] Env -> (map (/. A (thorn.scan.rename A Env)) [X | Xs])
+  X Env -> (tl (assoc X Env)) where (variable? X)
+  X _ -> X)
+
+(define thorn.scan.lower
+  [define F | Def] -> (thorn.scan.rule-kl (reverse Def) F [define F | Def])
+  Form -> (shen.shen->kl-h Form))
+
+(define thorn.scan.rule-kl
+  [[let K [+ K 1] Code] Arrow C K L B | Rev] F Form ->
+    (let Args (reverse [C K L B | Rev])
+         Body [let K [+ K 1] Code]
+      (if (and (= Arrow ->) (every? (fn variable?) Args)
+               (= (length Args) (length (remove-duplicates Args)))
+               (= 0 (occurrences protect Body))
+               (= [] (shen.find-free-vars Args Body)))
+          (let Env (map (/. X [X | (gensym (protect V))]) Args)
+            [defun F (map (fn tl) Env) (thorn.scan.rename Body Env)])
+          (shen.shen->kl-h Form)))
+  _ _ Form -> (shen.shen->kl-h Form))
+
 \\ Only the private copy of kb-> uses the modified expansion.
 \\ Run the same passes as eval before sharing code. Rewriting the
 \\ define earlier changes the number of generated names allocated
 \\ between Skolemisation of the database and the query.
 (define thorn.scan.eval
-  Form -> (let D (shen.shen->kl-h (shen.process-applications (macroexpand Form) (shen.find-types Form)))
+  Form -> (let D (thorn.scan.lower (shen.process-applications (macroexpand Form) (shen.find-types Form)))
                KL (trap-error (thorn.scan.share D) (/. E D))
              (eval-kl (shen.record-and-evaluate KL)))
     where (and (or (not (value thorn.*Horn?*)) (= (value thorn.memo.capacity) 0))
