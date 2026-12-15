@@ -292,6 +292,31 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Keep the THORN hypothesis scan and sign checks** (2026-12-15,
+  Apple M5 macOS arm64, kernel 43.8, packaged `b0ac637`). In two
+  exploratory pairs on non-Horn stress, skipping a clause early when
+  its sign differed saved 1.25% of instructions. Two other sign tests
+  cost 0.39% and 2.74% more. In seven randomized pairs the early skip
+  cost 4.0% more whole-process CPU on Dreadbury, losing every pair.
+  It saved 1.0% on Meaning.
+
+  Splitting the hypothesis walk into separate tail calls for matching
+  and nonmatching rows saved 1.71% of instructions on non-Horn stress.
+  Paired CPU savings against the package ranged from −13.5% to +30.1%
+  with a median of 3.9%. Median CPU savings on Meaning were 0.38%
+  and Dreadbury cost 2.0% more. Neither change justified another
+  generated check or splitting the recursion.
+
+  Two seven-pair runs of the unchanged package against source THORN
+  on the same host gave median speedups of 1.944× and 2.044× on
+  non-Horn stress. The combined median was 1.982×. Seven of 14 CPU
+  ratios reached 2×, though all 14 instruction ratios exceeded 2×.
+  The eight bundled files saved 41.8% of CPU by geometric mean and
+  31.5% inside search. With 31 pairs, first searches on Lineage and
+  Lists cost 3.2% and 5.0% more by paired median while whole-process
+  CPU fell 51.2% and 51.4%. The intervals for both inner medians
+  straddled the 3% regression threshold.
+
 - **Package the prepared THORN prover** (2026-12-15, Apple M5 macOS
   arm64, with the prover from `fa2b07d`, against the archive script at `81e4c98`). Stage the kernel’s
   two THORN sources and license in the source tarball. With no kernel
