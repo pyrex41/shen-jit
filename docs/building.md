@@ -61,7 +61,7 @@ These can be set on the command line, or in a file `local.mk`, which git ignores
 | `SHEN_COMPOSE` | `.deps/shen-compose/shen-compose` | Composes port overrides from the kernel sources |
 | `SHEN_SCHEME` | `.deps/shen-scheme/bin/shen-scheme` | Shen/Scheme, for `make bench` and `make bench-independent` |
 | `KERNEL_KL` | `.deps/kernel/klambda` | The kernel's KLambda directory. Checkout builds need `sources/` and `extensions/` alongside it. |
-| `KERNEL_DIR` | `.deps/kernel` | The kernel, for `make test-kernel`, `make test-thorn`, `make test-overrides` and `make bench-independent` |
+| `KERNEL_DIR` | `.deps/kernel` | The kernel, for `make dist`, `make thorn-image` in a checkout, `make test-kernel`, `make test-thorn`, `make test-overrides` and `make bench-independent` |
 | `BENCH_DIR` | `.deps/shen-scheme-src` | Shen/Scheme's sources, for `make bench` |
 | `STLIB_DIR` | none | The standard library's sources, for `make bench-independent`, which leaves that workload out without them |
 | `PANDOC` | `pandoc` | pandoc, for `make guide` and `make dist`. On Linux, `sh tools/ci-deps.sh pandoc DIR` fetches the release CI uses |

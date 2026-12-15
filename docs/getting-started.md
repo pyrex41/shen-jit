@@ -2,10 +2,13 @@
 
 ## Install
 
-Each [release](https://github.com/tizoc/shen-jit/releases) has an archive for each platform, holding two
-executables, the optional libraries, this guide, the example applications and the tests: `shen-jit`,
-`shen-jit-stlib`, which has the [standard library](programs.md#the-standard-library) loaded, `lib/`, `include/`,
-`guide/index.html`, `example-apps/` and `tests/`.
+Each platform’s [release archive](https://github.com/tizoc/shen-jit/releases) includes three executables.
+
+- `shen-jit` starts the language and compiler.
+- `shen-jit-stlib` also loads the [standard library](programs.md#the-standard-library).
+- `shen-jit-thorn` has the standard library and the [THORN prover](programs.md#compiling-a-thorn-problem) ready to use.
+
+The archive also includes `lib/`, `include/`, `guide/index.html`, `tools/`, `example-apps/` and `tests/`.
 
 | Platform | Archive | Can load C libraries |
 | --- | --- | --- |
@@ -42,10 +45,11 @@ tar xzf shen-jit-VERSION.tar.gz
 cd shen-jit-VERSION
 make                              # build/shen-jit
 make stlib                        # build/shen-jit-stlib
+make thorn-image                  # build/shen-jit-thorn (also builds shen-jit-stlib)
 make install PREFIX=/usr/local    # copies build/shen-jit to PREFIX/bin
 ```
 
-`make install` copies only `shen-jit`, under `DESTDIR` if that is set. It leaves out `shen-jit-stlib` and the libraries in `lib/`,
+`make install` copies only `shen-jit`, under `DESTDIR` if that is set. It leaves out `shen-jit-stlib`, `shen-jit-thorn` and the libraries in `lib/`,
 which an installed executable finds through `SHEN_JIT_PATH`.
 
 `make release` strips debug information and symbols. The resulting single file also carries

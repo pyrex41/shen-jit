@@ -28,9 +28,15 @@ shen-jit script tools/stlib.shen stlib.kl shen-jit-stlib
 
 ## Compiling a THORN problem
 
-From a source checkout, `make thorn-image` saves an experimental prover
-with the standard library and THORN already loaded. It leaves the normal
-executable unchanged. Use a fresh process for each trusted problem.
+Binary releases include the experimental `shen-jit-thorn` prover with the
+standard library and THORN already loaded. From the unpacked archive,
+run `./shen-jit-thorn eval -l problem.shen` with your own problem file.
+To compile it, run `./shen-jit-thorn script tools/thorn-compile.shen problem.shen solve`,
+then `./solve`. Use a fresh process for each trusted problem.
+
+From source, run `make thorn-image` once. It builds a separate executable
+and reuses it until its inputs change. The Schubert example below uses
+the kernel problem collection from `make deps` in a checkout.
 THORN writes the last proof to `prf.txt` in the working directory.
 Generated names in the proof can differ from the ordinary prover’s
 by a constant offset per prefix because specialization also generates fresh names.

@@ -93,6 +93,13 @@ with tempfile.TemporaryDirectory() as directory:
     for exe in ("shen-jit", "shen-jit-stlib"):
         if run(root, exe, "eval", "-e", "(+ 20 22)").strip() != "42":
             raise SystemExit(f"{exe} failed evaluation")
+    if not (root / "LICENSE-thorn.txt").read_bytes():
+        raise SystemExit("missing THORN notice")
+    (root / "fact.shen").write_text("(kb-> [[p a]])\n(<-kb [p a])\n")
+    run(root, "shen-jit-thorn", "script", "tools/thorn-compile.shen", "--closed",
+        "fact.shen", binary(root, "fact").name)
+    if "36 inferences," not in run(root, "fact") or not (root / "prf.txt").read_bytes():
+        raise SystemExit("packaged THORN program did not prove its fact")
     run(root, "shen-jit", "build", "example-apps/depends/depends.shenmod")
     fixture = "example-apps/depends/fixture/"
     output = run(root, "depends", "--why", "main", "b.stop",

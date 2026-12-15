@@ -348,6 +348,7 @@ KERNEL_NAMESPACES := $(KERNEL_EXTENSIONS)/namespaces.shen
 GENERATED := stage0/*.sbc stage0/*.forms port/lower.kl port/struct.kl port/module.kl port/overrides.kl port/shen-jit.kl bench/programs.sbc kl/ops.sbc stlib/stlib.kl
 
 ifneq ($(wildcard generated/stage0),)
+THORN_DIR := generated/thorn
 $(BUILD)/generated.done:
 	mkdir -p $(BUILD)
 	cp -R generated/. $(BUILD)/
@@ -356,6 +357,7 @@ $(BUILD)/generated.done:
 $(BUILD)/stage0/.done $(BUILD)/port/lower.kl $(BUILD)/port/struct.kl $(BUILD)/port/module.kl $(BUILD)/port/overrides.kl $(BUILD)/port/shen-jit.kl $(BUILD)/bench/programs.sbc $(BUILD)/kl/ops.sbc $(BUILD)/stlib/stlib.kl: $(BUILD)/generated.done
 	@:
 else
+THORN_DIR = $(KERNEL_DIR)/lib/thorn
 # The kernel's precompiled standard library, for make stlib.
 $(BUILD)/stlib/stlib.kl: $(KERNEL_KL)/stlib.kl | host
 	mkdir -p $(BUILD)/stlib
@@ -533,6 +535,8 @@ dist: check-generated guide
 	rm -rf $(BUILD)/$(DIST) && mkdir -p $(BUILD)/$(DIST)/generated
 	git ls-files -z | tar --null -T - -cf - | tar -C $(BUILD)/$(DIST) -xf -
 	cd $(BUILD) && tar -cf - $(GENERATED) | tar -C $(DIST)/generated -xf -
+	mkdir -p $(BUILD)/$(DIST)/generated/thorn
+	cp $(addprefix $(THORN_DIR)/,datatypes.shen THORN20.shen License.txt) $(BUILD)/$(DIST)/generated/thorn/
 	cp -R $(BUILD)/guide $(BUILD)/$(DIST)/guide
 	COPYFILE_DISABLE=1 tar -C $(BUILD) --no-xattrs -czf $(BUILD)/$(DIST).tar.gz $(DIST) # no macOS metadata
 	rm -rf $(BUILD)/$(DIST)
@@ -708,8 +712,8 @@ test-stlib: $(BUILD)/shen-jit-stlib
 thorn-image: $(BUILD)/shen-jit-thorn
 
 $(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/thorn-memo.shen \
-                         $(KERNEL_DIR)/lib/thorn/datatypes.shen $(KERNEL_DIR)/lib/thorn/THORN20.shen
-	cd "$(KERNEL_DIR)/lib/thorn" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
+                         $(THORN_DIR)/datatypes.shen $(THORN_DIR)/THORN20.shen
+	cd "$(THORN_DIR)" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
 	  -l "$(abspath tools/thorn-memo.shen)" -e '(thorn.memo.enable)' \
 	  -e '(shen-jit.save-executable "$(abspath $@).tmp" [])' > /dev/null
 	mv "$@.tmp" "$@"

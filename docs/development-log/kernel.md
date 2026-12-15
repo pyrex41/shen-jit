@@ -292,6 +292,17 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Package the prepared THORN prover** (2026-12-15, Apple M5 macOS
+  arm64, with the prover from `fa2b07d`, against the archive script at `81e4c98`). Stage the kernel’s
+  two THORN sources and license in the source tarball. With no kernel
+  checkout or bootstrap host, build the separate prover after stripping
+  the base executable. A second make reused it. Touching THORN20.shen
+  rebuilt it. The packaged source loader, full program and closed program
+  each proved a fact in 36 inferences. With identical binaries and guide
+  for the 836 common files, the archive grew from 3,333,655 to 4,383,102
+  bytes. The additions were the 3,883,942-byte prover and its license.
+  Leave the base executable, plain make and make install unchanged.
+
 - **Share THORN predicate entry and fact proof code** (2026-12-15, Apple
   M5 macOS arm64, development builds from `fa2b07d` against stock with
   the same kernel). Generate the fallback from the kernel's clauses.

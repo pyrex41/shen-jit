@@ -50,7 +50,7 @@ jobs:
           kernel=$(sh tools/ci-deps.sh kernel "$RUNNER_TEMP/kernel")
           compose=$(sh tools/ci-deps.sh shen-compose "$RUNNER_TEMP/shen-compose")
           host=$(sh tools/ci-deps.sh shen-jit "$RUNNER_TEMP/host")
-          make BOOTSTRAP="$host" SHEN_COMPOSE="$compose" KERNEL_KL="$kernel/klambda" PANDOC="$pandoc" check-docs check-lowerer dist
+          make BOOTSTRAP="$host" SHEN_COMPOSE="$compose" KERNEL_KL="$kernel/klambda" KERNEL_DIR="$kernel" PANDOC="$pandoc" check-docs check-lowerer dist
       - name: Check offline guide layout
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
@@ -157,7 +157,7 @@ jobs:
         # Both targets can write build/shen-jit. Finish stripping it before stlib.
         run: |
           make -j4 ${{ matrix.static && 'STATIC=1' || '' }} release
-          make ${{ matrix.static && 'STATIC=1' || '' }} stlib
+          make ${{ matrix.static && 'STATIC=1' || '' }} thorn-image
       - name: Package and test the archive
         run: |
           archive=$(sh tools/package.sh ${{ matrix.platform }})
