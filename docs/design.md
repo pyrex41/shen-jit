@@ -202,6 +202,10 @@ before skipping the branch. Consecutive rules with the same literal
 can share the check. An argument mismatch, an aliased proof variable
 or too little space for the skipped allocations keeps the ordinary path.
 
+Each predicate checks the rewrite depth before building the list of
+subterms. A shared function checks the index and passes the same list
+to THORN when the index cannot rule out a match.
+
 The rewrite shortcut needs a complete index of the outer constructors
 on both sides of every equation. Each top-level equation fact contributes
 two entries. If the database contains any further equality occurrences,

@@ -292,6 +292,34 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Share the rewrite fallback across THORN predicates** (2026-12-15,
+  Apple M5 macOS arm64, kernel 43.9, against `e34afb6`). Leave the
+  depth cut before argument construction. Pass the list of subterms
+  once to the index and reuse it when THORN must try an equation.
+  Proving `[p b]` from `[p a]` and `[a = b]` now calls `subterms`
+  twice including replay, down from three calls, at 143 inferences.
+  The prepared executable on the same host shrank by 2,812 bytes.
+  Binding the list locally still duplicated the fallback in each
+  predicate. In 17 randomized rounds this cost 3.3% over stock in
+  Groups search. Removing forwarding lambdas instead cost 5.6%.
+
+  Even predicates with rewriting turned off compile the guarded
+  fallback on first use. In 15 randomized rounds each with zero and
+  nine unrelated definitions, sharing it saved 4.6% and 4.3% inside
+  Groups against stock. Lists cost 0.8% and 2.5% more, with both
+  intervals extending above 3%. Across nine short files the geometric
+  mean search savings against `e34afb6` were 2.6% and 1.4%.
+
+  In seven rounds the eight bundled files saved 46.2% process CPU
+  and 32.3% search CPU against stock. Against `e34afb6` they saved
+  0.4% and 0.8%. Tarski dreammachine saved 5.1% process CPU against
+  that revision with virtually unchanged instruction counts. Horn and
+  non-Horn stress cost 1.4% and 2.0% more, with wide ranges in both
+  directions. Against stock the paired medians were 2.037× and 1.997×.
+  On 22 complete files of the 25-domain panel, search saved 0.14%
+  over `e34afb6`. Three had timeouts. These results support sharing
+  the code for the short files, with no clear gain on long searches.
+
 - **Measure larger THORN databases and keep direct dispatch**
   (2026-12-15, Apple M5 macOS arm64, kernel 43.9, `c55aaf5` against
   stock 0.20). Seven randomized rounds through the Shen-TPTP driver

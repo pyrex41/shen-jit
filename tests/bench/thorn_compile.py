@@ -331,6 +331,17 @@ def check_discarded_predicate(prover, baseline, root, stock):
 
 
 def check_equation_rule(prover, baseline, root, stock):
+    # The index cannot reject b. Search and proof replay each need
+    # the subterms once, even when the kernel must try the equation.
+    probe = """(set bench.terms (shen-jit.function thorn.subterms))
+    (set bench.count 0)
+    (define thorn.subterms
+      X -> (do (set bench.count (+ 1 (value bench.count))) ((value bench.terms) X)))
+    (set thorn.*depth* 6)
+    (kb-> [[p a] [a = b]])
+    (if (and (<-kb [p b]) (= 2 (value bench.count))) ok (error "unexpected rewrite traversal"))"""
+    subprocess.run([prover, "eval", "-e", probe], cwd=root, check=True,
+                   stdout=subprocess.DEVNULL, timeout=30)
     # Treating the index of unconditional equations as complete gives 86.
     cases = [("(set thorn.*depth* 2) (kb-> [[[p a] v [d = e]]])", "(<-kb [p d])",
               ["90 inferences", "[p d] is unproved"], False, False),

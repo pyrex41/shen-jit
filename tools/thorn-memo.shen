@@ -455,6 +455,14 @@
       [let W [shen.lazyderef R B] (thorn.scan.slot Size W B D M Code)])
   Body D M -> (thorn.scan.prune Body D M))
 
+\\ Keep only the depth cut in each predicate. The index can decline
+\\ a term, so pass the same subterms to the kernel on that path.
+(define thorn.rw.run
+  F Fn S Args Ts H D M R B L K C ->
+    (if (and (value thorn.scan.active) (not (value thorn.*show?*))
+             (not (= false (value thorn.rw.roots))) (thorn.rw.check S Args Ts H D M B K L))
+        false (thorn.rewriteA+B F Fn S Args Ts H (+ 2 (shen.deref D B)) M R B L K C)))
+
 (define thorn.scan.prune
   [lambda X Body] D M -> [lambda X (thorn.scan.after Body D M)]
   [freeze Body] D M -> [freeze (thorn.scan.after Body D M)]
@@ -471,10 +479,7 @@
   [thorn.rewriteA+B F Fn S Args [thorn.subterms Ts] H [+ 2 [shen.deref D B]] M R B L K C] D M ->
     [if [and [value thorn.scan.active] [> [+ D 2] M]]
         [do [thorn.rw.cut 1 [+ K 1] L] false]
-        [if [and [value thorn.scan.active]
-                 [and [and [not [value thorn.*show?*]] [not [= false [value thorn.rw.roots]]]]
-                      [thorn.rw.check S Args [thorn.subterms Ts] H D M B K L]]]
-            false [thorn.rewriteA+B F Fn S Args [thorn.subterms Ts] H [+ 2 [shen.deref D B]] M R B L K C]]]
+        [thorn.rw.run F Fn S Args [thorn.subterms Ts] H D M R B L K C]]
   [thorn.show H P A I B L K [freeze [is V [cons Y H] B L K [freeze [F | Args]]]]] D M ->
     (let N (thorn.scan.depth (reverse Args) V F B L K D M)
          Call [thorn.show H P A I B L K [freeze [is V [cons Y H] B L K [freeze [F | Args]]]]]
