@@ -292,6 +292,27 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Skip the depth pass over facts** (2026-12-15, Apple M5 macOS
+  arm64, kernel 43.9). On Groups, a database-only run without pruning
+  took 204 million instructions against 213 million with it. Walking
+  just the arguments of each call still left roughly 4% more instructions
+  than a prepared stock prover. Instead, track whether any clause has
+  a body while compiling the groups. Without bodies or rewriting, the
+  general predicate compiler can keep the original tail.
+
+  In 61 shuffled rounds against a prepared stock image on the same
+  runtime, with zero and nine unrelated definitions, median paired
+  process CPU changed from 2.5% and 4.7% more (`a452c8b`) to 1.9% and
+  1.7% less. The host was busy. The 23rd and 39th ratios out of 61
+  spanned 0.950–1.012 and 0.939–1.016. Instruction counts went from
+  4.0% and 4.3% more to 4.3% and 3.9% less. Final proof files and
+  inference counts agreed at the end of each run.
+
+  Separate the standalone builder from search specialization, guard
+  against nested queries and database replacement during optimized
+  searches, and run both proof audits and 100 generated comparisons
+  on every release platform in CI.
+
 - **Share cached non-Horn failures when there is room** (2026-12-15,
   Apple M5 macOS arm64, kernel 43.9). Requiring the same free variable
   offset everywhere protects the exhaustion trace but splits equivalent

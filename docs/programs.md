@@ -67,11 +67,15 @@ The closed builder needs a fixed database.
 Use a full build by omitting `--closed` if the problem has no database
 or the query needs runtime evaluation. The closed builder also rejects
 theorem constructors that make arbitrary calls by computed name. The [usual saving restrictions](#saving-a-program)
-apply. Preparing an executable can cost more than a single source run.
+apply. Reuse the prepared prover across problem files. Building the
+prover or compiling a standalone executable for each input can cost
+more than a single source run.
 
 This tool assumes standard THORN helpers, a single database, no nested
 searches and ample Prolog memory. Like the kernel test harness it sets
-the timeout to 1,000,000 seconds. Use the ordinary prover if deadlines,
+the timeout to 1,000,000 seconds. Changing it disables specialization
+at query entry. An active specialized search rejects a nested search
+or database replacement. Use the ordinary prover if deadlines,
 resource exhaustion or custom search callbacks affect the result.
 
 By default the prover specializes depth checks, hypothesis scans and

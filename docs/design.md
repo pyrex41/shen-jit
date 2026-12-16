@@ -162,6 +162,14 @@ charge the original logical inferences for work they skip. Unrecognised
 forms retain their ordinary expansion. A second database uses the original
 compiler and disables reuse.
 
+The search compiler in `tools/thorn-memo.shen` examines the signed
+clauses as the kernel groups them. If every body is empty and rewriting
+is off, the general predicate compiler shares the prefix and leaves the
+clause tail alone. There are no child calls to prune. The standalone
+builder in `tools/thorn-program.shen` handles query extraction, dispatch
+in closed programs and saving the executable. Both are loaded once when
+building the optional prover.
+
 The Prolog expansion normally gives a single rule whose arguments are
 distinct variables. When it has the generated lock binding, no protected
 forms and no free variables, the private compiler renames parameters

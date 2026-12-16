@@ -711,21 +711,23 @@ test-stlib: $(BUILD)/shen-jit-stlib
 .PHONY: thorn-image test-thorn-image
 thorn-image: $(BUILD)/shen-jit-thorn
 
-$(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/thorn-memo.shen \
+$(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/thorn-memo.shen tools/thorn-program.shen \
                          $(THORN_DIR)/datatypes.shen $(THORN_DIR)/THORN20.shen
 	cd "$(THORN_DIR)" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
-	  -l "$(abspath tools/thorn-memo.shen)" -e '(thorn.memo.enable)' \
+	  -l "$(abspath tools/thorn-memo.shen)" -l "$(abspath tools/thorn-program.shen)" -e '(thorn.memo.enable)' \
 	  -e '(shen-jit.save-executable "$(abspath $@).tmp" [])' > /dev/null
 	mv "$@.tmp" "$@"
 	$(call AS_EXE,$@)
 
 test-thorn-image: $(BUILD)/shen-jit-thorn
-	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
-	  --baseline "$(BUILD)/shen-jit-stlib" --rounds 1
-	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
-	  --baseline "$(BUILD)/shen-jit-stlib" --audit
-	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<" \
-	  --baseline "$(BUILD)/shen-jit-stlib" --audit --cache
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<$(EXE)" \
+	  --baseline "$(BUILD)/shen-jit-stlib$(EXE)" --rounds 1
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<$(EXE)" \
+	  --baseline "$(BUILD)/shen-jit-stlib$(EXE)" --audit
+	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<$(EXE)" \
+	  --baseline "$(BUILD)/shen-jit-stlib$(EXE)" --audit --cache
+	python3 -B tests/bench/thorn_differential.py --kernel "$(KERNEL_DIR)" --prover "$<$(EXE)" \
+	  --baseline "$(BUILD)/shen-jit-stlib$(EXE)" --count 100 --jobs 2
 
 # What a prover computes, against counts that Shen/Scheme gives too (tests/thorn.sh).
 test-thorn: $(BUILD)/shen-jit-stlib

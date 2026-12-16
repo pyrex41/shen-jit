@@ -194,7 +194,6 @@ jobs:
             if [ "$status" -ne 0 ]; then exit "$status"; fi
           done
       - name: Check the optional THORN image and audit both cache modes
-        if: matrix.platform == 'linux-x86_64'
         run: make "KERNEL_DIR=$KERNEL_DIR" test-thorn-image
       # A real Ctrl-C, which tests/cli.sh cannot send there. The runner's own Python, for ctypes.windll.
       - name: Ctrl-C

@@ -404,6 +404,32 @@ def check_equation_rule(prover, baseline, root, stock):
 def check_cache(prover, root, problems):
     proof = root / "prf.txt"
     source = problems / "Problems/schubert.shen"
+    # Reenter through a callback while the outer search owns the table.
+    # THORN catches the error and reports it as a failed query.
+    for call, message in (("(<-kb [p a])", "nested THORN search"),
+                          ("(kb-> [[p b]])", "cannot replace a database")):
+        out = subprocess.check_output([
+            prover, "eval", "-e", "(thorn.memo.configure auto auto auto)",
+            "-e", "(kb-> [[p a]])",
+            "-e", f"(define thorn.timeout? -> (do {call} false))",
+            "-e", "(<-kb [p a])",
+            "-e", """(if (and (not (value thorn.scan.active)) (= [] (value thorn.memo.cache)))
+                         ok (error "search state leaked"))""",
+            "-e", "(define thorn.timeout? -> false)",
+            "-e", "(<-kb [p a])"], cwd=root, text=True, timeout=30)
+        if message not in out or out.count("[p a] is unproved") != 1 or not proof.read_bytes():
+            raise SystemExit(f"nested call damaged the outer database: {out}")
+        proof.unlink()
+    # Facts retain the original clause tail and the shared search prefix.
+    # A deadline changed after compilation must disable the shortcuts.
+    subprocess.run([prover, "eval", "-e", "(kb-> [[p a] [q b]])",
+                    "-e", """(if (and (thorn.memo.eligible? [p a])
+                                      (= 1 (occurrences thorn.show (ps p)))
+                                      (= 0 (occurrences thorn.scan.fact (ps p))))
+                                 ok (error "unexpected fact specialization"))""",
+                    "-e", "(set thorn.*time-allowed* 1)",
+                    "-e", '(if (thorn.memo.eligible? [p a]) (error "ignored deadline") ok)'],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=30)
     # The default specializes validated searches without a failure table.
     for name, pred, guard in (("schubert", "eats", "thorn.scan.start"), ("ec", "p", "thorn.memo.skip?")):
         check = f"""(if (and (= 0 (value thorn.memo.capacity))
