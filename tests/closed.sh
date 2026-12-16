@@ -256,7 +256,9 @@ runs inlined '[20 30]' inlined --dispatch inlined-call double --dispatch inlined
 runs chosen '42' chosen --dispatch chosen double
 runs properties '[2 3] 5 [2 attribute blue not found for shapes' properties
 runs no-property '[attribute at-all not found for nothing' no-property
+export SHEN_JIT_CLOSED_COMPRESS=1
 runs heap-run 'true changed shared end' heap-run
+unset SHEN_JIT_CLOSED_COMPRESS
 runs printers '#<point x: 1 y: [2 "x"]> shown 7 vector 1 vector 2 <<unprinted 3>>' printers
 runs isolates '17 #<point x: 1 y: 2> native <receive endpoint 0>' isolates
 runs at-end 'ended' at-end

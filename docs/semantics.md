@@ -407,7 +407,8 @@ Image formats 7 and 8 use a header followed by sections and a trailer, all littl
   program space's symbol slots and objects, of the heap and of the root sections,
   the program space's first free symbol slot, and the primitive table's size and a
   checksum of its names, so an image cannot load against a different primitive table.
-- **Repeated heap word** (format 8 only). Closed executables can omit up to
+- **Repeated heap word** (format 8 only). With `SHEN_JIT_CLOSED_COMPRESS=1`
+  at build time, closed executables can omit up to
   16,384 consecutive copies of one heap word. Two additional 64-bit fields
   after the header give the prefix length in words, including the first
   occurrence, and the number of omitted copies. The heap size in the header

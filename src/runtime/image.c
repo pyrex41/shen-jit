@@ -374,7 +374,10 @@ static uint64_t write_contents(const char *path, const char *mode, const ImageCo
 
 uint64_t image_append_contents(const char *path, const ImageContents *image, bool program)
 {
-    HeapRun run = longest_run(image->parts[IMAGE_HEAP], image->words[IMAGE_HEAP]);
+    HeapRun run = {0};
+    const char *compress = getenv("SHEN_JIT_CLOSED_COMPRESS");
+    if (compress && !strcmp(compress, "1"))
+        run = longest_run(image->parts[IMAGE_HEAP], image->words[IMAGE_HEAP]);
     return write_contents(path, "ab", image, program, run);
 }
 
