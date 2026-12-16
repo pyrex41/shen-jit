@@ -171,6 +171,18 @@ cat > "$dir/closed.shen" <<'EOF'
 (define printers
   -> (output "~S ~S ~A ~A ~A~%" (point.make 1 [2 "x"]) (shown-point.make 7) (value c.*vector*) (tagged show-vector 2)
              (tagged unprinted 3)))
+(define fill-run
+  V 0 X -> V
+  V N X -> (fill-run (address-> V N X) (- N 1) X))
+(set c.*run* (address-> (fill-run (absvector 10002) 10000 (absvector 1)) 10001 end))
+(set c.*alias* (value c.*run*))
+(define heap-run
+  -> (let V (value c.*run*)
+          W (value c.*alias*)
+          _ (address-> (<-address V 1) 0 shared)
+          _ (address-> V 5000 changed)
+          (output "~A ~A ~A ~A~%" (shen-jit.same? V W) (<-address W 5000)
+                  (<-address (<-address W 10000) 0) (<-address W 10001))))
 (define unsafe-printer -> (output "~A~%" (unsafe-point.make 1)))
 
 \\ Isolates, with what they run in a lambda, through a scope, or computed.
@@ -244,6 +256,7 @@ runs inlined '[20 30]' inlined --dispatch inlined-call double --dispatch inlined
 runs chosen '42' chosen --dispatch chosen double
 runs properties '[2 3] 5 [2 attribute blue not found for shapes' properties
 runs no-property '[attribute at-all not found for nothing' no-property
+runs heap-run 'true changed shared end' heap-run
 runs printers '#<point x: 1 y: [2 "x"]> shown 7 vector 1 vector 2 <<unprinted 3>>' printers
 runs isolates '17 #<point x: 1 y: 2> native <receive endpoint 0>' isolates
 runs at-end 'ended' at-end

@@ -400,14 +400,21 @@ come before those arguments.
 
 ## 15. Image format
 
-Image format 7 uses a header followed by sections and a trailer, all little-endian.
+Image formats 7 and 8 use a header followed by sections and a trailer, all little-endian.
 
 - **Header:** magic `SJHI`, format version, the executable's build identifier
   (an image loads only into the build that wrote it), word size, the sizes of the
   program space's symbol slots and objects, of the heap and of the root sections,
   the program space's first free symbol slot, and the primitive table's size and a
   checksum of its names, so an image cannot load against a different primitive table.
-- **Symbols** come first. The header counts the four 64-bit words each symbol occupies
+- **Repeated heap word** (format 8 only). Closed executables can omit up to
+  16,384 consecutive copies of one heap word. Two additional 64-bit fields
+  after the header give the prefix length in words, including the first
+  occurrence, and the number of omitted copies. The heap size in the header
+  includes those copies. The loader restores them before relocating pointers,
+  preserving object identity and offsets. The writer keeps format 7 when the
+  saving would not exceed the two fields.
+- **Symbols** follow. The header counts the four 64-bit words each symbol occupies
   in memory. On disk a symbol takes 20 bytes, consisting of a packed name reference
   (below), a 64-bit hash and the 64-bit cell word. A free slot has a zero name and stores
   its link in place of the hash. If either the program objects or the heap exceed 1 GiB,

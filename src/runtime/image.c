@@ -15,7 +15,34 @@
 #define SJ_BUILD_ID "development"
 #endif
 
-enum { IMAGE_VERSION = 7 };
+enum { IMAGE_VERSION = 7, RUN_VERSION = 8, MAX_REPEAT = 16384 };
+
+/* A closed program may keep a large idle Prolog vector. Omit copies of
+   one word in the serialized heap, keeping every object at its old offset
+   after expansion. Bound the extra allocation even for a corrupt header. */
+typedef struct {
+    uint64_t prefix; /* through the word to repeat */
+    uint64_t repeat; /* additional copies */
+} HeapRun;
+
+static HeapRun longest_run(const V *heap, size_t words)
+{
+    HeapRun best = {0};
+    for (size_t i = 0; i < words;) {
+        size_t start = i++;
+        while (i < words && heap[i] == heap[start])
+            i++;
+        size_t copies = i - start - 1;
+        if (copies > best.repeat && copies > sizeof best / sizeof(V)) {
+            best = (HeapRun){start + 1, copies};
+            if (copies >= MAX_REPEAT) {
+                best.repeat = MAX_REPEAT;
+                break;
+            }
+        }
+    }
+    return best;
+}
 
 typedef struct {
     char magic[4];
@@ -305,21 +332,34 @@ static bool write_symbols(FILE *f, const V *p, size_t words, size_t stride)
     return fwrite(buf, 1, used, f) == used;
 }
 
-static uint64_t write_contents(const char *path, const char *mode, const ImageContents *c, bool program)
+static uint64_t write_contents(const char *path, const char *mode, const ImageContents *c, bool program,
+                               HeapRun run)
 {
     ImageHeader h = {{'S', 'J', 'H', 'I'}, IMAGE_VERSION, {0}, sizeof(V), c->words[IMAGE_SYMBOLS],
                      c->words[IMAGE_PROGRAM], c->words[IMAGE_HEAP], c->words[IMAGE_CELLS],
                      c->words[IMAGE_CONSTS], c->words[IMAGE_GLOBALS], c->free_symbol,
                      primitive_count, primitive_checksum()};
+    if (run.repeat)
+        h.version = RUN_VERSION;
     strncpy(h.build, SJ_BUILD_ID, sizeof h.build - 1);
     FILE *f = sj_fopen(path, mode);
     bool ok = f && h.symbol_words % SYM_WORDS == 0 && fwrite(&h, sizeof h, 1, f) == 1;
     size_t stride = image_symbol_bytes(h.program_words, h.heap_words);
     uint64_t bytes = h.symbol_words / SYM_WORDS * stride;
+    if (run.repeat) {
+        ok = ok && fwrite(&run, sizeof run, 1, f) == 1;
+        bytes += sizeof run;
+    }
     ok = ok && write_symbols(f, c->parts[IMAGE_SYMBOLS], h.symbol_words, stride);
     for (size_t part = IMAGE_PROGRAM; ok && part < IMAGE_PARTS; part++)
         if (part >= IMAGE_CELLS) {
             ok = write_slots(f, c->parts[part], c->words[part], &bytes);
+        } else if (part == IMAGE_HEAP && run.repeat) {
+            const V *heap = c->parts[part];
+            size_t end = run.prefix + run.repeat, tail = h.heap_words - end;
+            ok = fwrite(heap, sizeof(V), run.prefix, f) == run.prefix &&
+                 fwrite(heap + end, sizeof(V), tail, f) == tail;
+            bytes += (run.prefix + tail) * sizeof(V);
         } else {
             ok = !c->words[part] || fwrite(c->parts[part], sizeof(V), c->words[part], f) == c->words[part];
             bytes += c->words[part] * sizeof(V);
@@ -334,7 +374,8 @@ static uint64_t write_contents(const char *path, const char *mode, const ImageCo
 
 uint64_t image_append_contents(const char *path, const ImageContents *image, bool program)
 {
-    return write_contents(path, "ab", image, program);
+    HeapRun run = longest_run(image->parts[IMAGE_HEAP], image->words[IMAGE_HEAP]);
+    return write_contents(path, "ab", image, program, run);
 }
 
 /* The root array, or the globals without one, rebased. */
@@ -428,7 +469,7 @@ static bool write_copy(VM *vm, const char *path, const char *mode, bool program)
     copy_slots(vm, &vm->program->cells, c.parts[IMAGE_CELLS], c.words[IMAGE_CELLS]);
     copy_slots(vm, &vm->program->consts, c.parts[IMAGE_CONSTS], c.words[IMAGE_CONSTS]);
     copy_slots(vm, NULL, c.parts[IMAGE_GLOBALS], c.words[IMAGE_GLOBALS]);
-    bool ok = write_contents(path, mode, &c, program);
+    bool ok = write_contents(path, mode, &c, program, (HeapRun){0});
     free(copy);
     return ok;
 }
@@ -677,20 +718,29 @@ VM *image_load(const char *path, size_t min_semispace_words, size_t stack_words,
     if (!read_trailer(f, end, &t) || t.length < sizeof h + sizeof t ||
         fseek(f, end - (long)t.length, SEEK_SET) != 0 ||
         fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "SJHI", 4) != 0 ||
-        h.version != IMAGE_VERSION || memcmp(h.build, build, sizeof build) != 0 ||
+        (h.version != IMAGE_VERSION && h.version != RUN_VERSION) || memcmp(h.build, build, sizeof build) != 0 ||
         h.word_size != sizeof(V) || h.primitive_count != primitive_count ||
         h.primitive_checksum != primitive_checksum())
         goto fail;
     size_t stride = image_symbol_bytes(h.program_words, h.heap_words);
     uint64_t left = t.length - sizeof h - sizeof t;
+    HeapRun run = {0};
+    if (h.version == RUN_VERSION) {
+        if (left < sizeof run || fread(&run, sizeof run, 1, f) != 1 ||
+            !run.prefix || run.prefix > h.heap_words || !run.repeat ||
+            run.repeat > MAX_REPEAT || run.repeat > h.heap_words - run.prefix)
+            goto fail;
+        left -= sizeof run;
+    }
+    uint64_t stored = h.heap_words - run.repeat;
     if (h.symbol_words % SYM_WORDS || h.symbol_words / SYM_WORDS > left / stride ||
         h.free_symbol > h.symbol_words / SYM_WORDS || h.cell_entries > 2 * CELL_MASK || h.cell_entries % 2 ||
         h.const_entries > UINT32_MAX || h.global_entries < 1 || h.global_entries > CELL_MASK)
         goto fail;
     left -= h.symbol_words / SYM_WORDS * stride;
-    if (h.program_words > left / sizeof(V) || h.heap_words > left / sizeof(V) - h.program_words)
+    if (h.program_words > left / sizeof(V) || stored > left / sizeof(V) - h.program_words)
         goto fail;
-    left -= (h.program_words + h.heap_words) * sizeof(V);
+    left -= (h.program_words + stored) * sizeof(V);
     if (left % sizeof(uint32_t) || left < 3 * RANGE_UNITS * sizeof(uint32_t))
         goto fail;
 
@@ -709,9 +759,12 @@ VM *image_load(const char *path, size_t min_semispace_words, size_t stack_words,
     if (!program_reserve(vm, h.symbol_words, h.program_words) ||
         fread(p->base, stride, h.symbol_words / SYM_WORDS, f) != h.symbol_words / SYM_WORDS ||
         fread(p->objects, sizeof(uint64_t), h.program_words, f) != h.program_words ||
-        fread(vm->space, sizeof(uint64_t), h.heap_words, f) != h.heap_words ||
+        (run.prefix && fread(vm->space, sizeof(V), run.prefix, f) != run.prefix) ||
+        fread(vm->space + run.prefix + run.repeat, sizeof(V), stored - run.prefix, f) != stored - run.prefix ||
         !vm_globals_commit(vm, h.global_entries))
         goto fail;
+    for (size_t i = 0; i < run.repeat; i++)
+        vm->space[run.prefix + i] = vm->space[run.prefix - 1];
     buf = malloc(left);
     if (!buf || fread(buf, 1, left, f) != left)
         goto fail;
