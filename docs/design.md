@@ -229,7 +229,42 @@ report exhaustion at the correct inference count. A cached failure
 can also hide exhaustion if a later call has less room. The key therefore
 includes the next free variable offset as well as remaining depth,
 the signed goal and, for non-Horn searches, ordered hypotheses. It
-numbers free variables by first occurrence across the key. At query
+numbers free variables by first occurrence across the key.
+
+For non-Horn predicates without rewriting, offset zero denotes enough
+space for the entire failed call. Real offsets start at two. Both the
+store and lookup use this key only if the remaining depth and current
+free space meet the same bound. Other calls keep their exact offset.
+Only a free proof variable distinct from every variable in the signed
+goal and hypotheses can take a hit. A failure that reached its caller’s
+continuation cannot enter the table.
+
+Count all `shen.newpv` sites in the largest generated predicate before
+installing wrappers. Each site in a clause can hold at most one ticket
+in that activation. A failed alternative unwinds its tickets through
+`shen.gc` before the next one runs. A successful subgoal may retain
+its tickets while later siblings run, so count every sibling subtree.
+Allow two more tickets per activation, one for the shared timeout
+clause and one for a child just beyond the limit. The shortcut for
+a single clause reserves only the matched sites plus that child ticket.
+Multi-clause batches require Horn rules or rewriting. The hypothesis
+list and its signed entries have known list spines, so the hypothesis
+and loop scans never need to construct them from free variables.
+The complexity limit is off and quiet display takes the cut before
+the printing clause. Proof replay bypasses the cache.
+
+At remaining depth *d*, let *N(d)* bound simultaneous predicate
+activations within the limit. At zero only the current activation fits.
+The kernel adds the body length *n* to the depth of every child. If
+*n* exceeds *d*, the first child cuts. Otherwise the count is at most
+*1 + n N(d − n)*. By induction *N(d) + 1 ≤ 2 (3/2)^d*. For one child
+the extra unit fits since *d ≥ 1*. For two or more use *2 − n ≤ 0*
+and *n ≤ (3/2)^n*. The compiler starts at twice the ticket allowance
+and rounds each multiplication by 3/2 up to the next integer. It keeps
+one depth and size pair for the database. Shrinking the vector later
+can only disable sharing.
+
+At query
 entry the prover checks the predicate bindings and search settings. A
 discarded tautology can leave a predicate without a compiled definition.
 A database with such a predicate skips cache installation.

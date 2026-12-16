@@ -292,6 +292,18 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Share cached non-Horn failures when there is room** (2026-12-15,
+  Apple M5 macOS arm64, kernel 43.9). Requiring the same free variable
+  offset everywhere protects the exhaustion trace but splits equivalent
+  searches. In 21 shuffled runs of the cached non-Horn stress case,
+  median search CPU was 38.1 ms with exact offsets (`f9b3bdd`), 28.1 ms
+  accepting a stored failure with less free space than the caller,
+  19.2 ms ignoring offsets (`e2e8557`) and 14.5 ms sharing only when a
+  bound on live variables fits. Process CPU fell from 64.9 to 41.3 ms
+  against exact offsets. Ignoring offsets at depth eight with 37 slots
+  changed 3358 inferences to 5087. Keep exact offsets near exhaustion
+  and for rewriting. The default uncached search skips the analysis.
+
 - **Allow hypothesis-only names in THORN queries** (2026-12-15,
   Apple M5 macOS arm64, kernel 43.9, compared with `dd30b8e`).
   A predicate absent from the database goes through the hypothesis

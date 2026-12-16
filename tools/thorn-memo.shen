@@ -769,7 +769,12 @@
     (let _ (set thorn.memo.calls (+ 1 (value thorn.memo.calls)))
          _ (set thorn.memo.vars [])
          _ (set thorn.memo.last 1)
-         Key [(<-address B 1) (- M D) (thorn.memo.rename P B) | (thorn.memo.rename H B)]
+         Offset (<-address B 1)
+         Budget (- M D)
+         Room (value thorn.scan.room)
+         Key [(if (and (cons? Room) (<= Budget (hd Room))
+                       (<= (+ Offset (tl Room)) (value shen.*prolog-memory*)))
+                  0 Offset) Budget (thorn.memo.rename P B) | (thorn.memo.rename H B)]
          Found (shen-jit.dict-find (value thorn.memo.cache) Key)
          Alias (element? (shen.lazyderef R B) (value thorn.memo.vars))
          _ (if (and (> (value thorn.scan.sample) 0) (> (+ D D) M))
@@ -898,6 +903,21 @@
                (shen-jit.same? (value thorn.scan.original) (shen-jit.function thorn.running-F)))
   _ -> skip)
 
+\\ Count even mutually exclusive newpv sites. Allow one timeout
+\\ ticket at entry and one in the first child past the depth cut.
+\\ No rewriting or Horn fact helpers on this path.
+(define thorn.scan.space
+  [] N -> (thorn.scan.bound 0 (* 2 (+ N 2)))
+  [F | Fs] N -> (thorn.scan.space Fs (max N (occurrences shen.newpv (ps F)))))
+
+\\ An n-goal rule leaves n suspended subtrees of budget D-n at
+\\ most. Their total including this call is below 2*(3/2)^D.
+\\ Round up at each step and check the actual free space on lookup.
+(define thorn.scan.bound
+  D N -> (let Next (+ N (shen-jit.quotient (+ N 1) 2))
+           (if (> Next (value shen.*prolog-memory*))
+               [D | N] (thorn.scan.bound (+ D 1) Next))))
+
 (define thorn.scan.install
   Fs Ps -> (if (and (thorn.scan.mode?) (cons? Fs) (thorn.scan.every? (fn thorn.scan.safe?) Fs)
                     (thorn.scan.every? (/. P (thorn.scan.axiom? P Fs)) Ps))
@@ -907,6 +927,9 @@
                    (let Roots (thorn.rw.index Ps)
                      (set thorn.rw.roots (if (= (length Roots) (* 2 (occurrences = Ps))) Roots false)))
                    (set thorn.memo.limit (thorn.memo.depth-limit 4))
+                   (set thorn.scan.room
+                     (if (and (> (value thorn.memo.capacity) 0) (not (value thorn.*rewrite?*)))
+                         (thorn.scan.space Fs 0) []))
                    (set thorn.scan.entries (map (fn thorn.scan.wrap) Fs))
                    (thorn.scan.dispatch Fs)
                    (set thorn.memo.search (shen-jit.function <-kb))

@@ -71,14 +71,21 @@ def check_prolog_memory(prover, baseline, root, stock):
     for slots in (13, 17):
         rewrite.extend(["-e", f"(set shen.*prolog-memory* {slots})", "-e", "(<-kb [p [f d]])"])
 
+    # Install with the ordinary vector size, then shrink it. Ignoring
+    # the offset unconditionally gives 5087 inferences instead of 3358.
+    search = (REPO / "tests/bench/thorn-search-stress.shen").read_text()
+    nonhorn = ["-e", search.split("(<-kb", 1)[0], "-e", "(set thorn.*depth* 8)",
+               "-e", "(set shen.*prolog-memory* 37)", "-e", "(<-kb [~ [exists x [exists y [p d]]]])"]
+
     def trace(cmd, cwd):
         out = "".join(subprocess.check_output([*cmd, *case], cwd=cwd, text=True, timeout=30)
-                      for case in (args, rewrite))
+                      for case in (args, rewrite, nonhorn))
         return re.findall(r"no room for a variable at (\d+)\s+run time: .*? secs\s+"
                           r"(\d+) inferences,", out)
 
     reference = trace([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"], stock)
-    if reference != [("12", "10"), ("16", "19"), ("30", "297"), ("13", "49"), ("17", "53")]:
+    if reference != [("12", "10"), ("16", "19"), ("30", "297"), ("13", "49"), ("17", "53"),
+                     ("37", "3358")]:
         raise SystemExit(f"unexpected stock Prolog exhaustion trace {reference}")
     for mode in ("", "auto auto auto", "0 true auto"):
         config = ["-e", f"(thorn.memo.configure {mode})"] if mode else []
