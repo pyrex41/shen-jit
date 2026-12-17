@@ -1,4 +1,4 @@
-\\ THORN with its wall-clock limit taken away, for the optional prover and its tests.
+\\ THORN with its wall-clock limit taken away, for tests/thorn.sh and tests/bench/independent.py.
 \\ Run in a copy of its directory, and with the standard library, which it needs. Under that
 \\ limit its counts change with load.
 (tc -)

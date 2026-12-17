@@ -48,7 +48,7 @@ def prepare_kernel(kernel, bins, work):
     shutil.copytree(kernel / 'tests', work / 'tests')
     shutil.copytree(kernel / 'extensions', work / 'extensions')
     shutil.copytree(kernel / 'lib' / 'thorn', work / 'thorn')
-    shutil.copy(REPO / 'tools' / 'thorn-setup.shen', work / 'thorn' / 'setup.shen')
+    shutil.copy(REPO / 'tests' / 'thorn-setup.shen', work / 'thorn' / 'setup.shen')
     with_stlib = {}
     for i, b in enumerate(bins):
         with_stlib[b] = str(work / f'stlib-{i}{Path(b).suffix}')

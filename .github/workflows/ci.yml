@@ -195,6 +195,10 @@ jobs:
           done
       - name: Check the optional THORN image and audit both cache modes
         run: make "KERNEL_DIR=$KERNEL_DIR" test-thorn-image
+      - name: Check generated THORN problems and graph reachability
+        if: matrix.platform == 'linux-x86_64'
+        timeout-minutes: 10
+        run: make "KERNEL_DIR=$KERNEL_DIR" test-thorn-properties
       # A real Ctrl-C, which tests/cli.sh cannot send there. The runner's own Python, for ctypes.windll.
       - name: Ctrl-C
         if: runner.os == 'Windows'

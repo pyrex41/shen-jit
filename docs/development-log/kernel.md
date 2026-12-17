@@ -292,6 +292,22 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **THORN property tests and benchmark continuity** (2026-12-17,
+  Apple M5 macOS arm64, against `dd1ca99`). Moving the test setup and
+  changing its caller invalidated both recorded performance histories.
+  Restoring the original inputs restored the harness hash beginning
+  `9cf7283f` with the recorded kernel. Kernel changes still require a
+  new series. The generator now creates an exclusive output directory
+  and gives each invocation its own proof directory. Previously a
+  one-trial run could overwrite `p1.shen` and remove `work/proof-original`.
+
+  Added a four-vertex reachability oracle to the choice-stream tests.
+  Three passes over the edges cover every simple path. Disabling edge
+  propagation in a local copy failed on seed 1, trial 2, with a single
+  edge from d to a. Replaying the saved example reproduced the failure.
+  The three 24-trial samples exercised cache hits on 8, 5 and 4 inputs
+  respectively, including one exhaustion in the small-memory sample.
+
 - **Aggressive non-Horn probes** (2026-12-17, Apple M5 macOS arm64,
   against `a286360`). With `(thorn.memo.configure 0 true auto)`, draw
   5,499 of `thorn_generate.py` (seed 1, counting discarded inputs) made
@@ -901,7 +917,7 @@ respectively. Kept the existing walks.
   A separate four-round rotation on the same runtime measured median
   process instructions in billions with /usr/bin/time -l. All modes
   read the problem from source. Save plain THORN immediately after
-  tools/thorn-setup.shen for the second column of measurements.
+  tests/thorn-setup.shen for the second column of measurements.
   For the third, run shen-jit-thorn with (thorn.memo.configure auto
   auto 0) before loading the file. This keeps rule specialization but
   disables failure caching. The last column uses default options.

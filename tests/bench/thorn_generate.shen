@@ -117,7 +117,38 @@
             Qs (thorn-gen.repeat (freeze (thorn-gen.query Class S)) (+ 1 (prop.draw-nat S 3)))
          [Depth Memory (append MP KB) Qs]))
 
+\\ Encode a four-vertex graph as Horn rules. Three steps suffice for
+\\ every simple path. Compute the closure independently by forward
+\\ propagation, then ask THORN about each vertex and repeat the first.
+(define thorn-gen.graph
+  S -> (let Nodes [a b c d]
+            Start (thorn-gen.pick S Nodes)
+            Edges (thorn-gen.repeat (freeze [(thorn-gen.pick S Nodes) (thorn-gen.pick S Nodes)])
+                                    (prop.draw-nat S 8))
+         [graph Start Edges]))
+
+(define thorn-gen.reachable
+  [] Seen -> Seen
+  [[A B] | Rest] Seen ->
+    (thorn-gen.reachable Rest (if (element? A Seen) (adjoin B Seen) Seen)))
+
+(define thorn-gen.rule
+  [A B] -> [[p A] => [p B]])
+
+(define thorn-gen.assertions
+  [] _ -> ""
+  [V | Vs] Seen ->
+    (cn (make-string "(if (= (<-kb [p ~A]) ~A) ok (simple-error ~Awrong reachability for ~A~A))~%"
+                     V (element? V Seen) (n->string 34) V (n->string 34))
+        (thorn-gen.assertions Vs Seen)))
+
 (define thorn-gen.render
+  [graph Start Edges] ->
+    (let Pass (thorn-gen.reachable Edges [Start])
+         Seen (thorn-gen.reachable Edges (thorn-gen.reachable Edges Pass))
+         KB [[p Start] | (map (fn thorn-gen.rule) Edges)]
+      (cn (make-string "(thorn.defaults)~%(set thorn.*depth* 4)~%(kb-> ~A)~%" KB)
+          (thorn-gen.assertions [a b c d a] Seen)))
   [Depth Memory KB Qs] ->
     (cn (make-string "(thorn.defaults)~%(set thorn.*depth* ~A)~%~A(kb-> ~A)~%" Depth
                      (if (= Memory 0) "" (make-string "(prolog-memory ~A)~%" Memory)) KB)
@@ -136,7 +167,7 @@
          Dir (value thorn-gen.dir)
          File (make-string "~A/p~A.shen" Dir N)
          _ (write-to-file File (thorn-gen.render Problem))
-         R (process.run "python3" ["-B" (value thorn-gen.check) "check" File (cn Dir "/work") (cn Dir "/stats.txt")]
+         R (process.run "python3" ["-B" (value thorn-gen.check) "check" File (cn Dir "/stats.txt")]
              (buffer.from-string "") [[timeout 900000]])
       (thorn-gen.verdict File R)))
 
@@ -155,12 +186,13 @@
   _ -> 99)
 
 (define thorn-gen.main
-  Dir Check Seed Trials Memory ->
+  Dir Check Seed Trials Memory Graph ->
     (let _ (set thorn-gen.dir Dir)
          _ (set thorn-gen.check Check)
          _ (set thorn-gen.memory? Memory)
-         R (prop.check-seed "THORN prover agrees with stock" Seed Trials
-             (/. S (thorn-gen.problem S)) (fn thorn-gen.agree?))
+         Gen (if Graph (fn thorn-gen.graph) (fn thorn-gen.problem))
+         Name (if Graph "THORN graph reachability" "THORN prover agrees with stock")
+         R (prop.check-seed Name Seed Trials Gen (fn thorn-gen.agree?))
       (do (output "~%~A~%" (prop.format R))
           (if (prop.failed? R)
               (do (output "~%Shrunk:~%")

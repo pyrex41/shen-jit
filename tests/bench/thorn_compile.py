@@ -111,7 +111,7 @@ def check_prolog_memory(prover, baseline, root, stock):
         return re.findall(r"no room for a variable at (\d+)\s+run time: .*? secs\s+"
                           r"(\d+) inferences,", out)
 
-    reference = trace([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"], stock)
+    reference = trace([baseline, "eval", "-l", REPO / "tests/thorn-setup.shen"], stock)
     if reference != [("12", "10"), ("16", "19"), ("30", "297"), ("13", "49"), ("17", "53"),
                      ("37", "3358")]:
         raise SystemExit(f"unexpected stock Prolog exhaustion trace {reference}")
@@ -151,7 +151,7 @@ def check_literal_heads(prover, baseline, root, stock):
             path.unlink()
         return lines, proofs
 
-    ref, proofs = run([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen", *AUDIT], stock)
+    ref, proofs = run([baseline, "eval", "-l", REPO / "tests/thorn-setup.shen", *AUDIT], stock)
     for mode in ("", "auto auto auto", "0 true auto"):
         config = ["-e", f"(thorn.memo.configure {mode})"] if mode else []
         check = '(if (> (value bench.calls) 0) ok (error "missing literal depth cut"))'
@@ -223,7 +223,7 @@ def check_hypotheses(prover, baseline, root, stock):
     traces = []
     path = root / "hypotheses.shen"
     path.write_text(probe)
-    for cmd, cwd in [([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"], stock),
+    for cmd, cwd in [([baseline, "eval", "-l", REPO / "tests/thorn-setup.shen"], stock),
                      ([prover, "eval"], root)]:
         out = subprocess.check_output([*cmd, "-l", path], cwd=cwd, text=True, timeout=30)
         traces.append([line for line in out.splitlines() if line.startswith(("[true ", "[false "))])
@@ -324,7 +324,7 @@ def check_dispatch(prover, baseline, root, stock):
                              (= 1 (occurrences thorn.scan.check (ps thorn.scan.start))))
                         ok (error "wrong direct call guard"))"""
         direct = ["-e", '(define thorn.apply F X -> (error "missed direct call"))'] if eligible == "true" else []
-        for cmd, cwd in [([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen", *args], stock),
+        for cmd, cwd in [([baseline, "eval", "-l", REPO / "tests/thorn-setup.shen", *args], stock),
                          ([prover, "eval", *args, "-e", guard, *direct], root)]:
             proof = cwd / "prf.txt"
             proof.unlink(missing_ok=True)
@@ -342,7 +342,7 @@ def check_discarded_predicate(prover, baseline, root, stock):
     # q is recorded before THORN discards the tautology that defines it.
     database = ["-e", "(kb-> [[[q a] => [q a]] [[r a] v [p a]]])"]
     query = ["-e", "(<-kb [p a])"]
-    stock_host = [baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"]
+    stock_host = [baseline, "eval", "-l", REPO / "tests/thorn-setup.shen"]
     reference = subprocess.check_output([*stock_host, *AUDIT, *database, *query],
                                         cwd=stock, text=True, timeout=30)
     check = thorn_ok(["565 inferences", "[p a] is unproved"])
@@ -410,7 +410,7 @@ def check_equation_rule(prover, baseline, root, stock):
                   ["37961 inferences", expected[1]], proved, True))
     guard = """(if (and (cons? (value thorn.scan.entries)) (= false (value thorn.rw.roots)))
                    true (error "expected search with unindexed equality"))"""
-    modes = [([baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"], stock, [], False)]
+    modes = [([baseline, "eval", "-l", REPO / "tests/thorn-setup.shen"], stock, [], False)]
     for config in ("", "auto auto auto", "0 true auto"):
         args = ["-e", f"(thorn.memo.configure {config})"] if config else []
         modes.append(([prover, "eval", *args], root, ["-e", guard], bool(config)))
@@ -593,7 +593,7 @@ def problem_cases():
 def bench_search_stress(prover, baseline, root, stock, clock, rounds, cache):
     options = ["-e", "(thorn.memo.configure auto auto auto)"] if cache else []
     jobs = [
-        ("stock", stock, [baseline, "eval", "-l", REPO / "tools/thorn-setup.shen"]),
+        ("stock", stock, [baseline, "eval", "-l", REPO / "tests/thorn-setup.shen"]),
         ("specialized", root, [prover, "eval", *options]),
     ]
     for file, expected in [
@@ -755,7 +755,7 @@ def main():
             source = problems / "Problems" / f"{name}.shen"
             source_bytes = source.read_bytes()
             jobs = {"stock": [args.baseline.resolve(), "eval", "-l",
-                              REPO / "tools/thorn-setup.shen", *(AUDIT if args.audit else []), "-l", source],
+                              REPO / "tests/thorn-setup.shen", *(AUDIT if args.audit else []), "-l", source],
                     "specialized_source": [prover, "eval", *source_options, "-l", source]}
             expected = [line for line in lines if line != "finished"]
             check = thorn_ok(expected)

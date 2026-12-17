@@ -708,16 +708,19 @@ test-stlib: $(BUILD)/shen-jit-stlib
 	  tail -1 | awk '{ print } END { exit !/ 0 failed/ }'
 
 # Optional prover for trusted THORN problems, with the test suite timeout.
-.PHONY: thorn-image test-thorn-image
+.PHONY: thorn-image test-thorn-image test-thorn-properties
 thorn-image: $(BUILD)/shen-jit-thorn
 
-$(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/thorn-memo.shen tools/thorn-program.shen \
+$(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tests/thorn-setup.shen tools/thorn-memo.shen tools/thorn-program.shen \
                          $(THORN_DIR)/datatypes.shen $(THORN_DIR)/THORN20.shen
-	cd "$(THORN_DIR)" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
+	cd "$(THORN_DIR)" && "$(abspath $<)" eval -l "$(abspath tests/thorn-setup.shen)" \
 	  -l "$(abspath tools/thorn-memo.shen)" -l "$(abspath tools/thorn-program.shen)" -e '(thorn.memo.enable)' \
 	  -e '(shen-jit.save-executable "$(if $(EXE),$(shell cygpath -am "$@"),$(abspath $@)).tmp" [])' > /dev/null
 	mv "$@.tmp" "$@"
 	$(call AS_EXE,$@)
+
+test-thorn-properties: thorn-image process
+	python3 -B tests/bench/thorn_properties.py --kernel "$(KERNEL_DIR)"
 
 test-thorn-image: $(BUILD)/shen-jit-thorn
 	python3 -B tests/bench/thorn_compile.py --kernel "$(KERNEL_DIR)" --prover "$<$(EXE)" \

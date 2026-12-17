@@ -128,7 +128,7 @@ def main():
         stock = Path(tmp) / ("stock" + args.baseline.suffix)
         for file in ("datatypes.shen", "THORN20.shen"):
             shutil.copyfile(args.kernel / "lib/thorn" / file, stock.parent / file)
-        subprocess.run([args.baseline.resolve(), "eval", "-l", REPO / "tools/thorn-setup.shen",
+        subprocess.run([args.baseline.resolve(), "eval", "-l", REPO / "tests/thorn-setup.shen",
                         "-e", f'(shen-jit.save-executable "{stock.name}" [])'], cwd=tmp,
                        check=True, timeout=60, stdout=subprocess.DEVNULL)
         totals = [0] * 5

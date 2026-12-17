@@ -123,12 +123,27 @@ stock using the same generated-name check as the audit. It runs the
 default prover, explicit zero capacity and two cache settings. Replay a failure using
 `--start SEED --count 1`. Each worker runs one prover at a time.
 
-For problems that shrink on failure, run `make process thorn-image` on Unix,
-then `python3 -B tests/bench/thorn_generate.py --trials 2500 --seed 1`.
-Use `--trials 1500 --seed 1 --memory` to include Prolog vectors of 12 to
-131 slots. This generator checks stock, default, automatic and aggressive
-caching and saves a failing example as `shrunk.shen` in the reported
-directory. Use the preceding generator for equality and complexity limits.
+On Unix builds that can load shared libraries, `make test-thorn-properties`
+runs three sets of 24 problems with [prop](prop.md). Each compares stock
+THORN with the default prover and automatic and aggressive caching.
+The first generates Horn rules and first-order formulas. The second
+also draws Prolog vectors of 12 to 131 slots. The third turns directed
+graphs into Horn rules and checks every answer against an independent
+reachability calculation. It repeats the first query after the others.
+
+For longer runs, use `make process thorn-image` and then, for example,
+
+```sh
+python3 -B tests/bench/thorn_generate.py --trials 2500 --seed 1
+python3 -B tests/bench/thorn_generate.py --trials 1500 --seed 1 --memory
+python3 -B tests/bench/thorn_generate.py --trials 100 --seed 42 --graph
+```
+
+The generator shrinks failing inputs and prints the resulting problem.
+Give `--keep` a new directory name to choose where it saves the inputs
+and statistics. It refuses an existing directory. Replay a trusted saved
+example with `python3 -B tests/bench/thorn_generate.py --replay DIR/shrunk.shen`.
+Use `thorn_differential.py` for equality and complexity limits.
 
 For four rotating rounds on Unix, run
 `python3 -B tests/bench/thorn_compile.py --cpu --rounds 4`. Add `--cache`
