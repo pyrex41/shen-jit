@@ -58,6 +58,19 @@ def check_proof_offsets():
                 raise SystemExit("accepted a changed proof constant")
 
 
+def check_scan_fallback(prover, root):
+    # Mixed clause shapes must fall back without asking to track a partial function.
+    for mode in ("", "auto auto auto", "0 true auto"):
+        config = ["-e", f"(thorn.memo.configure {mode})"] if mode else []
+        out = subprocess.check_output(
+            [prover, "eval", *config, "-e", "(thorn.defaults)", "-e", "(set thorn.*depth* 2)",
+             "-e", "(kb-> [[all x [[[r x a] => [p a]] => [r a x]]]])", "-e", "(<-kb [p a])"],
+            cwd=root, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, text=True, timeout=30)
+        if ("partial function" in out or "track " in out or "49 inferences," not in out
+                or "[p a] is unproved" not in out):
+            raise SystemExit(f"wrong scan fallback {mode or 'default'}: {out}")
+
+
 def check_prolog_memory(prover, baseline, root, stock):
     # At 12 slots the timeout clause runs out of room, at 16 the child
     # cut does, and at 30 a hit used to hide a deeper allocation failure.
@@ -76,6 +89,21 @@ def check_prolog_memory(prover, baseline, root, stock):
     search = (REPO / "tests/bench/thorn-search-stress.shen").read_text()
     nonhorn = ["-e", search.split("(<-kb", 1)[0], "-e", "(set thorn.*depth* 8)",
                "-e", "(set shen.*prolog-memory* 37)", "-e", "(<-kb [~ [exists x [exists y [p d]]]])"]
+
+    # Install with room for budget zero only, then grow the vector. Both
+    # searches have enough free slots for that estimate. Observe the key
+    # before storage, since a wrong key need not produce a hit.
+    probe = """(define thorn.scan.miss Slot [Offset Budget | _] B L C Go ->
+                 (do (output "KEY ~A ~A ~A~%" Budget Offset (<-address B 1)) (Go C)))"""
+    out = subprocess.check_output(
+        [prover, "eval", "-e", "(thorn.memo.configure 0 true auto)",
+         "-e", "(set shen.*prolog-memory* 300)", *nonhorn[:2],
+         "-e", "(set thorn.*depth* 1)", "-e", "(set shen.*prolog-memory* 1000)",
+         "-e", probe, *nonhorn[-2:]], cwd=root, text=True, timeout=30)
+    keys = re.findall(r"KEY (\d+) (\d+) (\d+)", out)
+    if not (any(d == "0" and k == "0" and o != "0" for d, k, o in keys)
+            and any(d == "1" and k == o != "0" for d, k, o in keys)):
+        raise SystemExit(f"wrong offsets across the scan depth bound: {keys}")
 
     def trace(cmd, cwd):
         out = "".join(subprocess.check_output([*cmd, *case], cwd=cwd, text=True, timeout=30)
@@ -654,6 +682,7 @@ def main():
                 or (root / "dynamic").exists() or proof.exists()):
             raise SystemExit("expected closed build to reject dynamic theorem constructor")
         if not args.audit:
+            check_scan_fallback(prover, root)
             check_prolog_memory(prover, args.baseline.resolve(), root, stock)
             check_literal_heads(prover, args.baseline.resolve(), root, stock)
             check_lock_guard(prover, root)

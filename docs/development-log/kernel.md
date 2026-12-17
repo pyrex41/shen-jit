@@ -292,6 +292,21 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **THORN scan fallback and cache depth** (2026-12-17, Apple M5 macOS
+  arm64, against `89245d7`). Mixed clause shapes could ask to track
+  `thorn.scan.shape` before the compiler caught the error. An explicit
+  error takes the same fallback silently. The depth-two example still
+  leaves `[p a]` unproved after 49 inferences.
+
+  The non-Horn stress database installed with 300 slots gets an estimate
+  of 252 slots for budget zero. Grow the vector to 1,000 before searching
+  and both budgets zero and one pass the space check. At offset 12 the
+  keys start with 0 and 12 respectively. Removing the depth check gives
+  0 twice. Check the keys on misses because an unsafe key can go unused.
+  Removing the space check separately changed the 37-slot trace from
+  3,358 to 5,087 inferences. Dropping the Horn offset hid the 30-slot
+  exhaustion.
+
 - **Skip the depth pass over facts** (2026-12-15, Apple M5 macOS
   arm64, kernel 43.9). On Groups, a database-only run without pruning
   took 204 million instructions against 213 million with it. Walking

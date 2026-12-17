@@ -715,7 +715,7 @@ $(BUILD)/shen-jit-thorn: $(BUILD)/shen-jit-stlib tools/thorn-setup.shen tools/th
                          $(THORN_DIR)/datatypes.shen $(THORN_DIR)/THORN20.shen
 	cd "$(THORN_DIR)" && "$(abspath $<)" eval -l "$(abspath tools/thorn-setup.shen)" \
 	  -l "$(abspath tools/thorn-memo.shen)" -l "$(abspath tools/thorn-program.shen)" -e '(thorn.memo.enable)' \
-	  -e '(shen-jit.save-executable "$(abspath $@).tmp" [])' > /dev/null
+	  -e '(shen-jit.save-executable "$(if $(EXE),$(shell cygpath -am "$@"),$(abspath $@)).tmp" [])' > /dev/null
 	mv "$@.tmp" "$@"
 	$(call AS_EXE,$@)
 

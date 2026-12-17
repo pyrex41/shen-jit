@@ -587,7 +587,8 @@
   [] _ Step A P -> [Step A P]
   [[_ _ K N [] _ _] | Rest] K Step A P -> (thorn.scan.shape Rest K (min N Step) A P)
   [[_ _ K N V Q _] | Rest] K Step [] _ -> (thorn.scan.shape Rest K (min N Step) V Q)
-  [[_ _ K N A Q _] | Rest] K Step A P -> (thorn.scan.shape Rest K (min N Step) A (thorn.scan.merge P Q)))
+  [[_ _ K N A Q _] | Rest] K Step A P -> (thorn.scan.shape Rest K (min N Step) A (thorn.scan.merge P Q))
+  _ _ _ _ _ -> (simple-error "incompatible THORN clause shapes"))
 
 \\ Inspect the raw tree. A binding needed at any constructor or literal
 \\ must go through unification. Variable positions accept the original term.

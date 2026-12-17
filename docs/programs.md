@@ -119,6 +119,13 @@ stock using the same generated-name check as the audit. It runs the
 default prover, explicit zero capacity and two cache settings. Replay a failure using
 `--start SEED --count 1`. Each worker runs one prover at a time.
 
+For problems that shrink on failure, run `make process thorn-image` on Unix,
+then `python3 -B tests/bench/thorn_generate.py --trials 2500 --seed 1`.
+Use `--trials 1500 --seed 1 --memory` to include Prolog vectors of 12 to
+131 slots. This generator checks stock, default, automatic and aggressive
+caching and saves a failing example as `shrunk.shen` in the reported
+directory. Use the preceding generator for equality and complexity limits.
+
 For four rotating rounds on Unix, run
 `python3 -B tests/bench/thorn_compile.py --cpu --rounds 4`. Add `--cache`
 to measure with failure caching enabled. Build time,
