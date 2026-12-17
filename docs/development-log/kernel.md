@@ -292,6 +292,32 @@ respectively. Kept the existing walks.
 
 ## Prolog
 
+- **Aggressive non-Horn probes** (2026-12-17, Apple M5 macOS arm64,
+  against `a286360`). With `(thorn.memo.configure 0 true auto)`, draw
+  5,499 of `thorn_generate.py` (seed 1, counting discarded inputs) made
+  8,190 probes without a hit on its last query. The arguments grow as
+  the rule recurses. Reuse the automatic 64-probe sample, accepting even
+  a cheap late hit in aggressive mode. This left 316 probes and the same
+  434,369 inferences. A trial with 1,024 probes still built all 458 keys
+  on draw 9,325. The shorter sample built 177.
+
+  Median fresh process CPU in ms over five alternating rounds, including
+  problem loading, with stock THORN saved after setup. The review did
+  not identify its input. These are separately reproduced slow cases.
+
+  | Seed 1 draw | Previous | Short sample | Prepared stock |
+  | --- | ---: | ---: | ---: |
+  | 5,499 | 364 | 27 | 31 |
+  | 5,499 at depth 13 | 1,720 | 37 | 46 |
+  | 3,258 | 67 | 38 | 47 |
+  | 9,325 | 128 | 41 | 36 |
+
+  Draw 122 kept all 4,767 hits on its last query (96 to 93 ms for
+  the problem). The non-Horn stress workload took 63 and 60 ms.
+  The Horn stress workload went from 1.87 to 1.90 s over eight
+  alternating rounds on a busy host (individual runs 1.56 to 2.07 s).
+  The Horn lookup path is unchanged.
+
 - **THORN scan fallback and cache depth** (2026-12-17, Apple M5 macOS
   arm64, against `89245d7`). Mixed clause shapes could ask to track
   `thorn.scan.shape` before the compiler caught the error. An explicit

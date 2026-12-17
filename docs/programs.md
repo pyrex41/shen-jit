@@ -95,7 +95,11 @@ build/shen-jit-thorn script tools/thorn-compile.shen --cache --closed \
 The configuration arguments are minimum remaining depth, whether to probe
 late in non-Horn searches, and maximum entries. Use nonnegative integers
 for depth and size, a Boolean for late probes, or `auto` for the automatic
-setting. Explicitly setting capacity to zero selects the original
+setting. With `(thorn.memo.configure 0 true auto)` and automatic predicate
+selection, a non-Horn search without rewriting stops late probes for the
+query if the first 64 miss. Early probes continue. Select a positive
+numeric capacity to keep late probes enabled regardless of hits.
+Explicitly setting capacity to zero selects the original
 database compiler in the prepared image for comparison. To restrict non-Horn caching
 to a list of predicate names, configure `(thorn.memo.only [eats])` before
 loading the database.

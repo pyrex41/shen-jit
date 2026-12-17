@@ -49,9 +49,16 @@
 \\ for explicit selections and rewriting, which always keep probing.
 (set thorn.scan.slots 0)
 
+\\ With automatic sizing, even aggressive searches can stop building
+\\ late keys after a run of misses. Respect fixed sizes and named probes.
+(define thorn.scan.sample?
+  auto -> (not (value thorn.*rewrite?*))
+  true -> (and (value thorn.memo.auto-capacity) (= auto (value thorn.memo.predicates))
+               (not (value thorn.*rewrite?*)))
+  false -> false)
+
 (define thorn.memo.reset
-  -> (do (set thorn.scan.sample (if (and (= auto (value thorn.memo.late-option))
-                                     (not (value thorn.*rewrite?*))) 64 0))
+  -> (do (set thorn.scan.sample (if (thorn.scan.sample? (value thorn.memo.late-option)) 64 0))
          (set thorn.scan.late true)
          (if (> (value thorn.scan.slots) 0)
              (set thorn.scan.budgets (shen-jit.filled-vector (+ 1 (value thorn.scan.slots)) 16)) skip)
@@ -717,7 +724,8 @@
 \\ the generated guard stops late probes when the sample runs out.
 (define thorn.scan.observe
   true -> (do (set thorn.scan.sample 0)
-              (if (= (value thorn.memo.depth-option) auto) (set thorn.memo.minimum 3) skip))
+              (if (and (= (value thorn.memo.depth-option) auto) (= (value thorn.memo.late-option) auto))
+                  (set thorn.memo.minimum 3) skip))
   false -> (if (= 0 (set thorn.scan.sample (- (value thorn.scan.sample) 1)))
                (set thorn.scan.late false) skip))
 
@@ -786,7 +794,8 @@
          Found (shen-jit.dict-find (value thorn.memo.cache) Key)
          Alias (element? (shen.lazyderef R B) (value thorn.memo.vars))
          _ (if (and (> (value thorn.scan.sample) 0) (> (+ D D) M))
-               (thorn.scan.observe (and (not Alias) (cons? Found) (>= (tl Found) 256))) skip)
+               (thorn.scan.observe (and (not Alias) (cons? Found)
+                                        (or (= true (value thorn.memo.late-option)) (>= (tl Found) 256)))) skip)
       (cond (Alias (Go C))
             ((cons? Found) (thorn.memo.hit (tl Found)))
             (true (thorn.scan.miss Slot Key B L C Go)))))
@@ -811,9 +820,9 @@
          Limit (if (and (= Late auto) (= (value thorn.memo.depth-option) auto)
                         (not (value thorn.*rewrite?*)))
                    [value thorn.memo.minimum] (value thorn.memo.limit))
-         Early (cond ((or (= Late true) (and (= Late auto) (value thorn.*rewrite?*))) true)
-                     ((= Late false) [<= [+ D D] M])
-                     (true [or [<= [+ D D] M] [value thorn.scan.late]]))
+         Early (cond ((= Late false) [<= [+ D D] M])
+                     ((thorn.scan.sample? Late) [or [<= [+ D D] M] [value thorn.scan.late]])
+                     (true true))
          Probe (if (= Slot 0) Early [and Early [not [= 0 [<-address [value thorn.scan.budgets] Slot]]]])
       (eval-kl [defun F Args
                 [if [and [and [not [= [value thorn.memo.cache] []]]

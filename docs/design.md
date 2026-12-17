@@ -247,6 +247,15 @@ Only a free proof variable distinct from every variable in the signed
 goal and hypotheses can take a hit. A failure that reached its caller’s
 continuation cannot enter the table.
 
+A probe is late when the search has used more than half its depth.
+For non-Horn searches without rewriting, automatic late probing needs
+a hit worth at least 256 inferences in the first 64 late probes to
+continue. With late probes explicitly enabled, automatic capacity and
+automatic predicate selection, any usable hit in that sample suffices.
+The sample starts over for each query. This bounds repeated work on
+long keys when late probes keep missing, while leaving earlier calls
+eligible for reuse.
+
 Count all `shen.newpv` sites in the largest generated predicate before
 installing wrappers. Each site in a clause can hold at most one ticket
 in that activation. A failed alternative unwinds its tickets through

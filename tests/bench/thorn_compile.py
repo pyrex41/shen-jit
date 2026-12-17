@@ -429,6 +429,37 @@ def check_equation_rule(prover, baseline, root, stock):
                 raise SystemExit(f"wrong conditional equation result for {cmd} on {db}")
 
 
+def check_late_probes(prover, root):
+    # Seed 1, draw 5499, last query at reduced depth. The nested terms
+    # grow on every step and no two failures share a key.
+    problem = """(set thorn.*depth* 9)
+        (kb-> [[all x [p d]] [all x [all y [exists z [p z]]]]
+               [all x [all y [[[[r a d] => [q y]] v [all z [p b]]] =>
+                              [[p x] & [exists z [q [h [h z y] z]]]]]]]])
+        (<-kb [all x [[q x] v [~ [q a]]]])"""
+    calls = []
+    for capacity in ("auto", "8192"):
+        out = subprocess.check_output(
+            [prover, "eval", "-e", f"(thorn.memo.configure 0 true {capacity})", "-e", problem,
+             "-e", "(value thorn.memo.calls)"], cwd=root, text=True, timeout=30)
+        if "92321 inferences," not in out or "is unproved" not in out:
+            raise SystemExit(f"wrong cold search at capacity {capacity}: {out}")
+        calls.append(int(out.strip().splitlines()[-1]))
+    if not 0 < calls[0] < calls[1] // 2:
+        raise SystemExit(f"expected fewer late probes with automatic capacity: {calls}")
+
+    # The second stress query finds a late hit before the sample expires.
+    database = (REPO / "tests/bench/thorn-search-stress.shen").read_text().split("(<-kb", 1)[0]
+    out = subprocess.check_output(
+        [prover, "eval", "-e", "(thorn.memo.configure 0 true auto)", "-e", database,
+         "-e", "(set thorn.*depth* 8)", "-e", "(<-kb [~ [exists x [exists y [p d]]]])",
+         "-e", """(if (and (> (value thorn.memo.hits) 0) (value thorn.scan.late)
+                           (= 0 (value thorn.scan.sample)))
+                      ok (error "lost late reuse"))"""], cwd=root, text=True, timeout=30)
+    if "6336 inferences," not in out:
+        raise SystemExit(f"wrong late reuse search: {out}")
+
+
 def check_cache(prover, root, problems):
     proof = root / "prf.txt"
     source = problems / "Problems/schubert.shen"
@@ -691,6 +722,7 @@ def main():
             check_dispatch(prover, args.baseline.resolve(), root, stock)
             check_discarded_predicate(prover, args.baseline.resolve(), root, stock)
             check_equation_rule(prover, args.baseline.resolve(), root, stock)
+            check_late_probes(prover, root)
             check_cache(prover, root, problems)
             # A deferred goal must expand macros as in load. The second goal
             # checks whether the first used caching in the saved executable.
